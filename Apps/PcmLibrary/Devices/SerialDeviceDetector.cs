@@ -67,12 +67,14 @@ namespace PcmHacking
                 return new MockDevice(port, logger);
             }
 
+            logger.AddDebugMessage("Detect: probing for an AVT.");
             AvtDevice avt = new AvtDevice(port, logger);
             if ((await avt.ResetDevice()).Status == ResponseStatus.Success)
             {
                 return avt;
             }
 
+            logger.AddDebugMessage("Detect: not an AVT; switching to 115200 baud for the text probes.");
             await port.ChangeBaudRate(115200);
             await port.Send(Encoding.ASCII.GetBytes("\r")); // Send this to make sure we have readiness.
             System.Threading.Thread.Sleep(200);
@@ -99,7 +101,7 @@ namespace PcmHacking
 
             // Ask for the identity first. The ELM probes below accept any non-empty reply that does
             // not start with "?", so they must not get a chance to claim an OBDX Pro.
-            string result = await TestIdString(port, "AT@1\r"); // Identifies an OBDX Pro.
+            string result = await TestIdString(port, logger, "AT@1\r"); // Identifies an OBDX Pro.
             if (result.StartsWith("OBDX"))
             {
                 return new OBDXProDevice(port, logger);
@@ -108,31 +110,31 @@ namespace PcmHacking
             // A CAN-only SLCAN adapter ignores the AT/ELM probes completely, so it can only be found
             // by its own version command. The ELM family answers "V" with "?", which keeps them out
             // of this branch, and the OBDX Pro has already been claimed above.
-            result = await TestIdString(port, "V\r");
+            result = await TestIdString(port, logger, "V\r");
             if (result.Length > 0 && !result.StartsWith("?"))
             {
                 return new SlcanDevice(port, logger);
             }
 
-            result = await TestIdString(port, "STDI\r"); // Only a scantool device will reply correctly.
+            result = await TestIdString(port, logger, "STDI\r"); // Only a scantool device will reply correctly.
             if (result.Length > 0 && !result.StartsWith("?"))
             {
                 return new ElmDevice(port, logger);
             }
 
-            result = await TestIdString(port, "AT #1\r"); // Unique to AllPros.
+            result = await TestIdString(port, logger, "AT #1\r"); // Unique to AllPros.
             if (result.Length > 0 && !result.StartsWith("?"))
             {
                 return new ElmDevice(port, logger);
             }
 
-            result = await TestIdString(port, "AT@1\r"); // Not a unique command, but a specific reply.
+            result = await TestIdString(port, logger, "AT@1\r"); // Not a unique command, but a specific reply.
             if (result.StartsWith("OBDX"))
             {
                 return new OBDXProDevice(port, logger);
             }
 
-            result = await TestIdString(port, "AT I"); // Didn't detect any specific known device; generic ELM.
+            result = await TestIdString(port, logger, "AT I"); // Didn't detect any specific known device; generic ELM.
             if (result.Length > 0 && !result.StartsWith("?"))
             {
                 return new ElmDevice(port, logger);
@@ -149,7 +151,7 @@ namespace PcmHacking
             return null;
         }
 
-        private static async Task<string> TestIdString(IPort port, string idString)
+        private static async Task<string> TestIdString(IPort port, ILogger logger, string idString)
         {
             await port.DiscardBuffers();
             System.Threading.Thread.Sleep(500);
@@ -163,6 +165,7 @@ namespace PcmHacking
             }
             catch (TimeoutException)
             {
+                logger.AddDebugMessage($"Detect: sent \"{idString.Trim()}\", no answer (timed out).");
                 // A device that does not recognise this identify command may not answer at all (a
                 // CAN-only adapter, for example). Treat the silence as an empty reply rather than a
                 // fault, so auto-detect moves on to the next probe instead of aborting.
@@ -183,7 +186,9 @@ namespace PcmHacking
                 }
             }
 
-            return printable.ToString().Trim();
+            string answer = printable.ToString().Trim();
+            logger.AddDebugMessage($"Detect: sent \"{idString.Trim()}\", got {bytesRead} bytes: \"{answer}\".");
+            return answer;
         }
     }
 }
