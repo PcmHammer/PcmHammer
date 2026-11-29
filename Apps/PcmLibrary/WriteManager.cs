@@ -254,6 +254,7 @@ namespace PcmHacking
                     }
                 }
 
+
                 if (!anyDiffers)
                 {
                     return;
@@ -308,6 +309,12 @@ namespace PcmHacking
         /// </summary>
         private async Task<bool> RunBootLoaderWrite(byte[] masterImage, IList<byte[]> slaveModules, OSIDInfo pcmInfo)
         {
+            if (pcmInfo.HardwareType == PcmType.E98 && this.writeType != WriteType.Calibration)
+            {
+                this.logger.AddUserMessage("Only calibration writes (Write Calibration) are supported on the E98.");
+                return false;
+            }
+
             // Checksum-validate the master first, the same gate as a normal write: a bad sum means the
             // image is corrupt and would render the PCM unusable.
             FileValidator validator = new FileValidator(masterImage, this.logger, pcmInfo.HardwareType);
@@ -325,6 +332,12 @@ namespace PcmHacking
             // fall through to a wider write than the user asked for. Boot is protected, so an
             // OS+Cal+Boot write covers only what it can.
             BlockType requestedBlocks;
+            if (pcmInfo.HardwareType == PcmType.E98 && writeType != WriteType.Calibration)
+            {
+                this.logger.AddUserMessage("Only calibration writes (Write Calibration) are supported on the E98.");
+                return false;
+            }
+
             switch (this.writeType)
             {
                 case WriteType.Calibration:
@@ -393,6 +406,11 @@ namespace PcmHacking
             // sectors are written. That needs no read kernel and no reboot - it runs cold from the stock
             // OS, the way the factory tool does, which also keeps the forced path a clean, limited test.
             BootLoaderWritePlan? plan;
+            if (pcmInfo.HardwareType == PcmType.E98)
+            {
+                forced = true;
+            }
+
             if (forced)
             {
                 plan = BootLoaderWritePlan.Forced(requestedBlocks, slaveInScope);

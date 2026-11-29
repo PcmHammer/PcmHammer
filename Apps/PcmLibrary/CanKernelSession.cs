@@ -79,13 +79,19 @@ namespace PcmHacking
             this.logger.AddUserMessage("Kernel uploaded to PCM successfully.");
             await Task.Delay(KernelSettleMs, cancellationToken);
 
-            Response<ulong> version = await this.commands.GetKernelVersion(cancellationToken);
-            this.logger.AddUserMessage(version.Status == ResponseStatus.Success
-                ? "Kernel version: " + Vehicle.FormatKernelVersion(version.Value)
-                : "Kernel did not report a version (" + version.Status + "); continuing.");
+            if (this.pcmInfo.KernelVersionSupport)
+            {
+                Response<ulong> version = await this.commands.GetKernelVersion(cancellationToken);
+                this.logger.AddUserMessage(version.Status == ResponseStatus.Success
+                    ? "Kernel version: " + Vehicle.FormatKernelVersion(version.Value)
+                    : "Kernel did not report a version (" + version.Status + "); continuing.");
+            }
 
-            await this.IdentifyFlashChip(cancellationToken);
-            await this.ReadShadowPassword(cancellationToken);
+            if (this.pcmInfo.FlashIDSupport)
+            {
+                await this.IdentifyFlashChip(cancellationToken);
+            }
+
             return true;
         }
 
@@ -104,7 +110,7 @@ namespace PcmHacking
 
             try
             {
-                this.FlashChip = FlashChip.Create(chipId.Value, this.logger);
+                this.FlashChip = FlashChip.Create(chipId.Value, this.logger, this.pcmInfo.HardwareType);
                 this.logger.AddUserMessage("Flash chip: " + this.FlashChip.ToString());
             }
             catch (Exception)

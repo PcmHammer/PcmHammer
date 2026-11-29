@@ -386,6 +386,16 @@ namespace PcmHacking
         {
             await this.device.SetTimeout(TimeoutScenario.ReadProperty);
 
+            bool unlockBeforeSession = unlockInSession != null && unlockInSession.HardwareType == PcmType.E98;
+            if (unlockBeforeSession)
+            {
+                if (!await this.Unlock(unlockInSession!, cancellationToken))
+                {
+                    this.logger.AddUserMessage("Unable to unlock E98 prior to programming session.");
+                    return false;
+                }
+            }
+            
             using (this.BroadcastToAllNodes())
             {
                 // ProgrammingSession (0x10 0x02), entered before the upload so the OS CAN comms are in

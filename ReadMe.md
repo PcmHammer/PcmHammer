@@ -1,6 +1,6 @@
 ## Overview
 
-PCM Hammer and tools support reading, writing, and data logging with General Motors 98+ Black Box, P01, P04, P05, P08, P10, P11, P12, P59, E38 and E54 Powertrain Control Modules (PCMs). E92 for read only.
+PCM Hammer and tools support reading, writing, and data logging with General Motors 98+ Black Box, P01, P04, P05, P08, P10, P11, P12, P59, E38, E98 and E54 Powertrain Control Modules (PCMs). E92 for read only.
 
 ```
 +-----------+--------+-------+---------+----------+---------+-------+--------+-------------+---------+
@@ -22,6 +22,7 @@ PCM Hammer and tools support reading, writing, and data logging with General Mot
 |E54        | Yes    | Yes   | Yes     | N/A      | No      | N/A   | N/A    | Yes         | Assembly|
 |E39/E39a   | Yes    | Yes   | Yes     | Yes      | No      | Yes   | N/A    | No          | Assembly|
 |E92        | Yes    | Yes   | No      | No       | No      | N/A   | N/A    | No          | Assembly|
+|E98		| Yes	 | Yes   | ?	   | Yes	  | ?	    | N/A	| N/A	 | Yes		   | Assembly|
 +-----------+--------+-------+---------+----------+---------+-------+--------+-------------+---------+
 ```
 

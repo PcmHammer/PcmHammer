@@ -235,6 +235,9 @@ namespace PcmHacking
                 case PcmType.E92:
                     return FileValidator.GetE92MasterSegments(masterImage);
 
+                case PcmType.E98:
+                    return FileValidator.GetE98MasterSegments(masterImage);
+
                 default:
                     throw new InvalidOperationException(
                         "The flash segment layout of the " + pcmInfo.Description + " is not known.");

@@ -27,6 +27,7 @@ namespace PcmHacking
         E39a, // E39 variant; shares the E39 config until a difference is found
         E78,  // GM 3 MB PowerPC CAN PCM
         E92,  // GM 4 MB PowerPC e200 CAN PCM (FlexCAN), service no 12704475
+        E98,  // GM 4 MiB PowerPC e200 (MPC5674F) CAN Diesel ECM.
         E54, // 01-04 LB7 Duramax
         E60, // 4-05 LLY Duramax
         BlackBox
@@ -981,6 +982,47 @@ namespace PcmHacking
                     this.KernelVersionSupport = true;
                     this.IsUnderDevelopment = true;
                     break;
+
+                case PcmType.E98:
+                    // GM 4 MiB PowerPC e200 (MPC5674F) CAN Diesel ECM.
+                    this.Description = "E98 (service no 55487860)";
+                    this.HardwareType = PcmType.E98;
+                    this.HardwareSlaveCPU = false;
+                    this.IsSupported = true;
+                    this.IsSupportedRead = true;
+                    this.IsSupportedWrite = true;
+                    this.IsSupportedWriteBySegment = true;
+                    this.IsSupportedWriteSlaveCPU = false;
+                    this.BusProtocol = BusProtocol.Can500k;
+                    this.IsSupportedBootLoaderWrite = false;
+                    this.RequiresBootLoaderWrite = false;
+                    this.IsSupportedWriteBootSector = false;
+                    this.BootLoaderStagingAddress = 0x40012000;
+                    this.BootLoaderLibraryAddress = 0x40000400;
+                    this.BootLoaderBlockSize = 0x0FFE;
+                    this.BootLoaderMasterHeaderLength = 0x0;
+                    this.BootLoaderSlaveHeaderLength = 0x0;
+                    this.BootLoaderMasterHandshakeDid = 0x0;
+                    this.BootLoaderSlaveHandshakeDids = Array.Empty<byte>();
+                    this.BootLoaderModuleDataFormat = Gmlan.DataFormatCompressed;
+                    this.BootLoaderMasterLibraryFileName = string.Empty;
+                    this.BootLoaderSlaveDriverFileName = string.Empty;
+                    this.GMLANProtocol = GMLANProtocol.E38;
+                    this.KernelFileName = "Kernel-E98.bin";
+                    this.KernelBaseAddress = 0x40000400;
+                    this.KernelRunAddress = 0x40000404;
+                    this.ImageBaseAddress = 0x000000;
+                    this.ReadStartAddress = 0x000000;
+                    this.ImageSize = 0x400000;       // full 4 MiB
+                    this.KernelReadBlockSize = 0x800; // E98 kernel returns 0x800 bytes per read block
+                    this.KeyAlgorithm = PcmHacking.KeyAlgorithm.E98CanAlgorithm;  // GM 2-byte GMLAN algorithm 43 (0x2B)
+                    this.ChecksumSupport = true;
+                    this.FlashCRCSupport = true;
+                    this.FlashIDSupport = true;
+                    this.KernelVersionSupport = true;
+                    this.IsUnderDevelopment = true;
+                    break;
+
 
                 case PcmType.E60:
                     this.Description = "E60 LLY Duramax";
@@ -4230,6 +4272,13 @@ namespace PcmHacking
                 case 12711167:
                     PCMInfo(PcmType.E92);
                     this.ServiceNumber = 12704475;
+                    break;
+
+                // Service number 55487860
+                case 24000173:
+                case 65493455:
+                    PCMInfo(PcmType.E98);
+                    this.ServiceNumber = 55487860;
                     break;
 
                 default:

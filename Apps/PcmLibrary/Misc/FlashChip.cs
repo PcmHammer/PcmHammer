@@ -50,12 +50,47 @@ namespace PcmHacking
         /// <summary>
         /// Factory method. Selects the memory configuration, size, and description.
         /// </summary>
-        public static FlashChip Create(UInt32 chipId, ILogger logger)
+        public static FlashChip Create(UInt32 chipId, ILogger logger, PcmType pcmType = PcmType.Undefined)
         {
             IList<MemoryRange>? memoryRanges = null;
             string description;
             UInt32 size;
 
+            if (pcmType == PcmType.E98 && (chipId >> 16) == 0x5674)
+            {
+                size = 4096 * 1024;
+                description = "Freescale MPC5674F on-chip flash (E98), 4096KiB";
+                memoryRanges = new MemoryRange[]
+                {
+                    // High address space (interleaved C90FL_A/B): five 512 KiB OS blocks, one 512 KiB calibration block.
+                    new MemoryRange(0x380000, 0x80000, BlockType.OperatingSystem), // 512kb H5 OS
+                    new MemoryRange(0x300000, 0x80000, BlockType.OperatingSystem), // 512kb H4 OS
+                    new MemoryRange(0x280000, 0x80000, BlockType.OperatingSystem), // 512kb H3 OS
+                    new MemoryRange(0x200000, 0x80000, BlockType.OperatingSystem), // 512kb H2 OS
+                    new MemoryRange(0x180000, 0x80000, BlockType.OperatingSystem), // 512kb H1 OS
+                    new MemoryRange(0x100000, 0x80000, BlockType.Calibration),     // 512kb H0 calibration
+                    // C90FL_B Low/Mid calibration: two 256 KiB blocks.
+                    new MemoryRange(0x0C0000, 0x40000, BlockType.Calibration),     // 256kb B-M0 calibration
+                    new MemoryRange(0x080000, 0x40000, BlockType.Calibration),     // 256kb B-L0 calibration
+                    // C90FL_A Mid calibration: two 128 KiB blocks.
+                    new MemoryRange(0x060000, 0x20000, BlockType.Calibration),     // 128kb A-M1 calibration
+                    new MemoryRange(0x040000, 0x20000, BlockType.Calibration),     // 128kb A-M0 calibration
+                    // C90FL_A Low OS Part 1: two 64 KiB blocks.
+                    new MemoryRange(0x030000, 0x10000, BlockType.OperatingSystem), //  64kb A-L9 OS Part 1
+                    new MemoryRange(0x020000, 0x10000, BlockType.OperatingSystem), //  64kb A-L8 OS Part 1
+                    // C90FL_A Low emulated-EEPROM / NV parameters: four 16 KiB blocks.
+                    new MemoryRange(0x01C000, 0x04000, BlockType.Parameter),       //  16kb A-L7 NV/parameter
+                    new MemoryRange(0x018000, 0x04000, BlockType.Parameter),       //  16kb A-L6 NV/parameter
+                    new MemoryRange(0x014000, 0x04000, BlockType.Parameter),       //  16kb A-L5 NV/parameter
+                    new MemoryRange(0x010000, 0x04000, BlockType.Parameter),       //  16kb A-L4 NV/parameter
+                    // C90FL_A Low protected boot: four 16 KiB blocks.
+                    new MemoryRange(0x00C000, 0x04000, BlockType.Boot),            //  16kb A-L3 boot
+                    new MemoryRange(0x008000, 0x04000, BlockType.Boot),            //  16kb A-L2 boot
+                    new MemoryRange(0x004000, 0x04000, BlockType.Boot),            //  16kb A-L1 boot
+                    new MemoryRange(0x000000, 0x04000, BlockType.Boot),            //  16kb A-L0 boot
+                };
+            }
+            else
             switch (chipId)
             {
                 // This is only here as a warning to anyone adding ranges for another chip.
