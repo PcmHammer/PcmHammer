@@ -43,6 +43,7 @@
                     <Separator Height="2"/>
                     <MenuItem Header="_Bus Monitor..." Command="{Binding OpenBusMonitorCommand}" />
                     <MenuItem Header="Dump _RAM..." Command="{Binding OpenDumpRamCommand}" />
+                    <MenuItem Header="C_rank Relearn..." Command="{Binding OpenCrankRelearnCommand}" />
                 </MenuItem>
                 <MenuItem Header="_Options">
                     <MenuItem Header="_User Defined Key" Command="{Binding UserDefinedKeyCommand}" />
