@@ -42,6 +42,7 @@
                     <MenuItem Header="Cl_ear Trouble Codes" Command="{Binding ClearTroubleCodesCommand}" />
                     <Separator Height="2"/>
                     <MenuItem Header="_Bus Monitor..." Command="{Binding OpenBusMonitorCommand}" />
+                    <MenuItem Header="Dump _RAM..." Command="{Binding OpenDumpRamCommand}" />
                 </MenuItem>
                 <MenuItem Header="_Options">
                     <MenuItem Header="_User Defined Key" Command="{Binding UserDefinedKeyCommand}" />

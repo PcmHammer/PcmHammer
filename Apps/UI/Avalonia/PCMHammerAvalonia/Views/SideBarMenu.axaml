@@ -111,6 +111,14 @@
                                 <TextBlock Text="Bus Monitor" VerticalAlignment="Center"/>
                             </StackPanel>
                     </Button>
+                    <Button HorizontalAlignment="Stretch" Command="{Binding OpenDumpRamCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ic:FluentIcon Icon="Memory"
+                                               Width="24" Height="24"
+                                               VerticalAlignment="Center"/>
+                                <TextBlock Text="Dump RAM" VerticalAlignment="Center"/>
+                            </StackPanel>
+                    </Button>
                     <Button HorizontalAlignment="Stretch" Command="{Binding CancelCurrentCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <ic:FluentIcon Icon="DismissCircle"
