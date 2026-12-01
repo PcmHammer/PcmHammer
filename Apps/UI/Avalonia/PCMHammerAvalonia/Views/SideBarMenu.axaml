@@ -103,6 +103,14 @@
                                 <TextBlock Text="Clear Codes" VerticalAlignment="Center"/>
                             </StackPanel>
                     </Button>
+                    <Button HorizontalAlignment="Stretch" Command="{Binding OpenBusMonitorCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ic:FluentIcon Icon="DataTrending"
+                                               Width="24" Height="24"
+                                               VerticalAlignment="Center"/>
+                                <TextBlock Text="Bus Monitor" VerticalAlignment="Center"/>
+                            </StackPanel>
+                    </Button>
                     <Button HorizontalAlignment="Stretch" Command="{Binding CancelCurrentCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <ic:FluentIcon Icon="DismissCircle"
