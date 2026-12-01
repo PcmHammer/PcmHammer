@@ -1263,6 +1263,7 @@ public partial class MainWindowViewModel : ViewModelBase
         this.Readings.Clear();
         _rowsById.Clear();
         this.IsConnected = false;
+        this.UpdateDeviceSummary();
         this.StatusText = "Disconnected.";
     }
 
@@ -1276,6 +1277,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         try
         {
+            string? portUsed = null;   // for the Devices summary once connected
 #if !ANDROID
             // J2534 pass-through drivers are Windows-only; Android has no J2534 path, so it compiles
             // down to the serial branch below.
@@ -1300,6 +1302,8 @@ public partial class MainWindowViewModel : ViewModelBase
                     this.StatusText = "No serial ports found - plug in an interface or use Select Device.";
                     return;
                 }
+
+                portUsed = portName;
 
                 if (this.SelectedDeviceType == null)
                 {
@@ -1333,14 +1337,20 @@ public partial class MainWindowViewModel : ViewModelBase
                 Enable4xReadWrite = this.Enable4x,
             };
 
-            Response<uint> osResponse = await _vehicle.QueryOperatingSystemId(CancellationToken.None);
-            if (osResponse.Status != ResponseStatus.Success)
+            // Look for the PCM on every bus the interface can reach (VPW, then CAN), as the WinForms
+            // logger does. QueryOperatingSystemId is the VPW-shaped query and never changes bus, so a
+            // CAN PCM was never found. This also leaves the interface on the bus that answered, and
+            // Vehicle.LastDetectedBus is what makes the logging session poll a CAN PCM the CAN way.
+            this.StatusText = "Looking for the PCM on VPW and CAN...";
+            DetectedModule? pcm = await _vehicle.DetectAndSelectPcm(CancellationToken.None);
+            if (pcm == null)
             {
-                this.StatusText = $"Connected to {_device.GetDeviceType()}, but could not identify the PCM.";
+                this.StatusText = $"Connected to {_device.GetDeviceType()}, but no PCM was found on VPW or CAN.";
                 return;
             }
 
-            _osid = osResponse.Value;
+            _osid = pcm.Osid;
+            string bus = pcm.Bus == BusProtocol.Can500k ? "CAN" : "VPW";
 
             _database = new ParameterDatabase(PlatformPaths.ResourceDirectory);
             _database.LoadDatabase();
@@ -1358,7 +1368,13 @@ public partial class MainWindowViewModel : ViewModelBase
             this.TryLoadDefaultProfile();
 
             this.IsConnected = true;
-            this.StatusText = $"Connected: {_device.GetDeviceType()}, OSID {_osid}.";
+            this.StatusText = $"Connected: {_device.GetDeviceType()}, OSID {_osid} on {bus}.";
+
+            // Say what was actually found, not just what was asked for: "Auto-detect on COM2" becomes
+            // "OBDX Pro VT on COM2 - CAN". Disconnect puts the selection back.
+            this.DeviceSummary = portUsed != null
+                ? $"{_device.GetDeviceType()} on {portUsed} - {bus}"
+                : $"J2534: {this.SelectedJ2534Device} - {bus}";
 
             // Auto start logging if asked and parameters are already selected (the Configuration option).
             if (this.AutoStartLogging && !this.IsLogging && this.BuildSelectedColumns().Count > 0)
