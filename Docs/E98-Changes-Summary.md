@@ -19,7 +19,7 @@ This fork adds **ACDelco E98** CAN Diesel ECM (**Freescale/NXP MPC5674F**, 4 MiB
 | `Kernels/PPC-CAN-Asm-E98/BuildKernel.cmd` | `devkitPPC` (`powerpc-eabi-as -mvle`, `ld`, `objcopy`) build script |
 | `Kernels/PPC-CAN-Asm-E98/Kernel-E98.bin` | Compiled native E98 read/write kernel (`4974` bytes) |
 | `Kernels/build/Kernel-E98.bin` | Synchronized copy embedded by `PCMHammer.csproj` |
-| `E98-Changes-Summary.md` | This changelog summarizing all additions and modifications vs. upstream GitHub |
+| `Docs/E98-Changes-Summary.md` | This changelog summarizing all additions and modifications vs. upstream GitHub |
 
 ---
 
