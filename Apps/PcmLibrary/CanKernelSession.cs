@@ -92,6 +92,7 @@ namespace PcmHacking
                 await this.IdentifyFlashChip(cancellationToken);
             }
 
+            await this.ReadShadowPassword(cancellationToken);
             return true;
         }
 
