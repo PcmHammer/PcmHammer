@@ -825,6 +825,7 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         // A gauge was added, removed or pointed at another parameter: lock what the dashboard needs now.
         this.ApplyDashboardRequirements();
+        this.UpdateDashboardStatus();
 
         _gaugesById.Clear();
         foreach (GaugeTile tile in this.Gauges)
