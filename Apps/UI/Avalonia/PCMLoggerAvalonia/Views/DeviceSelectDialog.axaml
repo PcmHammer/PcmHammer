@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="PCMLoggerAvalonia.Views.DeviceSelectDialog"
-        Width="380" SizeToContent="Height"
+        Width="400" SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         Title="Select OBD2 Device">
@@ -9,6 +9,7 @@
     <StackPanel Margin="16" Spacing="8">
         <TextBlock Text="Device category" FontWeight="SemiBold"/>
         <StackPanel Orientation="Horizontal" Spacing="16">
+            <RadioButton x:Name="NoneRadio" GroupName="Category" Content="None"/>
             <RadioButton x:Name="SerialRadio" GroupName="Category" Content="Serial port" IsChecked="True"/>
             <RadioButton x:Name="J2534Radio" GroupName="Category" Content="J2534"/>
         </StackPanel>
@@ -30,9 +31,22 @@
 
         <CheckBox x:Name="FourXCheck" Content="Enable 4x communication" Margin="0,4,0,0"/>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
-            <Button Content="Cancel" Click="Cancel_Click"/>
-            <Button Content="OK" Click="Ok_Click" IsDefault="True"/>
-        </StackPanel>
+        <!-- Progress / result of Auto Detect and Test, or what is currently selected -->
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,4,0,0"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+
+        <!-- A plain button dressed as a link; opens the recommended interface's purchase page -->
+        <Button x:Name="BuyLink" Click="BuyLink_Click" Padding="0" Background="Transparent"
+                BorderThickness="0" HorizontalAlignment="Left" Cursor="Hand">
+            <TextBlock Text="Buy an OBDX Pro (supports this project)" TextDecorations="Underline"
+                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+        </Button>
+
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,8,0,0">
+            <Button x:Name="AutoDetectButton" Grid.Column="0" Content="Auto Detect" Click="AutoDetect_Click" Margin="0,0,8,0"/>
+            <Button x:Name="TestButton" Grid.Column="1" Content="Test" Click="Test_Click"/>
+            <Button x:Name="CancelButton" Grid.Column="3" Content="Cancel" Click="Cancel_Click" Margin="0,0,8,0"/>
+            <Button x:Name="OkButton" Grid.Column="4" Content="OK" Click="Ok_Click" IsDefault="True"/>
+        </Grid>
     </StackPanel>
 </Window>
