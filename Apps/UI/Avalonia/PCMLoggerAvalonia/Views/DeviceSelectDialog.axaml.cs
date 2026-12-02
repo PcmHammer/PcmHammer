@@ -222,28 +222,24 @@ public partial class DeviceSelectDialog : Window
     // Open the selected interface and run its initialization, so a bad choice shows up before Connect.
     private async void Test_Click(object? sender, RoutedEventArgs e)
     {
-        Device? device;
+        bool serial = this.IsSerial;
+        string? portName = (this.PortBox.SelectedItem as SerialPortInfo)?.PortName;
+        string? type = this.DeviceTypeBox.SelectedItem as string;
+        bool autoDetect = type == null || type == AutoDetect;
+
         string target;
         string onPort = string.Empty;
 
-        if (this.IsSerial)
+        if (serial)
         {
-            string? portName = (this.PortBox.SelectedItem as SerialPortInfo)?.PortName;
             if (string.IsNullOrEmpty(portName))
             {
                 await this.ShowMessageAsync("Test Device", "Choose a serial port to test first.");
                 return;
             }
 
-            string? type = this.DeviceTypeBox.SelectedItem as string;
             onPort = " on " + portName;
-            target = (type == null || type == AutoDetect ? "serial device" : type) + onPort;
-
-            this.SetBusy(true);
-            this.StatusText.Text = "Opening " + target + "...";
-            device = type == null || type == AutoDetect
-                ? await DeviceFactory.AutoDetectSerialDevice(portName, _logger)
-                : DeviceFactory.CreateSerialDevice(portName, type, _logger);
+            target = (autoDetect ? "serial device" : type) + onPort;
         }
         else
         {
@@ -256,17 +252,73 @@ public partial class DeviceSelectDialog : Window
             }
 
             target = j2534;
-            this.SetBusy(true);
-            this.StatusText.Text = "Opening " + target + "...";
-            device = DeviceFactory.CreateJ2534Device(j2534, _logger);
 #else
             await this.ShowMessageAsync("Test Device", "J2534 is not available on this platform.");
             return;
 #endif
         }
 
+        // Everything from here on is inside the try, so that however the open or the test goes (an exception,
+        // a timeout, a cancelled dialog) the finally still releases the device and re-enables the buttons.
+        Device? device = null;
+        this.SetBusy(true);
         try
         {
+            this.StatusText.Text = "Opening " + target + "...";
+
+            // Opening can fail or hang just as testing can, so it is inside the try and timed like Auto Detect.
+            if (serial)
+            {
+                if (autoDetect)
+                {
+                    Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(portName!, _logger);
+                    if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
+                    {
+                        // If the scan finishes later, close what it opened so the port is not left held.
+                        _ = detectTask.ContinueWith(
+                            t =>
+                            {
+                                try
+                                {
+                                    if (t.IsFaulted)
+                                    {
+                                        _ = t.Exception;
+                                    }
+                                    else if (t.Status == TaskStatus.RanToCompletion)
+                                    {
+                                        t.Result?.Dispose();
+                                    }
+                                }
+                                catch (Exception)
+                                {
+                                    // Nothing is waiting on this any more.
+                                }
+                            },
+                            TaskScheduler.Default);
+
+                        this.StatusText.Text = "Timed out opening " + target + ".";
+                        await this.ShowMessageAsync(
+                            "Test Device",
+                            "FAIL" + Environment.NewLine + Environment.NewLine +
+                            "Timed out opening " + target + "." + Environment.NewLine + Environment.NewLine +
+                            "The port may be in use, or the device may not be responding.");
+                        return;
+                    }
+
+                    device = detectTask.Result;
+                }
+                else
+                {
+                    device = DeviceFactory.CreateSerialDevice(portName, type, _logger);
+                }
+            }
+            else
+            {
+#if !LINUX_CLI
+                device = DeviceFactory.CreateJ2534Device(this.J2534Box.SelectedItem as string, _logger);
+#endif
+            }
+
             if (device == null)
             {
                 this.StatusText.Text = "Could not create " + target + ".";
