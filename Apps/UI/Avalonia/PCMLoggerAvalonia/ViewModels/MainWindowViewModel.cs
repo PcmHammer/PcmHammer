@@ -768,16 +768,19 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 #endif
 
-    /// <summary>Add a new gauge at a default spot (the caller opens the editor to configure it).</summary>
+    /// <summary>
+    /// Add a new gauge at a default spot (the caller opens the editor to configure it). It starts with no
+    /// parameter, so nothing is polled until one is chosen on purpose; it used to take the first parameter
+    /// in the alphabetical list, a meaningless raw value, which stayed if the editor was cancelled.
+    /// </summary>
     public GaugeTile AddGauge()
     {
-        ParameterOption? first = this.AvailableParameters.FirstOrDefault();
         GaugeLayout layout = new()
         {
             Kind = GaugeKind.Round,
-            PidId = first?.Id ?? string.Empty,
-            Title = first?.Name ?? "New gauge",
-            Units = first?.Units ?? string.Empty,
+            PidId = string.Empty,
+            Title = "New gauge",
+            Units = string.Empty,
             RangeLow = 0,
             RangeHigh = 100,
             Digits = 1,
@@ -798,6 +801,18 @@ public partial class MainWindowViewModel : ViewModelBase
     public void RemoveGauge(GaugeTile tile)
     {
         this.Gauges.Remove(tile);
+        this.ReindexGauges();
+    }
+
+    /// <summary>Detach a gauge from its parameter, as the WinForms right-click menu does. It stays on the
+    /// dashboard, reset to look like a newly added gauge (no parameter, title or units), until a parameter is
+    /// chosen for it again; choosing one fills the title back in.</summary>
+    public void UnbindGauge(GaugeTile tile)
+    {
+        tile.ParameterId = string.Empty;
+        tile.Title = "New gauge";
+        tile.Units = string.Empty;
+        tile.ClearValue();
         this.ReindexGauges();
     }
 
