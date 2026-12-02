@@ -43,6 +43,13 @@ namespace PcmHacking
         private IReadOnlyList<LogColumn>? pendingColumns;
         private volatile bool reconfigureRequested;
 
+        // The columns the running session was last opened with, so the session can be rebuilt with the
+        // same columns when only the auxiliary bus changes. Guarded by sync.
+        private IReadOnlyList<LogColumn> activeColumns = Array.Empty<LogColumn>();
+
+        // Optional second bus read alongside the PCM. Null means no auxiliary columns. Guarded by sync.
+        private AuxiliaryBusLogger? auxiliaryBus;
+
         // CSV recording. The loop writes each row to the recorder while one is set; start/stop manage
         // the file. Guarded by recordLock so the loop never writes to a stream being closed.
         private readonly object recordLock = new object();
@@ -50,6 +57,12 @@ namespace PcmHacking
         private StreamWriter? recordStream;
         private IReadOnlyList<string> columnNames = Array.Empty<string>();
         private int recordedRows;
+
+        // The last few seconds of rows, so a recording that starts on an event (auto-save) can include the
+        // lead-up to it. Off (zero seconds) unless a front end asks for it. Guarded by recordLock.
+        private readonly Queue<(DateTime Time, string[] Values)> preTriggerRows =
+            new Queue<(DateTime Time, string[] Values)>();
+        private double preTriggerSeconds;
         private string? recordPath;
 
         /// <summary>Raised once per complete row of readings, in column order.</summary>
@@ -113,7 +126,38 @@ namespace PcmHacking
 
                 this.cancellation = new CancellationTokenSource();
                 CancellationToken token = this.cancellation.Token;
+                this.activeColumns = columns;
                 this.loopTask = Task.Run(() => this.RunLoop(columns, token));
+            }
+        }
+
+        /// <summary>
+        /// Read broadcast parameters from a second bus alongside the PCM, or stop doing so by passing
+        /// null. The auxiliary columns follow the PCM's in each row and in the recording. The caller owns
+        /// the logger and the device behind it (opening, starting and stopping them); this only decides
+        /// whether the session includes its columns.
+        /// </summary>
+        /// <remarks>
+        /// If logging is running, the session is reopened between rows with the same columns, as for a
+        /// profile change, so the new column set takes effect without a Stop and Start. Any recording is
+        /// closed by that, because its header would no longer match.
+        /// </remarks>
+        public void SetAuxiliaryBus(AuxiliaryBusLogger? busLogger)
+        {
+            lock (this.sync)
+            {
+                if (ReferenceEquals(this.auxiliaryBus, busLogger))
+                {
+                    return;
+                }
+
+                this.auxiliaryBus = busLogger;
+
+                if (this.loopTask != null && !this.loopTask.IsCompleted)
+                {
+                    this.pendingColumns = this.pendingColumns ?? this.activeColumns;
+                    this.reconfigureRequested = true;
+                }
             }
         }
 
@@ -220,6 +264,27 @@ namespace PcmHacking
         }
 
         /// <summary>True while a recording file is open.</summary>
+        /// <summary>
+        /// How many seconds of rows to keep, so that a recording started on an event also contains what
+        /// led up to it. The kept rows are written at the start of the recording, before the rows that
+        /// follow. Zero, the default, keeps none and leaves recording exactly as it was.
+        /// </summary>
+        public double PreTriggerSeconds
+        {
+            get { lock (this.recordLock) { return this.preTriggerSeconds; } }
+            set
+            {
+                lock (this.recordLock)
+                {
+                    this.preTriggerSeconds = Math.Max(0, value);
+                    if (this.preTriggerSeconds == 0)
+                    {
+                        this.preTriggerRows.Clear();
+                    }
+                }
+            }
+        }
+
         public bool IsRecording
         {
             get { lock (this.recordLock) { return this.recorder != null; } }
@@ -250,15 +315,35 @@ namespace PcmHacking
 
             this.StopRecording();
 
+            // With a lead-up to include, count elapsed time from the start of it, so the first kept row
+            // reads zero and the trigger falls PreTriggerSeconds in.
+            DateTime? start = null;
+            lock (this.recordLock)
+            {
+                if (this.preTriggerSeconds > 0 && this.preTriggerRows.Count > 0)
+                {
+                    start = DateTime.Now.AddSeconds(-this.preTriggerSeconds);
+                }
+            }
+
             StreamWriter stream = new StreamWriter(path, append: false);
-            LogFileWriter writer = new LogFileWriter(stream, null);
+            LogFileWriter writer = new LogFileWriter(stream, start);
             await writer.WriteHeader(columns).ConfigureAwait(false);
 
             lock (this.recordLock)
             {
+                this.recordedRows = 0;
+
+                // The lead-up first, then the rows the loop writes from here on. Both happen under the
+                // lock the loop holds when it adds a row, so no row is missed or written twice.
+                foreach ((DateTime Time, string[] Values) buffered in this.preTriggerRows)
+                {
+                    writer.WriteLine(buffered.Values, buffered.Time);
+                    this.recordedRows++;
+                }
+
                 this.recordStream = stream;
                 this.recorder = writer;
-                this.recordedRows = 0;
                 this.recordPath = path;
             }
 
@@ -300,11 +385,25 @@ namespace PcmHacking
         /// any unsupported parameters. Used for the first open and each live reconfiguration.</summary>
         private async Task<LogSession> OpenSessionAsync(IReadOnlyList<LogColumn> columns, CancellationToken token)
         {
-            LogSession session = new LogSession(
-                new IParameterSource[]
-                {
-                    new PcmParameterSource(this.vehicle, this.osid, this.logger),
-                });
+            // Source order is column order: the PCM first, then the auxiliary bus if one is set, which
+            // is the order the WinForms logger's log file and display use.
+            List<IParameterSource> sources = new List<IParameterSource>
+            {
+                new PcmParameterSource(this.vehicle, this.osid, this.logger),
+            };
+
+            AuxiliaryBusLogger? auxiliary;
+            lock (this.sync)
+            {
+                auxiliary = this.auxiliaryBus;
+            }
+
+            if (auxiliary != null)
+            {
+                sources.Add(new AuxiliaryBusParameterSource(auxiliary, enabled: true));
+            }
+
+            LogSession session = new LogSession(sources);
 
             if (!await session.Open(columns, token).ConfigureAwait(false))
             {
@@ -318,6 +417,9 @@ namespace PcmHacking
             lock (this.recordLock)
             {
                 this.columnNames = session.GetColumnNames().ToList();
+
+                // Rows kept from an earlier session have different columns.
+                this.preTriggerRows.Clear();
             }
 
             if (session.UnsupportedParameters.Count > 0)
@@ -347,6 +449,8 @@ namespace PcmHacking
                         lock (this.sync)
                         {
                             next = this.pendingColumns ?? columns;
+                            this.pendingColumns = null;
+                            this.activeColumns = next;
                             this.reconfigureRequested = false;
                         }
 
@@ -408,6 +512,17 @@ namespace PcmHacking
                                 this.recorder.WriteLine(row.Select(element => element.ValueAsString));
                                 this.recordedRows++;
                             }
+
+                            if (this.preTriggerSeconds > 0)
+                            {
+                                DateTime now = DateTime.Now;
+                                this.preTriggerRows.Enqueue((now, row.Select(element => element.ValueAsString).ToArray()));
+                                while (this.preTriggerRows.Count > 0
+                                    && (now - this.preTriggerRows.Peek().Time).TotalSeconds > this.preTriggerSeconds)
+                                {
+                                    this.preTriggerRows.Dequeue();
+                                }
+                            }
                         }
                     }
                 }
@@ -429,6 +544,7 @@ namespace PcmHacking
                 lock (this.recordLock)
                 {
                     this.columnNames = Array.Empty<string>();
+                    this.preTriggerRows.Clear();
                 }
 
                 if (session != null)

@@ -95,6 +95,38 @@
                                 <TextBlock Text="Halt Kernel" VerticalAlignment="Center"/>
                             </StackPanel>
                     </Button>
+                    <Button HorizontalAlignment="Stretch" Command="{Binding ClearTroubleCodesCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ic:FluentIcon Icon="Eraser"
+                                               Width="24" Height="24"
+                                               VerticalAlignment="Center"/>
+                                <TextBlock Text="Clear Codes" VerticalAlignment="Center"/>
+                            </StackPanel>
+                    </Button>
+                    <Button HorizontalAlignment="Stretch" Command="{Binding OpenBusMonitorCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ic:FluentIcon Icon="DataTrending"
+                                               Width="24" Height="24"
+                                               VerticalAlignment="Center"/>
+                                <TextBlock Text="Bus Monitor" VerticalAlignment="Center"/>
+                            </StackPanel>
+                    </Button>
+                    <Button HorizontalAlignment="Stretch" Command="{Binding OpenDumpRamCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ic:FluentIcon Icon="Memory"
+                                               Width="24" Height="24"
+                                               VerticalAlignment="Center"/>
+                                <TextBlock Text="Dump RAM" VerticalAlignment="Center"/>
+                            </StackPanel>
+                    </Button>
+                    <Button HorizontalAlignment="Stretch" Command="{Binding OpenCrankRelearnCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ic:FluentIcon Icon="ArrowSync"
+                                               Width="24" Height="24"
+                                               VerticalAlignment="Center"/>
+                                <TextBlock Text="Crank Relearn" VerticalAlignment="Center"/>
+                            </StackPanel>
+                    </Button>
                     <Button HorizontalAlignment="Stretch" Command="{Binding CancelCurrentCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <ic:FluentIcon Icon="DismissCircle"

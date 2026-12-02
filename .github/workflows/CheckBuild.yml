@@ -12,6 +12,8 @@
 # 2026-08-11 - Antus <pcmhacking.net> Delete the temp kernels artifact in its own job, after
 #                                     all consumers, instead of racing them from the app jobs
 # 2026-08-21 - Antus <pcmhacking.net> Add the WPF front end
+# 2026-11-17 - Antus <pcmhacking.net> Add the Avalonia front ends (Windows, Linux, Android)
+# 2026-12-01 - Antus <pcmhacking.net> Drop Uno; pin the .NET SDK in global.json
 #
 
 name: CheckBuild
@@ -35,7 +37,7 @@ on:
   pull_request:
 
 # One run per branch/PR: a new push supersedes the build still running for the previous one, instead
-# of leaving several full builds (kernels + WinForms + WPF + Uno + installer) racing to finish.
+# of leaving several full builds (kernels + WinForms + WPF + Avalonia + installer) racing to finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   # Never cancel a release build partway through.
@@ -222,8 +224,9 @@ jobs:
       with:
         name: Temp_Kernels_${{github.sha}}
         path: TemporaryArtifactStorage
+        retention-days: 1   # a failed run keeps it for "Re-run failed jobs"; see CleanupKernelsArtifact
 
-  # Everything built on Linux. Currently the command-line build: the WinForms/CLI/WPF/Uno-Windows
+  # Everything built on Linux. Currently the command-line build: the WinForms/CLI/WPF
   # builds need Windows, so they live in the WindowsApps job, while this one only needs .NET and the
   # kernels artifact. Publishes a self-contained, single-file binary named "pcmhammer-cli" with the
   # kernels embedded in it, and uploads that single binary as the artifact.
@@ -336,6 +339,38 @@ jobs:
         name: PCMHammer_Linux_CLI_${{ env.CLI_ARTIFACT_SUFFIX }}_${{ github.sha }}
         path: TemporaryArtifactStorage/LinuxCLI
 
+    # Avalonia builds on a release tag too, carrying the tag version (see WindowsApps). The kernels
+    # staged above are embedded in the flasher.
+    - name: Publish Avalonia Linux (self-contained, single-file)
+      shell: pwsh
+      run: |
+        $versionArgs = @()
+        if ("${{ startsWith(github.ref, 'refs/tags/') }}" -eq "true") {
+          . "Apps/build/Get-BuildVersion.ps1"
+          $versionArgs = Get-VersionProperties (Get-BuildVersion -Version "${{ github.ref_name }}")
+        }
+        foreach ($p in 'PCMHammerAvalonia.Linux', 'PCMLoggerAvalonia.Desktop') {
+          dotnet publish "Apps/UI/Avalonia/$p/$p.csproj" -c Release -r linux-x64 @versionArgs
+          if ($LASTEXITCODE -ne 0) { throw "$p publish failed." }
+        }
+
+    - name: Stage Avalonia Linux payload
+      run: |
+        dest=TemporaryArtifactStorage/AvaloniaLinux
+        mkdir -p "$dest"
+        for p in PCMHammerAvalonia.Linux PCMLoggerAvalonia.Desktop; do
+          pub=Apps/UI/Avalonia/$p/bin/Release/net10.0/linux-x64/publish
+          [ -f "$pub/$p" ] || { echo "::error::Avalonia output not found at $pub/$p"; exit 1; }
+          cp "$pub"/* "$dest/"
+          chmod +x "$dest/$p"
+        done
+
+    - name: Upload Avalonia Linux artifact (experimental)
+      uses: actions/upload-artifact@v7
+      with:
+        name: PCMHammer_Avalonia_Linux_experimental_${{ env.CLI_ARTIFACT_SUFFIX }}_${{ github.sha }}
+        path: TemporaryArtifactStorage/AvaloniaLinux
+
     # On a release tag, attach the binary to the GitHub Release so it is a public download
     # rather than a login-only workflow artifact. The WindowsApps job publishes the same
     # release with the Windows assets; whichever job gets there first creates it and the
@@ -368,7 +403,7 @@ jobs:
         fi
 
   # Everything built on Windows: the WinForms apps, the Windows CLI, the installer/portable
-  # packages, and the experimental WPF and Uno targets.
+  # packages, and the experimental WPF and Avalonia targets.
   WindowsApps:
     name: Windows Apps
     needs: Kernels
@@ -379,8 +414,8 @@ jobs:
       # defaults are never used - the "Read app versions" step overwrites them
       # at runtime via $GITHUB_ENV before the upload steps reference them.
       WINFORMS_ARTIFACT_SUFFIX: ''
-      UNO_ARTIFACT_SUFFIX: ''
       WPF_ARTIFACT_SUFFIX: ''
+      AVALONIA_ARTIFACT_SUFFIX: ''
       CLI_ARTIFACT_SUFFIX: ''
       PACKAGE_TOKEN: ''
 
@@ -409,24 +444,8 @@ jobs:
         name: Temp_Kernels_${{github.sha}}
         path: TemporaryArtifactStorage/Kernels
 
-    - name: Inject kernels into Uno assets
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      shell: pwsh
-      run: |
-        $unoSharedAssetKernelPath = "Apps/UI/UnoUI/PcmHacking.UnoUI/Assets/Kernels"
-        $unoAndroidAssetKernelPath = "Apps/UI/UnoUI/PcmHacking.UnoUI/Platforms/Android/Assets/Kernels"
-        New-Item -ItemType Directory -Force -Path $unoSharedAssetKernelPath | Out-Null
-        New-Item -ItemType Directory -Force -Path $unoAndroidAssetKernelPath | Out-Null
-        Copy-Item -Path "TemporaryArtifactStorage/Kernels/*.bin" -Destination $unoSharedAssetKernelPath -Force
-        Copy-Item -Path "TemporaryArtifactStorage/Kernels/*.bin" -Destination $unoAndroidAssetKernelPath -Force
-
-    - name: Install Uno-Check
-      run: dotnet tool install --global Uno.Check --version 1.34.1.0
-
-    - name: Run Uno-Check to install dependencies
-      run: uno-check -v --ci --non-interactive --fix --skip vswin --skip androidemulator
-
-    - name: Restore Uno workloads
+    # Installs the Android workload the Avalonia Android heads need.
+    - name: Restore workloads
       run: dotnet workload restore Apps/PcmApps.sln
 
     - name: Restore NuGet packages
@@ -498,29 +517,7 @@ jobs:
         if ($env:IS_RELEASE_TAG -eq 'True') { $versionArgs += @('-Version', $env:RELEASE_TAG) }
         & "Apps/build/Build-Apps.ps1" -Configuration $env:BUILD_CONFIG @versionArgs
 
-    # Uno is experimental and dev-only. On a release tag it is skipped entirely so it
-    # cannot be attached to (or block) the release; on normal pushes/PRs it still builds
-    # and is published as experimental workflow artifacts. The same gate is applied to
-    # every Uno build/stage/upload step below.
-    # Platform=x86 is required, not optional. The project pins a 32-bit apphost (so the process can
-    # load 32-bit J2534 driver DLLs), but the Windows App SDK selects its native binaries from
-    # $(Platform), not from the RuntimeIdentifier. Building without it produces an x86 apphost beside
-    # x64 WinAppSDK natives, and the app dies on startup with BadImageFormatException (0x8007000B)
-    # inside WindowsAppRuntime_EnsureIsLoaded.
-    - name: Build Uno Windows (Debug)
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      run: dotnet build Apps/UI/UnoUI/PcmHacking.UnoUI/PcmHacking.UnoUI.csproj -c Debug -f net10.0-windows10.0.26100.0 -p:Platform=x86
-
-    - name: Publish Uno Android (Release APK)
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      run: >
-        dotnet publish Apps/UI/UnoUI/PcmHacking.UnoUI/PcmHacking.UnoUI.csproj
-        -c Release
-        -f net10.0-android
-        -p:AndroidPackageFormat=apk
-        -p:EmbedAssembliesIntoApk=true
-
-    # The WPF front end is experimental and dev-only, on the same footing as Uno: skipped
+    # The WPF front end is experimental and dev-only: skipped
     # entirely on a release tag so it cannot be attached to (or block) the release, and
     # published only as an experimental workflow artifact on normal pushes/PRs. The same
     # gate is applied to every WPF build/stage/upload step below.
@@ -542,22 +539,39 @@ jobs:
         Copy-Item -Path "TemporaryArtifactStorage/Kernels/*.bin" -Destination "Kernels/build" -Force
         dotnet publish Apps/UI/WPF/PCMHammer/PCMHammer.csproj -c Release -r win-x86
 
+    # Avalonia is where the front ends are heading, so unlike WPF it also builds on a
+    # release tag, carrying the tag version. win-x86 for the same 32-bit J2534 reason as WPF.
+    - name: Publish Avalonia Windows + Android
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path Kernels/build | Out-Null
+        Copy-Item -Path "TemporaryArtifactStorage/Kernels/*.bin" -Destination "Kernels/build" -Force
+        if (!(Get-ChildItem "Kernels/build/*.bin")) { throw "No kernels in Kernels/build to embed." }
+        $versionArgs = @()
+        if ($env:IS_RELEASE_TAG -eq 'True') {
+          . "Apps/build/Get-BuildVersion.ps1"
+          $versionArgs = Get-VersionProperties (Get-BuildVersion -Version $env:RELEASE_TAG)
+        }
+        foreach ($p in 'PCMHammerAvalonia.Desktop', 'PCMLoggerAvalonia.Desktop') {
+          dotnet publish "Apps/UI/Avalonia/$p/$p.csproj" -c Release -r win-x86 @versionArgs
+          if ($LASTEXITCODE -ne 0) { throw "$p publish failed." }
+        }
+        foreach ($p in 'PCMHammerAvalonia.Android', 'PCMLoggerAvalonia.Android') {
+          dotnet publish "Apps/UI/Avalonia/$p/$p.csproj" -c Release @versionArgs
+          if ($LASTEXITCODE -ne 0) { throw "$p publish failed." }
+        }
+
     - name: Compute artifact names
       shell: pwsh
       run: |
         # WinForms + CLI artifacts are named after the git tag on a release (e.g. v2.0.0);
-        # development builds use a UTC stamp + branch name. The Uno and WPF (experimental)
-        # artifacts take their version from their own csproj (set by Release.ps1).
-        [xml]$uno = Get-Content "Apps/UI/UnoUI/PcmHacking.UnoUI/PcmHacking.UnoUI.csproj"
-        $unoDisplay = ($uno.Project.PropertyGroup | Where-Object { $_.ApplicationDisplayVersion } | Select-Object -First 1).ApplicationDisplayVersion
-        $unoVersion = ($uno.Project.PropertyGroup | Where-Object { $_.ApplicationVersion } | Select-Object -First 1).ApplicationVersion
-
+        # development builds use a UTC stamp + branch name. The WPF (experimental)
+        # artifact takes its version from its own csproj (set by Release.ps1).
         [xml]$wpf = Get-Content "Apps/UI/WPF/PCMHammer/PCMHammer.csproj"
         $wpfVersion = ($wpf.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
 
         $isReleaseTag = ($env:IS_RELEASE_TAG -eq "True")
         $timestampUtc = [DateTime]::UtcNow.ToString("yyyyMMdd_HHmmss")
-        $unoLooksUnversioned = ($unoDisplay -eq "0.0.0.0")
         $wpfLooksUnversioned = ($wpfVersion -eq "0.0.0.0")
         $branchNameRaw = if ([string]::IsNullOrWhiteSpace($env:GITHUB_HEAD_REF)) { $env:GITHUB_REF_NAME } else { $env:GITHUB_HEAD_REF }
         $branchNameSafe = $branchNameRaw -replace '[\\/]', '-'
@@ -571,12 +585,6 @@ jobs:
           $winFormsArtifactSuffix = $devSuffix
         }
 
-        if ($isReleaseTag -and -not $unoLooksUnversioned -and -not [string]::IsNullOrWhiteSpace($unoDisplay) -and -not [string]::IsNullOrWhiteSpace($unoVersion)) {
-          $unoArtifactSuffix = "v$unoDisplay.$unoVersion"
-        } else {
-          $unoArtifactSuffix = $devSuffix
-        }
-
         if ($isReleaseTag -and -not $wpfLooksUnversioned -and -not [string]::IsNullOrWhiteSpace($wpfVersion)) {
           $wpfArtifactSuffix = "v$wpfVersion"
         } else {
@@ -585,127 +593,13 @@ jobs:
 
         # CLI shares the same version as WinForms since they are built from the same codebase.
         $cliArtifactSuffix = $winFormsArtifactSuffix
+        # Avalonia is stamped from the tag on a release, so it is named after the tag too.
+        $avaloniaArtifactSuffix = $winFormsArtifactSuffix
 
-        "UNO_DISPLAY_VERSION=$unoDisplay" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-        "UNO_APP_VERSION=$unoVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "WINFORMS_ARTIFACT_SUFFIX=$winFormsArtifactSuffix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-        "UNO_ARTIFACT_SUFFIX=$unoArtifactSuffix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "WPF_ARTIFACT_SUFFIX=$wpfArtifactSuffix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "AVALONIA_ARTIFACT_SUFFIX=$avaloniaArtifactSuffix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "CLI_ARTIFACT_SUFFIX=$cliArtifactSuffix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-    - name: Stage Uno Windows artifact payload
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      shell: pwsh
-      run: |
-        # Built with Platform=x86, so the output is under bin\x86\...\win-x86. Matched explicitly
-        # rather than by globbing bin recursively: the old glob took the first match by sorted path
-        # and could pick a stale or wrong-architecture folder.
-        $unoWindowsOutput = Get-ChildItem -Path "Apps/UI/UnoUI/PcmHacking.UnoUI/bin/x86/Debug" -Recurse -File -ErrorAction SilentlyContinue `
-          | Where-Object {
-              $_.Name -eq "PcmHacking.UnoUI.exe" -and
-              $_.FullName -like "*net10.0-windows*win-x86*"
-            } `
-          | Select-Object -First 1
-
-        if (!$unoWindowsOutput) {
-          throw "Uno Windows output not found under Apps/UI/UnoUI/PcmHacking.UnoUI/bin/x86/Debug (expected net10.0-windows*/win-x86/PcmHacking.UnoUI.exe)"
-        }
-
-        # The apphost and the Windows App SDK natives must be the same architecture. When they are not,
-        # the app installs and launches to a BadImageFormatException that no build step would otherwise
-        # notice, so check it here rather than shipping it.
-        function Get-PEArch([string]$p) {
-          $fs = [IO.File]::OpenRead($p); $br = New-Object IO.BinaryReader($fs)
-          try {
-            $fs.Seek(0x3C,'Begin') | Out-Null; $peOff = $br.ReadInt32()
-            $fs.Seek($peOff,'Begin') | Out-Null
-            if ($br.ReadUInt32() -ne 0x4550) { return 'notPE' }
-            switch ($br.ReadUInt16()) { 0x14c {'x86'} 0x8664 {'x64'} 0xAA64 {'arm64'} default {'unknown'} }
-          } finally { $br.Close(); $fs.Close() }
-        }
-
-        $outDir = $unoWindowsOutput.Directory.FullName
-        $hostArch = Get-PEArch $unoWindowsOutput.FullName
-        $native = Join-Path $outDir "Microsoft.ui.xaml.dll"
-        if (!(Test-Path $native)) { throw "Windows App SDK native Microsoft.ui.xaml.dll not found in $outDir" }
-        $nativeArch = Get-PEArch $native
-        Write-Host "Uno Windows apphost: $hostArch, WindowsAppSDK native: $nativeArch"
-        if ($hostArch -ne 'x86' -or $nativeArch -ne 'x86') {
-          throw "Architecture mismatch: apphost is $hostArch and WindowsAppSDK native is $nativeArch - both must be x86. Check that Platform=x86 was passed to the build."
-        }
-
-        New-Item -ItemType Directory -Force -Path TemporaryArtifactStorage/UnoWindows | Out-Null
-        Copy-Item -Path "TemporaryArtifactStorage/Kernels/*.bin" -Destination "TemporaryArtifactStorage/UnoWindows" -Force
-        Copy-Item -Path "$outDir/*" -Destination "TemporaryArtifactStorage/UnoWindows" -Recurse -Force
-        Copy-Item -Path "Apps/UI/WindowsForms/PcmLogger/*.LogProfile" -Destination "TemporaryArtifactStorage/UnoWindows" -Force
-        Copy-Item -Path "Apps/UI/WindowsForms/PcmLogger/Parameters.*.xml" -Destination "TemporaryArtifactStorage/UnoWindows" -Force
-
-    - name: Stage Uno Android artifact payload
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      shell: pwsh
-      run: |
-        $androidBinRoot = (Resolve-Path "Apps/UI/UnoUI/PcmHacking.UnoUI/bin").Path
-        $androidApks = Get-ChildItem -Path $androidBinRoot -Recurse -File -Filter "*.apk" -ErrorAction SilentlyContinue `
-          | Where-Object { $_.FullName -like "*net10.0-android*" }
-
-        if (!$androidApks -or $androidApks.Count -eq 0) {
-          throw "Uno Android APK files not found under Apps/UI/UnoUI/PcmHacking.UnoUI/bin"
-        }
-
-        New-Item -ItemType Directory -Force -Path TemporaryArtifactStorage/UnoAndroid | Out-Null
-
-        # Prefer a signed/unsigned pair when available; otherwise include all APKs found.
-        $signedApk = $androidApks | Where-Object { $_.Name -match "(?i)signed" } | Select-Object -First 1
-        $unsignedApk = $androidApks | Where-Object { $_.Name -match "(?i)unsigned" } | Select-Object -First 1
-
-        $apkSelection = @()
-        if ($signedApk) { $apkSelection += $signedApk }
-        if ($unsignedApk) { $apkSelection += $unsignedApk }
-        if ($apkSelection.Count -eq 0) { $apkSelection = $androidApks }
-
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        foreach ($apk in ($apkSelection | Sort-Object FullName -Unique)) {
-          $zip = [System.IO.Compression.ZipFile]::OpenRead($apk.FullName)
-          try {
-            # Check the path the app actually loads from. PermissionMethods reads the asset folder
-            # "Assets/Kernels", which the csproj's AndroidAsset Link puts at assets/Assets/Kernels.
-            # This used to accept assets/Kernels too, which is only where the "Inject kernels into
-            # Uno assets" step copies them - so the guard passed on that copy alone and would not
-            # have noticed the real embed being empty.
-            $kernelEntries = $zip.Entries | Where-Object {
-              $_.FullName -like "assets/Assets/Kernels/Kernel-*.bin" -or
-              $_.FullName -like "assets/Assets/Kernels/Loader-*.bin"
-            }
-            if (!$kernelEntries -or $kernelEntries.Count -eq 0) {
-              throw "APK '$($apk.Name)' does not contain kernel assets."
-            }
-
-            # Android packaging can vary across SDK/toolchain versions:
-            # - classic managed assemblies (*.dll)
-            # - AOT outputs (libaot-*.dll.so)
-            # - native-style outputs (lib*.so) for app-specific assemblies
-            # - assembly store payloads (assemblies/*.blob or assemblies/*.dll)
-            $appAssemblyEntries = $zip.Entries | Where-Object {
-              $_.FullName -match '(?i)(PcmHacking|PcmLibrary|net[._]PCMHammer[._]Uno).*(\.dll(\.so)?$|\.so$)' -or
-              $_.FullName -match '(?i)^assemblies/.*\.(blob|dll|manifest)$'
-            }
-            if (!$appAssemblyEntries -or $appAssemblyEntries.Count -eq 0) {
-              $diagnosticEntries = $zip.Entries |
-                Where-Object { $_.FullName -match "(?i)(\\.dll|\\.so|\\.blob|assemblies/)" } |
-                Select-Object -ExpandProperty FullName -First 60
-              if ($diagnosticEntries) {
-                Write-Host "APK payload diagnostics for '$($apk.Name)':"
-                $diagnosticEntries | ForEach-Object { Write-Host "  $_" }
-              }
-              throw "APK '$($apk.Name)' does not contain expected app payload entries."
-            }
-          }
-          finally {
-            $zip.Dispose()
-          }
-
-          Copy-Item -Path $apk.FullName -Destination "TemporaryArtifactStorage/UnoAndroid" -Force
-        }
 
     - name: Stage WPF Windows artifact payload
       if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -730,6 +624,36 @@ jobs:
           throw "WPF exe is only $exeSizeMb MB - expected ~59 MB self-contained; the bundle looks incomplete."
         }
 
+    - name: Stage Avalonia artifact payloads
+      shell: pwsh
+      run: |
+        $win = "TemporaryArtifactStorage/AvaloniaWindows"
+        New-Item -ItemType Directory -Force -Path $win | Out-Null
+        foreach ($p in 'PCMHammerAvalonia.Desktop', 'PCMLoggerAvalonia.Desktop') {
+          $pub = "Apps/UI/Avalonia/$p/bin/Release/net10.0/win-x86/publish"
+          if (!(Test-Path "$pub/$p.exe")) { throw "Avalonia single-file output not found at $pub/$p.exe" }
+          # SkiaSharp and HarfBuzz ship native .pdbs that land beside the exe.
+          Copy-Item -Path "$pub/*" -Destination $win -Exclude *.pdb -Force
+        }
+
+        $android = "TemporaryArtifactStorage/AvaloniaAndroid"
+        New-Item -ItemType Directory -Force -Path $android | Out-Null
+        foreach ($p in 'PCMHammerAvalonia.Android', 'PCMLoggerAvalonia.Android') {
+          Copy-Item -Path "Apps/UI/Avalonia/$p/bin/Release/net10.0-android/publish/*.apk" -Destination $android -Force
+        }
+
+        # The flasher copies its kernels out of the APK's asset root at startup.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $apk = Get-Item "$android/net.pcmhacking.pcmhammeravalonia-Signed.apk"
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($apk.FullName)
+        try {
+          if (!($zip.Entries | Where-Object { $_.FullName -like 'assets/Kernel-*.bin' })) {
+            throw "APK '$($apk.Name)' does not contain kernel assets."
+          }
+        } finally {
+          $zip.Dispose()
+        }
+
     # --- Package the WinForms apps into the installer + portable, in this same job, so
     #     no redundant intermediate (raw WinForms/CLI) artifacts are published.
     #     PACKAGE_TOKEN / PACKAGE_APP_VERSION are set by the
@@ -749,8 +673,8 @@ jobs:
         & "Apps/build/Build-Portable.ps1" `
           -StagingRoot $staging -OutputName "PCMHammer_$($env:PACKAGE_TOKEN)_Portable" -OutputDir $dist
 
-    # GitHub lists run artifacts alphabetically: Linux_CLI (from the LinuxApps job), then
-    # Portable, Setup, Uno_Android, Uno_Windows, WPF_Windows.
+    # GitHub lists run artifacts alphabetically: Avalonia_Android, Avalonia_Linux (from the
+    # LinuxApps job), Avalonia_Windows, Linux_CLI (LinuxApps), then Portable, Setup, WPF_Windows.
     - name: Upload installer artifact
       uses: actions/upload-artifact@v7
       with:
@@ -768,20 +692,6 @@ jobs:
         name: PCMHammer_Portable_${{ env.WINFORMS_ARTIFACT_SUFFIX }}_${{ github.sha }}
         path: dist/PCMHammer_${{ env.PACKAGE_TOKEN }}_Portable
 
-    - name: Upload Uno Android artifact (experimental)
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      uses: actions/upload-artifact@v7
-      with:
-        name: PCMHammer_Uno_Android_experimental_${{ env.UNO_ARTIFACT_SUFFIX }}_${{ github.sha }}
-        path: TemporaryArtifactStorage/UnoAndroid
-
-    - name: Upload Uno Windows artifact (experimental)
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      uses: actions/upload-artifact@v7
-      with:
-        name: PCMHammer_Uno_Windows_experimental_${{ env.UNO_ARTIFACT_SUFFIX }}_${{ github.sha }}
-        path: TemporaryArtifactStorage/UnoWindows
-
     - name: Upload WPF Windows artifact (experimental)
       if: ${{ !startsWith(github.ref, 'refs/tags/') }}
       uses: actions/upload-artifact@v7
@@ -789,8 +699,20 @@ jobs:
         name: PCMHammer_WPF_Windows_experimental_${{ env.WPF_ARTIFACT_SUFFIX }}_${{ github.sha }}
         path: TemporaryArtifactStorage/WPF
 
+    - name: Upload Avalonia Android artifact (experimental)
+      uses: actions/upload-artifact@v7
+      with:
+        name: PCMHammer_Avalonia_Android_experimental_${{ env.AVALONIA_ARTIFACT_SUFFIX }}_${{ github.sha }}
+        path: TemporaryArtifactStorage/AvaloniaAndroid
+
+    - name: Upload Avalonia Windows artifact (experimental)
+      uses: actions/upload-artifact@v7
+      with:
+        name: PCMHammer_Avalonia_Windows_experimental_${{ env.AVALONIA_ARTIFACT_SUFFIX }}_${{ github.sha }}
+        path: TemporaryArtifactStorage/AvaloniaWindows
+
     # On an x.x.x / x.x.x.x tag push, publish a GitHub Release and attach the WinForms
-    # installer + portable zip (the public, supported downloads). The Uno and WPF targets
+    # installer + portable zip (the public, supported downloads). The WPF and Avalonia targets
     # are experimental and are intentionally NOT attached - they remain only as workflow
     # run-artifacts above. Re-running on an existing tag updates the assets in place.
     - name: Publish GitHub Release
@@ -828,12 +750,14 @@ jobs:
   #
   # Any future job that downloads Temp_Kernels_<sha> must be added to "needs" below.
   #
-  # always() so the artifact is still cleaned up when a consumer fails or is cancelled.
+  # success() only: when a consumer fails or is cancelled the artifact is kept, so "Re-run
+  # failed jobs" can still download it (deleting it here made that re-run fail every time).
+  # It expires after a day on its own (retention-days on the upload).
   # This job deliberately does not fail the run - a leftover temp artifact expires on its
   # own and is not worth turning a good build red over.
   CleanupKernelsArtifact:
     needs: [ Kernels, LinuxApps, WindowsApps ]
-    if: always()
+    if: success()
     runs-on: ubuntu-24.04
 
     steps:

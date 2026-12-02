@@ -48,6 +48,10 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(WriteFullFlashCloneCommand))]
     [NotifyCanExecuteChangedFor(nameof(BruteForceUnlockCommand))]
     [NotifyCanExecuteChangedFor(nameof(HaltRunningKernelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearTroubleCodesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenBusMonitorCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenDumpRamCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenCrankRelearnCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReadPropertiesCommand))]
     [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
     [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
@@ -233,6 +237,185 @@ public partial class MainWindowViewModel : ObservableObject
             // Visual delay to let the user visually inspect the final status message
             await Task.Delay(2000);
             if (!IsOperationRunning) StatusText = "Ready";
+        }
+    }
+
+    /// <summary>
+    /// Clears the PCM's trouble codes (ports the Uno "Reset Codes" action). Same call the other UIs use;
+    /// it does not touch flash.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
+    public async Task ClearTroubleCodes()
+    {
+        if (Vehicle == null) return;
+        if (IsOperationRunning) return;
+
+        IsDrawerOpen = false;
+        StatusText = "Clearing trouble codes...";
+
+        try
+        {
+            IsOperationRunning = true;
+            await Task.Run(async () =>
+            {
+                // A kernel left running would swallow the request, so leave it first, as Uno does.
+                await Vehicle.ExitKernel();
+                await Vehicle.ClearTroubleCodes();
+            });
+
+            StatusText = "Trouble codes cleared.";
+        }
+        catch (Exception ex)
+        {
+            _logger.AddUserMessage("Exception while clearing trouble codes.");
+            _logger.AddDebugMessage(ex.ToString());
+            StatusText = "Clearing trouble codes failed.";
+        }
+        finally
+        {
+            IsOperationRunning = false;
+        }
+    }
+
+    /// <summary>
+    /// Opens the passive bus monitor (ports the Uno Bus Monitor page). It only listens; nothing is sent
+    /// to the PCM. The window is modal, so no other operation can use the device while it is open.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
+    public async Task OpenBusMonitor()
+    {
+        if (Vehicle == null) return;
+        if (IsOperationRunning) return;
+
+        IsDrawerOpen = false;
+        StatusText = "Bus Monitor";
+
+        try
+        {
+            IsOperationRunning = true;
+#if ANDROID
+            var viewModel = new BusMonitorViewModel(Vehicle, _logger);
+            var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+            {
+                Title = "Bus Monitor",
+                Content = new Views.DialogBoxes.BusMonitorView { DataContext = viewModel },
+                CloseButtonText = "Close",
+            };
+
+            TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+            if (topLevel != null) await dialog.ShowAsync(topLevel);
+            else await dialog.ShowAsync();
+
+            // Closing the dialog must end the capture so the device is released.
+            viewModel.Stop();
+#else
+            Window? owner = null;
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                owner = desktop.MainWindow;
+
+            var dialog = new BusMonitorDialogBox(Vehicle, _logger);
+            await dialog.ShowDialog<bool?>(owner!);
+#endif
+        }
+        finally
+        {
+            IsOperationRunning = false;
+            StatusText = "Ready";
+        }
+    }
+
+    /// <summary>
+    /// Opens Dump RAM (ports the Uno Dump RAM page). It reads the PCM's RAM into a file and never writes
+    /// to the PCM. The window is modal, so no other operation can use the device while it is open.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
+    public async Task OpenDumpRam()
+    {
+        if (Vehicle == null) return;
+        if (IsOperationRunning) return;
+
+        IsDrawerOpen = false;
+        StatusText = "Dump RAM";
+
+        try
+        {
+            IsOperationRunning = true;
+#if ANDROID
+            var viewModel = new DumpRamViewModel(Vehicle, _logger, _fileDialogService);
+            var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+            {
+                Title = "Dump RAM",
+                Content = new Views.DialogBoxes.DumpRamView { DataContext = viewModel },
+                CloseButtonText = "Close",
+            };
+
+            TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+            if (topLevel != null) await dialog.ShowAsync(topLevel);
+            else await dialog.ShowAsync();
+
+            // Closing the dialog must stop any dump still running so the device is released.
+            viewModel.Stop();
+#else
+            Window? owner = null;
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                owner = desktop.MainWindow;
+
+            var dialog = new DumpRamDialogBox(Vehicle, _logger, _fileDialogService);
+            await dialog.ShowDialog<bool?>(owner!);
+#endif
+        }
+        finally
+        {
+            IsOperationRunning = false;
+            StatusText = "Ready";
+        }
+    }
+
+    /// <summary>
+    /// Opens Crank Relearn (ports the Uno Crank Relearn page). It reads the entry conditions from the
+    /// PCM and, only when the user presses Start, sends the relearn request. It does not touch flash.
+    /// The window is modal, so no other operation can use the device while it is open.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
+    public async Task OpenCrankRelearn()
+    {
+        if (Vehicle == null) return;
+        if (IsOperationRunning) return;
+
+        IsDrawerOpen = false;
+        StatusText = "Crank Relearn";
+
+        try
+        {
+            IsOperationRunning = true;
+#if ANDROID
+            var viewModel = new CrankRelearnViewModel(Vehicle, _logger);
+            var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+            {
+                Title = "Crank Relearn",
+                Content = new Views.DialogBoxes.CrankRelearnView { DataContext = viewModel },
+                CloseButtonText = "Close",
+            };
+
+            TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+            if (topLevel != null) await dialog.ShowAsync(topLevel);
+            else await dialog.ShowAsync();
+
+            // Closing the dialog must stop polling the PCM so the device is released.
+            viewModel.Stop();
+#else
+            Window? owner = null;
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                owner = desktop.MainWindow;
+
+            var dialog = new CrankRelearnDialogBox(Vehicle, _logger);
+            await dialog.ShowDialog<bool?>(owner!);
+#endif
+        }
+        finally
+        {
+            IsOperationRunning = false;
+            StatusText = "Ready";
         }
     }
     #endregion
@@ -758,6 +941,44 @@ public partial class MainWindowViewModel : ObservableObject
         if (Vehicle == null || PcmFlasher == null || IsOperationRunning)
             return;
 
+        bool useAutoPcmType;
+        PcmType selectedPcmType;
+
+#if ANDROID
+        var pickerViewModel = new PcmSelectViewModel();
+        pickerViewModel.SelectedPCMType = pickerViewModel.PCMTypes[0];
+
+        var pickerContent = new Views.DialogBoxes.PcmTypeSelectView { DataContext = pickerViewModel };
+        var typeDialog = new FluentAvalonia.UI.Controls.FAContentDialog
+        {
+            Title = "PCM Type",
+            Content = pickerContent,
+        };
+
+        bool typeAccepted = false;
+        pickerViewModel.RequestClose += () => typeDialog.Hide();
+        pickerViewModel.RequestAcceptandClose += () =>
+        {
+            typeAccepted = true;
+            typeDialog.Hide();
+        };
+
+        TopLevel? typeTopLevel = Views.MainView.Current is { } tv ? TopLevel.GetTopLevel(tv) : null;
+        if (typeTopLevel != null)
+            await typeDialog.ShowAsync(typeTopLevel);
+        else
+            await typeDialog.ShowAsync();
+
+        if (!typeAccepted)
+        {
+            _logger.AddUserMessage("Comparison canceled by user (dialog closed).");
+            StatusText = "Ready";
+            return;
+        }
+
+        useAutoPcmType = pickerViewModel.SelectedPCMType == PcmType.Undefined;
+        selectedPcmType = pickerViewModel.SelectedPCMType;
+#else
         // Resolve owner window for modal presentation
         Window? activeWindow = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
         if (activeWindow == null)
@@ -766,8 +987,8 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        PcmTypeSelectDialogBox dialog = new();
-        bool? dialogResult = await dialog.ShowDialog<bool?>(activeWindow);
+        PcmTypeSelectDialogBox desktopTypeDialog = new();
+        bool? dialogResult = await desktopTypeDialog.ShowDialog<bool?>(activeWindow);
 
         if (dialogResult != true)
         {
@@ -776,7 +997,9 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        bool useAutoPcmType = dialog.SelectedPCMType == PcmType.Undefined;
+        useAutoPcmType = desktopTypeDialog.SelectedPCMType == PcmType.Undefined;
+        selectedPcmType = desktopTypeDialog.SelectedPCMType;
+#endif
         StatusText = "Preparing for Comparison...";
 
         // FIX: Await the async file picker call
@@ -795,7 +1018,7 @@ public partial class MainWindowViewModel : ObservableObject
             StatusText = "Comparing PCM Blocks...";
             _cancellationTokenSource = new CancellationTokenSource();
 
-            PcmType forcedPcmType = useAutoPcmType ? PcmType.Undefined : dialog.SelectedPCMType;
+            PcmType forcedPcmType = useAutoPcmType ? PcmType.Undefined : selectedPcmType;
 
             bool success = await PcmFlasher.WritePcmAsync(
                 WriteType.Compare,
@@ -1227,17 +1450,20 @@ public partial class MainWindowViewModel : ObservableObject
     /// </summary>
     private void AddInitialLogMessages()
     {
+        // "Build: <date>" unless the exe carries a release file version (see Apps/RELEASE.md).
+        string versionLine = AppInfo.GetVersionOrBuildLine(Generated.BuildTime);
+
         // Add user messages to the log
         _logger.AddUserMessage("PCM Hammer");
-        _logger.AddUserMessage("Copyright (C) 2018-2026 PcmHacking.net - GPL v3");
-        _logger.AddUserMessage("Version: 2.0.0");
-        _logger.AddUserMessage($"Running at: {DateTime.Now:dddd, MMMM d yyyy, HH:mm:ss}");
+        _logger.AddUserMessage(AppInfo.CopyrightNotice);
+        _logger.AddUserMessage(versionLine);
+        _logger.AddUserMessage(AppInfo.GetRunningAtMessage());
         _logger.AddUserMessage("Thanks for using PCM Hammer.");
         // Add debug messages to the debug log
         _logger.AddDebugMessage("PCM Hammer");
-        _logger.AddDebugMessage("Copyright (C) 2018-2026 PcmHacking.net - GPL v3");
-        _logger.AddDebugMessage("Version: 2.0.0");
-        _logger.AddDebugMessage($"Running at: {DateTime.Now:dddd, MMMM d yyyy, HH:mm:ss}");
+        _logger.AddDebugMessage(AppInfo.CopyrightNotice);
+        _logger.AddDebugMessage(versionLine);
+        _logger.AddDebugMessage(AppInfo.GetRunningAtMessage());
         _logger.AddDebugMessage("Thanks for using PCM Hammer.");
     }
 

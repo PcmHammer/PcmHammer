@@ -67,11 +67,14 @@ namespace PcmHacking
                 return new MockDevice(port, logger);
             }
 
+            logger.AddDebugMessage("Detect: probing for an AVT.");
             AvtDevice avt = new AvtDevice(port, logger);
             if ((await avt.ResetDevice()).Status == ResponseStatus.Success)
             {
                 return avt;
             }
+
+            logger.AddDebugMessage("Detect: not an AVT; switching to 115200 baud for the text probes.");
 
             await port.ChangeBaudRate(115200);
             await port.Send(Encoding.ASCII.GetBytes("\r")); // Send this to make sure we have readiness.
@@ -99,7 +102,7 @@ namespace PcmHacking
 
             // Ask for the identity first. The ELM probes below accept any non-empty reply that does
             // not start with "?", so they must not get a chance to claim an OBDX Pro.
-            string result = await TestIdString(port, "AT@1\r"); // Identifies an OBDX Pro.
+            string result = await TestIdString(port, logger, "AT@1\r"); // Identifies an OBDX Pro.
             if (result.StartsWith("OBDX"))
             {
                 return new OBDXProDevice(port, logger);
@@ -108,31 +111,31 @@ namespace PcmHacking
             // A CAN-only SLCAN adapter ignores the AT/ELM probes completely, so it can only be found
             // by its own version command. The ELM family answers "V" with "?", which keeps them out
             // of this branch, and the OBDX Pro has already been claimed above.
-            result = await TestIdString(port, "V\r");
+            result = await TestIdString(port, logger, "V\r");
             if (result.Length > 0 && !result.StartsWith("?"))
             {
                 return new SlcanDevice(port, logger);
             }
 
-            result = await TestIdString(port, "STDI\r"); // Only a scantool device will reply correctly.
+            result = await TestIdString(port, logger, "STDI\r"); // Only a scantool device will reply correctly.
             if (result.Length > 0 && !result.StartsWith("?"))
             {
                 return new ElmDevice(port, logger);
             }
 
-            result = await TestIdString(port, "AT #1\r"); // Unique to AllPros.
+            result = await TestIdString(port, logger, "AT #1\r"); // Unique to AllPros.
             if (result.Length > 0 && !result.StartsWith("?"))
             {
                 return new ElmDevice(port, logger);
             }
 
-            result = await TestIdString(port, "AT@1\r"); // Not a unique command, but a specific reply.
+            result = await TestIdString(port, logger, "AT@1\r"); // Not a unique command, but a specific reply.
             if (result.StartsWith("OBDX"))
             {
                 return new OBDXProDevice(port, logger);
             }
 
-            result = await TestIdString(port, "AT I"); // Didn't detect any specific known device; generic ELM.
+            result = await TestIdString(port, logger, "AT I"); // Didn't detect any specific known device; generic ELM.
             if (result.Length > 0 && !result.StartsWith("?"))
             {
                 return new ElmDevice(port, logger);
@@ -149,23 +152,60 @@ namespace PcmHacking
             return null;
         }
 
-        private static async Task<string> TestIdString(IPort port, string idString)
+        private static async Task<string> TestIdString(IPort port, ILogger logger, string idString)
         {
             await port.DiscardBuffers();
             System.Threading.Thread.Sleep(500);
-            byte[] buffer = new byte[idString.Length + 2];
             await port.Send(Encoding.ASCII.GetBytes(idString));
 
-            int bytesRead;
-            try
+            // A serial read returns as soon as ANY byte has arrived, so one read can return the
+            // first part of a reply ("OB" of "OBDX MX+") and the match below then fails. Keep
+            // reading until the adapter's prompt arrives, or the line goes quiet after some data,
+            // or a second and a half has passed. A device that does not recognise the command may
+            // not answer at all (a CAN-only adapter, for example): that is an empty reply, so
+            // auto-detect moves on to the next probe instead of aborting. A timed-out read comes
+            // back as 0 bytes from StandardPort, and as a TimeoutException from some other ports.
+            byte[] buffer = new byte[256];
+            byte[] chunk = new byte[64];
+            int bytesRead = 0;
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            long lastData = 0;
+            while (clock.ElapsedMilliseconds < 1500 && bytesRead < buffer.Length)
             {
-                bytesRead = await port.Receive(buffer, 0, buffer.Length);
+                int n;
+                try
+                {
+                    n = await port.Receive(chunk, 0, chunk.Length);
+                }
+                catch (TimeoutException)
+                {
+                    n = 0;
+                }
+
+                if (n > 0)
+                {
+                    n = Math.Min(n, buffer.Length - bytesRead);
+                    Array.Copy(chunk, 0, buffer, bytesRead, n);
+                    bytesRead += n;
+                    lastData = clock.ElapsedMilliseconds;
+                    if (Array.IndexOf(buffer, (byte)'>', 0, bytesRead) >= 0)
+                    {
+                        break;
+                    }
+                }
+                else if (bytesRead > 0 && clock.ElapsedMilliseconds - lastData > 150)
+                {
+                    break;
+                }
+                else
+                {
+                    await Task.Delay(10);
+                }
             }
-            catch (TimeoutException)
+
+            if (bytesRead == 0)
             {
-                // A device that does not recognise this identify command may not answer at all (a
-                // CAN-only adapter, for example). Treat the silence as an empty reply rather than a
-                // fault, so auto-detect moves on to the next probe instead of aborting.
+                logger.AddDebugMessage($"Detect: sent \"{idString.Trim()}\", no answer.");
                 return string.Empty;
             }
 
@@ -183,7 +223,18 @@ namespace PcmHacking
                 }
             }
 
-            return printable.ToString().Trim();
+            string answer = printable.ToString().Trim();
+
+            // An adapter with echo on (an OBDX Pro does not always honour "AT E0") repeats the command in
+            // front of its reply: "AT@1" comes back as "AT@1OBDX Pro VT>", and "V" as "V?>". Drop the
+            // echoed command, or the replies below are misread (the second looks like an SLCAN version).
+            string echoed = idString.Trim();
+            if (echoed.Length > 0 && answer.StartsWith(echoed, StringComparison.Ordinal))
+            {
+                answer = answer.Substring(echoed.Length).Trim();
+            }
+            logger.AddDebugMessage($"Detect: sent \"{idString.Trim()}\", got {bytesRead} bytes: \"{answer}\".");
+            return answer;
         }
     }
 }
