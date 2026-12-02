@@ -823,7 +823,10 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>Rebuild the id-to-gauges map (after a gauge is added, removed or repointed).</summary>
     public void ReindexGauges()
     {
+        // A gauge was added, removed or pointed at another parameter: lock what the dashboard needs now.
+        this.ApplyDashboardRequirements();
         this.UpdateDashboardStatus();
+
         _gaugesById.Clear();
         foreach (GaugeTile tile in this.Gauges)
         {
@@ -845,6 +848,80 @@ public partial class MainWindowViewModel : ViewModelBase
     // While true, parameter-row changes don't rebuild the readings pane (used for bulk updates).
     private bool _suppressReadingRebuild;
 
+    /// <summary>
+    /// The parameter ids the dashboard shows: every bound gauge, and the traces of monitors that are shown.
+    /// Read from the loaded package's monitors rather than the live ones, so a log opened for playback
+    /// (whose traces are made from the log's own columns) never locks rows.
+    /// </summary>
+    private HashSet<string> DashboardRequiredIds()
+    {
+        HashSet<string> required = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (GaugeTile tile in this.Gauges)
+        {
+            if (!string.IsNullOrEmpty(tile.ParameterId))
+            {
+                required.Add(tile.ParameterId);
+            }
+        }
+
+        foreach (MonitorLayout monitor in _sourcePackage.Monitors.Where(m => m.Visible))
+        {
+            foreach (MonitorSeriesLayout series in monitor.Series.Where(s => s.IsBound && s.Visible))
+            {
+                required.Add(series.PidId!);
+            }
+        }
+
+        return required;
+    }
+
+    /// <summary>
+    /// Tick and lock the Parameters-tab rows the dashboard needs, and hand back the ones it no longer does.
+    /// A row that is released keeps whatever tick it has, as in WinForms. Called whenever the dashboard, the
+    /// rows or a profile change.
+    /// </summary>
+    private void ApplyDashboardRequirements()
+    {
+        if (this.ParameterRows.Count == 0)
+        {
+            return;
+        }
+
+        HashSet<string> required = this.DashboardRequiredIds();
+        bool ticked = false;
+
+        // One rebuild at the end, however many rows are ticked.
+        bool wasSuppressed = _suppressReadingRebuild;
+        _suppressReadingRebuild = true;
+        try
+        {
+            foreach (ParameterRow row in this.ParameterRows)
+            {
+                bool locked = required.Contains(row.Id);
+                if (locked && !row.Enabled)
+                {
+                    row.Enabled = true;
+                    ticked = true;
+                }
+
+                row.IsRequiredByDashboard = locked;
+            }
+        }
+        finally
+        {
+            _suppressReadingRebuild = wasSuppressed;
+        }
+
+        // When a bulk update is already running (opening a profile) it rebuilds and reconfigures itself.
+        if (ticked && !wasSuppressed)
+        {
+            this.IsProfileModified = true;
+            this.RebuildReadings();
+            this.ReconfigureIfLogging();
+        }
+    }
+
     /// <summary>Build the Parameters-tab rows from the supported PIDs and watch them for changes.</summary>
     private void PopulateParameterRows(IEnumerable<Parameter> parameters)
     {
@@ -857,6 +934,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         this.OnParameterFilterChanged(this.ParameterFilter);
+        this.ApplyDashboardRequirements();
         this.RebuildReadings();
     }
 
@@ -1044,6 +1122,9 @@ public partial class MainWindowViewModel : ViewModelBase
                     row.Enabled = true;
                 }
             }
+
+            // The profile may leave out parameters the dashboard shows; those stay ticked and locked.
+            this.ApplyDashboardRequirements();
         }
         finally
         {

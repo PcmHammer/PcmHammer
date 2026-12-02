@@ -48,6 +48,31 @@ public sealed class ParameterRow : ObservableObject
     private string _selectedUnit;
     public string SelectedUnit { get => _selectedUnit; set => SetProperty(ref _selectedUnit, value); }
 
+    private bool _isRequiredByDashboard;
+    /// <summary>
+    /// True while a dashboard gauge or monitor trace shows this parameter. It is then ticked and locked, as in
+    /// the WinForms logger, because a gauge for a parameter that is not logged would silently show nothing.
+    /// </summary>
+    public bool IsRequiredByDashboard
+    {
+        get => _isRequiredByDashboard;
+        set
+        {
+            if (SetProperty(ref _isRequiredByDashboard, value))
+            {
+                this.OnPropertyChanged(nameof(CanEdit));
+                this.OnPropertyChanged(nameof(RequiredToolTip));
+            }
+        }
+    }
+
+    /// <summary>Whether the Enable box and the Units choice can be changed.</summary>
+    public bool CanEdit => !_isRequiredByDashboard;
+
+    /// <summary>Why the row is locked, or null when it is not.</summary>
+    public string? RequiredToolTip =>
+        _isRequiredByDashboard ? "Required by the dashboard. Unbind the gauge to release it." : null;
+
     private bool _matchesFilter = true;
     /// <summary>False while the Parameters search box hides this row.</summary>
     public bool MatchesFilter { get => _matchesFilter; set => SetProperty(ref _matchesFilter, value); }

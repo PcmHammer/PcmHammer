@@ -171,11 +171,13 @@
                                         <DataTemplate x:DataType="vm:ParameterRow">
                                             <Grid ColumnDefinitions="60,60,*,150" Margin="2,2"
                                                   IsVisible="{Binding MatchesFilter}">
-                                                <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}" HorizontalAlignment="Center"/>
+                                                <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}" HorizontalAlignment="Center"
+                                                          IsEnabled="{Binding CanEdit}"/>
                                                 <CheckBox Grid.Column="1" IsChecked="{Binding Zoom}" HorizontalAlignment="Center"/>
                                                 <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center"/>
                                                 <ComboBox Grid.Column="3" ItemsSource="{Binding UnitOptions}"
                                                           SelectedItem="{Binding SelectedUnit}"
+                                                          IsEnabled="{Binding CanEdit}"
                                                           HorizontalAlignment="Stretch"/>
                                             </Grid>
                                         </DataTemplate>
