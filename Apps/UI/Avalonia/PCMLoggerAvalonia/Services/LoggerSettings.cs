@@ -61,6 +61,23 @@ public class LoggerSettings
     /// <summary>VPW 4x communication; on by default, as in the WinForms logger.</summary>
     public bool Enable4x { get; set; } = true;
 
+    // The Configuration tab: which views are shown, the theme, auto start and the log folder. The WinForms
+    // logger remembers the same choices in its application settings.
+    public bool ShowDebug { get; set; } = true;
+    public bool ShowDashboard { get; set; } = true;
+    public bool ShowMonitors { get; set; } = true;
+    public bool ShowPids { get; set; }
+    public bool ShowZoom { get; set; }
+
+    /// <summary>"System", "Light" or "Dark".</summary>
+    public string Theme { get; set; } = "System";
+
+    /// <summary>Start reading as soon as the PCM is found, as the WinForms logger does by default.</summary>
+    public bool AutoStartLogging { get; set; } = true;
+
+    /// <summary>Where recordings are written; empty means the default (the user's Documents folder).</summary>
+    public string LogFolder { get; set; } = string.Empty;
+
     public static LoggerSettings Load()
     {
         try
