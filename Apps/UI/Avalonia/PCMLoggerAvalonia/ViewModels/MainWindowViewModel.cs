@@ -950,8 +950,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
         IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Load a dashboard",
+            Title = "Load a dashboard (Default.plz is the built-in one)",
             AllowMultiple = false,
+            SuggestedStartLocation = await GetDashboardsStartFolderAsync(storage),
             FileTypeFilter = new[]
             {
                 new FilePickerFileType("Dashboards (.plz, .adx)") { Patterns = new[] { "*.plz", "*.adx" } },
@@ -999,6 +1000,7 @@ public partial class MainWindowViewModel : ViewModelBase
             Title = "Save dashboard",
             DefaultExtension = "plz",
             SuggestedFileName = "dashboard.plz",
+            SuggestedStartLocation = await GetDashboardsStartFolderAsync(storage),
             FileTypeChoices = new[] { new FilePickerFileType("PcmLogger dashboards (.plz)") { Patterns = new[] { "*.plz" } } },
         });
 
@@ -1241,7 +1243,50 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         this.UpdateDeviceSummary();
+        WriteDefaultDashboardFile();
         this.BuildFromPackage(DefaultLoggerPackage.Create());
+    }
+
+    /// <summary>
+    /// Write the built-in dashboard as Default.plz in the Dashboards folder, so going back to it is just
+    /// Load Dashboard and picking that file. Rewritten at each start so it always matches this version;
+    /// a customized dashboard belongs under its own name. Desktop only: Android's pickers cannot see the
+    /// app's private folder.
+    /// </summary>
+    private static void WriteDefaultDashboardFile()
+    {
+#if !ANDROID
+        try
+        {
+            Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+            PlzFormat.Save(
+                Path.Combine(LoggerSettings.DashboardsFolder, LoggerSettings.DefaultDashboardFileName),
+                DefaultLoggerPackage.Create());
+        }
+        catch
+        {
+            // The picker still works; the default just isn't offered as a file.
+        }
+#endif
+    }
+
+    /// <summary>The Dashboards folder as a picker start location, or null where there isn't one.</summary>
+    private static async Task<IStorageFolder?> GetDashboardsStartFolderAsync(IStorageProvider storage)
+    {
+#if ANDROID
+        await Task.CompletedTask;
+        return null;
+#else
+        try
+        {
+            Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+            return await storage.TryGetFolderFromPathAsync(LoggerSettings.DashboardsFolder);
+        }
+        catch
+        {
+            return null;
+        }
+#endif
     }
 
     /// <summary>

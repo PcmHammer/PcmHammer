@@ -21,6 +21,13 @@ public class LoggerSettings
 
     private static readonly string SettingsFilePath = Path.Combine(SettingsFolder, "settings.json");
 
+    /// <summary>Where dashboards are kept; the Load and Save pickers start here, and the built-in
+    /// dashboard is written here as Default.plz so it can be picked like any other.</summary>
+    public static string DashboardsFolder { get; } = Path.Combine(SettingsFolder, "Dashboards");
+
+    /// <summary>The file name the built-in dashboard is written under.</summary>
+    public const string DefaultDashboardFileName = "Default.plz";
+
     /// <summary>Full paths of recently opened or saved profiles, newest first.</summary>
     public List<string> RecentProfiles { get; set; } = new();
 
