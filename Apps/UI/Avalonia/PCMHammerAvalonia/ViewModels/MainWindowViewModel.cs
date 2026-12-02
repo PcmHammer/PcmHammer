@@ -49,6 +49,9 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(BruteForceUnlockCommand))]
     [NotifyCanExecuteChangedFor(nameof(HaltRunningKernelCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearTroubleCodesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenBusMonitorCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenDumpRamCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenCrankRelearnCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReadPropertiesCommand))]
     [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
     [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
@@ -271,6 +274,148 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
+        }
+    }
+
+    /// <summary>
+    /// Opens the passive bus monitor (ports the Uno Bus Monitor page). It only listens; nothing is sent
+    /// to the PCM. The window is modal, so no other operation can use the device while it is open.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
+    public async Task OpenBusMonitor()
+    {
+        if (Vehicle == null) return;
+        if (IsOperationRunning) return;
+
+        IsDrawerOpen = false;
+        StatusText = "Bus Monitor";
+
+        try
+        {
+            IsOperationRunning = true;
+#if ANDROID
+            var viewModel = new BusMonitorViewModel(Vehicle, _logger);
+            var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+            {
+                Title = "Bus Monitor",
+                Content = new Views.DialogBoxes.BusMonitorView { DataContext = viewModel },
+                CloseButtonText = "Close",
+            };
+
+            TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+            if (topLevel != null) await dialog.ShowAsync(topLevel);
+            else await dialog.ShowAsync();
+
+            // Closing the dialog must end the capture so the device is released.
+            viewModel.Stop();
+#else
+            Window? owner = null;
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                owner = desktop.MainWindow;
+
+            var dialog = new BusMonitorDialogBox(Vehicle, _logger);
+            await dialog.ShowDialog<bool?>(owner!);
+#endif
+        }
+        finally
+        {
+            IsOperationRunning = false;
+            StatusText = "Ready";
+        }
+    }
+
+    /// <summary>
+    /// Opens Dump RAM (ports the Uno Dump RAM page). It reads the PCM's RAM into a file and never writes
+    /// to the PCM. The window is modal, so no other operation can use the device while it is open.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
+    public async Task OpenDumpRam()
+    {
+        if (Vehicle == null) return;
+        if (IsOperationRunning) return;
+
+        IsDrawerOpen = false;
+        StatusText = "Dump RAM";
+
+        try
+        {
+            IsOperationRunning = true;
+#if ANDROID
+            var viewModel = new DumpRamViewModel(Vehicle, _logger, _fileDialogService);
+            var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+            {
+                Title = "Dump RAM",
+                Content = new Views.DialogBoxes.DumpRamView { DataContext = viewModel },
+                CloseButtonText = "Close",
+            };
+
+            TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+            if (topLevel != null) await dialog.ShowAsync(topLevel);
+            else await dialog.ShowAsync();
+
+            // Closing the dialog must stop any dump still running so the device is released.
+            viewModel.Stop();
+#else
+            Window? owner = null;
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                owner = desktop.MainWindow;
+
+            var dialog = new DumpRamDialogBox(Vehicle, _logger, _fileDialogService);
+            await dialog.ShowDialog<bool?>(owner!);
+#endif
+        }
+        finally
+        {
+            IsOperationRunning = false;
+            StatusText = "Ready";
+        }
+    }
+
+    /// <summary>
+    /// Opens Crank Relearn (ports the Uno Crank Relearn page). It reads the entry conditions from the
+    /// PCM and, only when the user presses Start, sends the relearn request. It does not touch flash.
+    /// The window is modal, so no other operation can use the device while it is open.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
+    public async Task OpenCrankRelearn()
+    {
+        if (Vehicle == null) return;
+        if (IsOperationRunning) return;
+
+        IsDrawerOpen = false;
+        StatusText = "Crank Relearn";
+
+        try
+        {
+            IsOperationRunning = true;
+#if ANDROID
+            var viewModel = new CrankRelearnViewModel(Vehicle, _logger);
+            var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+            {
+                Title = "Crank Relearn",
+                Content = new Views.DialogBoxes.CrankRelearnView { DataContext = viewModel },
+                CloseButtonText = "Close",
+            };
+
+            TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+            if (topLevel != null) await dialog.ShowAsync(topLevel);
+            else await dialog.ShowAsync();
+
+            // Closing the dialog must stop polling the PCM so the device is released.
+            viewModel.Stop();
+#else
+            Window? owner = null;
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                owner = desktop.MainWindow;
+
+            var dialog = new CrankRelearnDialogBox(Vehicle, _logger);
+            await dialog.ShowDialog<bool?>(owner!);
+#endif
+        }
+        finally
+        {
+            IsOperationRunning = false;
+            StatusText = "Ready";
         }
     }
     #endregion
