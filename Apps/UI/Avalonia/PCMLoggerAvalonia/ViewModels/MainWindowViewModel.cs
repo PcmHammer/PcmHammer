@@ -595,6 +595,18 @@ public partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>The user chose the "None" category in Select Device: Connect has no interface to use.</summary>
     public bool NoInterface { get; set; }
+
+    /// <summary>Remember the current interface choice (and 4x) so it is still there after a restart.</summary>
+    public void SaveDeviceSelection()
+    {
+        _settings.NoInterface = this.NoInterface;
+        _settings.UseJ2534 = this.UseJ2534;
+        _settings.DevicePort = this.SelectedPortName ?? string.Empty;
+        _settings.DeviceType = this.SelectedDeviceType ?? string.Empty;
+        _settings.J2534Device = this.SelectedJ2534Device ?? string.Empty;
+        _settings.Enable4x = this.Enable4x;
+        _settings.Save();
+    }
     public string? SelectedJ2534Device { get; set; }
     public bool Enable4x { get; set; } = true;   // on by default, matching the WinForms logger
 
@@ -676,6 +688,7 @@ public partial class MainWindowViewModel : ViewModelBase
         this.SelectedPortName = choice.Value;
         this.SelectedDeviceType = null;
         this.UpdateDeviceSummary();
+        this.SaveDeviceSelection();
     }
 #endif
 
@@ -1234,6 +1247,15 @@ public partial class MainWindowViewModel : ViewModelBase
 
         _queryTimeRow.Value = "--";
         this.LoadRecentProfiles();
+
+        // The interface chosen last time (plain properties, so nothing is saved back by loading).
+        this.NoInterface = _settings.NoInterface;
+        this.UseJ2534 = _settings.UseJ2534;
+        this.SelectedPortName = string.IsNullOrEmpty(_settings.DevicePort) ? null : _settings.DevicePort;
+        this.SelectedDeviceType = string.IsNullOrEmpty(_settings.DeviceType) ? null : _settings.DeviceType;
+        this.SelectedJ2534Device = string.IsNullOrEmpty(_settings.J2534Device) ? null : _settings.J2534Device;
+        this.Enable4x = _settings.Enable4x;
+        this.UpdateDeviceSummary();
 
         // Backing fields, so loading the saved choices doesn't save them straight back.
         _autoSaveAccelerator = _settings.AutoSaveAccelerator;

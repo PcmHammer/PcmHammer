@@ -320,6 +320,7 @@ public partial class MainView : UserControl
             vm.SelectedJ2534Device = dialog.J2534DeviceType;
             vm.Enable4x = dialog.Enable4x;
             vm.UpdateDeviceSummary();
+            vm.SaveDeviceSelection();
         }
     }
 #endif
