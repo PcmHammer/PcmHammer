@@ -12,8 +12,8 @@ namespace PcmHacking
     /// </summary>
     /// <remarks>
     /// Deliberately the handful of fields that change how a gauge reads, not everything the format
-    /// can hold. Position and size are left to the layout, and the PID binding stays on the gauge's
-    /// right-click menu where it already was.
+    /// can hold. Position and size are left to the layout. The parameter can be changed here or from
+    /// the gauge's right-click menu; both use the same picker.
     ///
     /// Units rather than an expression: the conversion belongs to the parameter database, which is
     /// corrected and extended over time, and a per-gauge formula would freeze a copy of whatever was
@@ -31,6 +31,9 @@ namespace PcmHacking
         private readonly TextBox rangeHighBox = new TextBox();
         private readonly NumericUpDown digitsBox = new NumericUpDown();
         private readonly NumericUpDown arcBox = new NumericUpDown();
+        private readonly CheckBox scaleBox = new CheckBox();
+        private readonly NumericUpDown majorBox = new NumericUpDown();
+        private readonly NumericUpDown minorBox = new NumericUpDown();
         private readonly CheckBox alarmsBox = new CheckBox();
         private readonly TextBox alarmLowBox = new TextBox();
         private readonly TextBox alarmHighBox = new TextBox();
@@ -40,16 +43,25 @@ namespace PcmHacking
         private Color normalColor;
         private Color alarmColor;
 
-        public GaugePropertiesDialog(GaugeLayout gauge, string parameterName, IEnumerable<string> unitOptions)
+        private readonly Label parameterLabel = new Label();
+        private readonly Func<ParameterChoice?>? chooseParameter;
+        private ParameterChoice? chosen;
+
+        public GaugePropertiesDialog(
+            GaugeLayout gauge,
+            string parameterName,
+            IEnumerable<string> unitOptions,
+            Func<ParameterChoice?>? chooseParameter = null)
         {
             this.gauge = gauge ?? throw new ArgumentNullException(nameof(gauge));
+            this.chooseParameter = chooseParameter;
 
             this.Text = "Gauge properties";
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
             this.StartPosition = FormStartPosition.CenterParent;
-            this.ClientSize = new Size(344, 332);
+            this.ClientSize = new Size(344, 366);
 
             this.normalColor = FromPacked(gauge.NormalColor);
             this.alarmColor = FromPacked(gauge.AlarmColor);
@@ -57,16 +69,19 @@ namespace PcmHacking
             int y = 12;
 
             this.AddRow("Reads", y);
-            Label parameter = new Label
+            this.parameterLabel.SetBounds(110, y + 3, 140, 18);
+            this.parameterLabel.AutoEllipsis = true;
+            this.ShowParameter(gauge.IsBound ? parameterName : null);
+            this.Controls.Add(this.parameterLabel);
+
+            if (chooseParameter != null)
             {
-                Left = 110,
-                Top = y + 3,
-                Width = 220,
-                Text = gauge.IsBound ? parameterName : "Not bound - use the gauge's right-click menu",
-                ForeColor = gauge.IsBound ? SystemColors.ControlText : SystemColors.GrayText,
-                AutoEllipsis = true,
-            };
-            this.Controls.Add(parameter);
+                Button change = new Button { Text = "C&hange..." };
+                change.SetBounds(256, y - 1, 74, 24);
+                change.Click += this.Change_Click;
+                this.Controls.Add(change);
+            }
+
             y += 28;
 
             this.AddRow("&Title", y);
@@ -127,6 +142,27 @@ namespace PcmHacking
             this.Controls.Add(new Label { Left = 288, Top = y + 3, Width = 20, Text = "deg" });
             y += 34;
 
+            this.scaleBox.SetBounds(12, y, 95, 22);
+            this.scaleBox.Text = "Sca&le";
+            this.scaleBox.Checked = gauge.ShowScale;
+            this.scaleBox.CheckedChanged += (s, e) => this.UpdateEnabledState();
+            this.Controls.Add(this.scaleBox);
+
+            this.majorBox.SetBounds(110, y, 50, 22);
+            this.majorBox.Minimum = 0;
+            this.majorBox.Maximum = 20;
+            this.majorBox.Value = Math.Max(0, Math.Min(20, gauge.MajorTicks));
+            this.Controls.Add(this.majorBox);
+            this.Controls.Add(new Label { Left = 164, Top = y + 3, Width = 60, Text = "major (0=auto)" , AutoSize = true });
+
+            this.minorBox.SetBounds(274, y, 50, 22);
+            this.minorBox.Minimum = 0;
+            this.minorBox.Maximum = 9;
+            this.minorBox.Value = Math.Max(0, Math.Min(9, gauge.MinorTicks));
+            this.Controls.Add(this.minorBox);
+            this.Controls.Add(new Label { Left = 244, Top = y + 3, Width = 28, Text = "minor", AutoSize = true });
+            y += 34;
+
             this.alarmsBox.SetBounds(12, y, 200, 22);
             this.alarmsBox.Text = "&Alarm outside this range";
             this.alarmsBox.Checked = gauge.HasAlarms;
@@ -174,6 +210,38 @@ namespace PcmHacking
             this.UpdateEnabledState();
         }
 
+        private void ShowParameter(string? name)
+        {
+            this.parameterLabel.Text = name ?? "Not bound";
+            this.parameterLabel.ForeColor = name != null ? SystemColors.ControlText : SystemColors.GrayText;
+        }
+
+        /// <summary>
+        /// Choose a different parameter. Held until Save, like every other field here, so Cancel
+        /// leaves the gauge as it was.
+        /// </summary>
+        private void Change_Click(object? sender, EventArgs e)
+        {
+            ParameterChoice? choice = this.chooseParameter?.Invoke();
+            if (choice == null)
+            {
+                return;
+            }
+
+            // The old title described the old reading; it stays editable here before Save.
+            this.titleBox.Text = choice.Candidate.Name;
+
+            this.chosen = choice;
+            this.ShowParameter(choice.Candidate.Name);
+            this.unitsBox.Text = choice.Candidate.Units;
+
+            if (choice.HasRange)
+            {
+                this.rangeLowBox.Text = Format(choice.RangeLow);
+                this.rangeHighBox.Text = Format(choice.RangeHigh);
+            }
+        }
+
         private void AddRow(string text, int top)
         {
             this.Controls.Add(new Label { Left = 12, Top = top + 3, Width = 95, Text = text });
@@ -187,7 +255,11 @@ namespace PcmHacking
             this.alarmColorButton.Enabled = alarms;
 
             // Only a round gauge has a sweep to set.
-            this.arcBox.Enabled = (this.kindBox.SelectedItem as GaugeKind?) == GaugeKind.Round;
+            bool round = (this.kindBox.SelectedItem as GaugeKind?) == GaugeKind.Round;
+            this.arcBox.Enabled = round;
+            this.scaleBox.Enabled = round;
+            this.majorBox.Enabled = round && this.scaleBox.Checked;
+            this.minorBox.Enabled = round && this.scaleBox.Checked;
         }
 
         private void PickColor(ref Color current, Button button)
@@ -244,6 +316,11 @@ namespace PcmHacking
                 return;
             }
 
+            if (this.chosen != null)
+            {
+                this.gauge.PidId = this.chosen.Candidate.Id;
+            }
+
             this.gauge.Title = this.titleBox.Text;
             this.gauge.Units = this.unitsBox.Text.Trim();
             this.gauge.Kind = (GaugeKind)(this.kindBox.SelectedItem ?? GaugeKind.Round);
@@ -251,6 +328,9 @@ namespace PcmHacking
             this.gauge.RangeHigh = rangeHigh;
             this.gauge.Digits = (int)this.digitsBox.Value;
             this.gauge.ArcDegrees = (int)this.arcBox.Value;
+            this.gauge.ShowScale = this.scaleBox.Checked;
+            this.gauge.MajorTicks = (int)this.majorBox.Value;
+            this.gauge.MinorTicks = (int)this.minorBox.Value;
             this.gauge.HasAlarms = this.alarmsBox.Checked;
             this.gauge.AlarmLow = alarmLow;
             this.gauge.AlarmHigh = alarmHigh;

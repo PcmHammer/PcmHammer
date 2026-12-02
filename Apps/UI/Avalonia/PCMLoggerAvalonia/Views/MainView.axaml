@@ -13,6 +13,14 @@
         <Style Selector="Border.readingRow.alt">
             <Setter Property="Background" Value="#1F808080"/>
         </Style>
+
+        <!-- Parameters grid column headers: flat, bold, clickable to sort -->
+        <Style Selector="Button.sortHeader">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="4,2"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,*,Auto" Margin="8">
@@ -166,17 +174,26 @@
                         </DropDownButton>
                         <TextBox Grid.Column="5" Watermark="Search…" Text="{Binding ParameterFilter}"/>
                     </Grid>
+                    <!-- Click a header to sort; click again to reverse -->
                     <Grid Grid.Row="1" ColumnDefinitions="60,60,*,150" Margin="2,2,2,4">
-                        <TextBlock Grid.Column="0" Text="Enable" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                        <TextBlock Grid.Column="1" Text="Zoom" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                        <TextBlock Grid.Column="2" Text="Name" FontWeight="SemiBold"/>
-                        <TextBlock Grid.Column="3" Text="Units" FontWeight="SemiBold"/>
+                        <Button Grid.Column="0" Classes="sortHeader" HorizontalAlignment="Center"
+                                Content="{Binding EnableHeader}"
+                                Command="{Binding SortParametersCommand}" CommandParameter="Enable"/>
+                        <Button Grid.Column="1" Classes="sortHeader" HorizontalAlignment="Center"
+                                Content="{Binding ZoomHeader}"
+                                Command="{Binding SortParametersCommand}" CommandParameter="Zoom"/>
+                        <Button Grid.Column="2" Classes="sortHeader" HorizontalAlignment="Left"
+                                Content="{Binding NameHeader}"
+                                Command="{Binding SortParametersCommand}" CommandParameter="Name"/>
+                        <Button Grid.Column="3" Classes="sortHeader" HorizontalAlignment="Left"
+                                Content="{Binding UnitsHeader}"
+                                Command="{Binding SortParametersCommand}" CommandParameter="Units"/>
                     </Grid>
                     <Border Grid.Row="2"
                             BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
                             BorderThickness="1">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding ParameterRows}">
+                            <ItemsControl ItemsSource="{Binding DisplayedParameterRows}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ParameterRow">
                                         <Grid ColumnDefinitions="60,60,*,150" Margin="2,2"
@@ -258,7 +275,7 @@
 
             <!-- Dashboard: gauges laid out at the shared layout's proportional positions -->
             <TabItem Header="Dashboard" IsVisible="{Binding ShowDashboard}">
-                <Grid RowDefinitions="Auto,*">
+                <Grid RowDefinitions="Auto,Auto,*">
                     <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
                         <Button Content="Add Gauge…" Click="AddGauge_Click"/>
                         <Button Content="Load Dashboard…" Command="{Binding LoadDashboardCommand}"/>
@@ -266,7 +283,12 @@
                         <TextBlock Text="Double-click to edit · drag to move · right-click to remove"
                                    VerticalAlignment="Center" FontSize="11" Opacity="0.6" Margin="6,0,0,0"/>
                     </StackPanel>
-                    <ItemsControl Grid.Row="1" ItemsSource="{Binding Gauges}">
+
+                    <!-- Which dashboard is loaded, how many gauges, and how many still need a parameter -->
+                    <TextBlock Grid.Row="1" Text="{Binding DashboardStatus}" TextWrapping="Wrap" Margin="2,0,0,6"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+
+                    <ItemsControl Grid.Row="2" ItemsSource="{Binding Gauges}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <ctrl:DashboardPanel/>
