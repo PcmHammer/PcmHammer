@@ -128,6 +128,103 @@ public partial class MainWindowViewModel : ViewModelBase
     /// is logged - the enabled rows build the log columns.</summary>
     public ObservableCollection<ParameterRow> ParameterRows { get; } = new();
 
+    // --- Parameters tab sorting (click a column header, as in the WinForms grid) --------------------
+
+    /// <summary>
+    /// What the Parameters grid shows, in the order the header clicks chose. <see cref="ParameterRows"/>
+    /// itself is never reordered: its order is also the order of the logged columns and of the live
+    /// values, which sorting what is on screen must not change.
+    /// </summary>
+    public ObservableCollection<ParameterRow> DisplayedParameterRows { get; } = new();
+
+    private const string SortEnable = "Enable";
+    private const string SortZoom = "Zoom";
+    private const string SortName = "Name";
+    private const string SortUnits = "Units";
+
+    private string? _sortColumn;
+    private bool _sortDescending;
+    private bool _displayRebuildPending;
+
+    public string EnableHeader => this.SortHeader(SortEnable);
+    public string ZoomHeader => this.SortHeader(SortZoom);
+    public string NameHeader => this.SortHeader(SortName);
+    public string UnitsHeader => this.SortHeader(SortUnits);
+
+    private string SortHeader(string column) =>
+        _sortColumn != column ? column : column + (_sortDescending ? " ▼" : " ▲");
+
+    /// <summary>
+    /// Sort the grid by a column; clicking the same column again reverses it. The Enable and Zoom columns
+    /// start with the ticked rows on top, which is what answers "what have I turned on?". Rows are not
+    /// re-sorted when a box is ticked, only when a header is clicked, so a row never jumps away from the
+    /// pointer mid-click.
+    /// </summary>
+    [RelayCommand]
+    private void SortParameters(string? column)
+    {
+        if (string.IsNullOrEmpty(column))
+        {
+            return;
+        }
+
+        if (_sortColumn == column)
+        {
+            _sortDescending = !_sortDescending;
+        }
+        else
+        {
+            _sortColumn = column;
+            _sortDescending = column == SortEnable || column == SortZoom;
+        }
+
+        this.RebuildDisplayedParameterRows();
+        this.OnPropertyChanged(nameof(this.EnableHeader));
+        this.OnPropertyChanged(nameof(this.ZoomHeader));
+        this.OnPropertyChanged(nameof(this.NameHeader));
+        this.OnPropertyChanged(nameof(this.UnitsHeader));
+    }
+
+    /// <summary>Rebuild the displayed list once after the rows change, however many were added.</summary>
+    private void ScheduleDisplayedRowsRebuild()
+    {
+        if (_displayRebuildPending)
+        {
+            return;
+        }
+
+        _displayRebuildPending = true;
+        Dispatcher.UIThread.Post(this.RebuildDisplayedParameterRows);
+    }
+
+    private void RebuildDisplayedParameterRows()
+    {
+        _displayRebuildPending = false;
+
+        IEnumerable<ParameterRow> rows = this.ParameterRows;
+        IOrderedEnumerable<ParameterRow>? ordered = _sortColumn switch
+        {
+            SortEnable => _sortDescending ? rows.OrderByDescending(r => r.Enabled) : rows.OrderBy(r => r.Enabled),
+            SortZoom => _sortDescending ? rows.OrderByDescending(r => r.Zoom) : rows.OrderBy(r => r.Zoom),
+            SortName => _sortDescending
+                ? rows.OrderByDescending(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                : rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+            SortUnits => _sortDescending
+                ? rows.OrderByDescending(r => r.SelectedUnit, StringComparer.OrdinalIgnoreCase)
+                : rows.OrderBy(r => r.SelectedUnit, StringComparer.OrdinalIgnoreCase),
+            _ => null,
+        };
+
+        // OrderBy is stable, so rows that compare equal stay in their original order.
+        List<ParameterRow> sorted = (ordered ?? rows).ToList();
+
+        this.DisplayedParameterRows.Clear();
+        foreach (ParameterRow row in sorted)
+        {
+            this.DisplayedParameterRows.Add(row);
+        }
+    }
+
     /// <summary>Search text for the Parameters tab; rows whose name doesn't contain it are hidden.</summary>
     [ObservableProperty] private string _parameterFilter = string.Empty;
 
@@ -1215,6 +1312,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public MainWindowViewModel()
     {
+        // The sorted Parameters list follows ParameterRows whenever it is filled or cleared.
+        this.ParameterRows.CollectionChanged += (_, _) => this.ScheduleDisplayedRowsRebuild();
+
         // Library messages can arrive on background threads; marshal the status update to the UI.
         _logger = new StatusLogger(
             onUserMessage: message => Dispatcher.UIThread.Post(() => this.StatusText = message),
