@@ -278,8 +278,24 @@
                 <Grid RowDefinitions="Auto,Auto,*">
                     <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
                         <Button Content="Add Gauge…" Click="AddGauge_Click"/>
-                        <Button Content="Load Dashboard…" Command="{Binding LoadDashboardCommand}"/>
-                        <Button Content="Save Dashboard…" Command="{Binding SaveDashboardCommand}"/>
+                        <!-- The saved dashboards, one click away; "Load from file…" still opens the file picker -->
+                        <DropDownButton x:Name="DashboardButton" Content="{Binding DashboardButtonText}">
+                            <DropDownButton.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedLeft" Opening="DashboardFlyout_Opening">
+                                    <ListBox x:Name="DashboardList" ItemsSource="{Binding DashboardChoices}"
+                                             MinWidth="240" MaxHeight="360"
+                                             SelectionChanged="DashboardList_SelectionChanged">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:DashboardChoice">
+                                                <TextBlock Text="{Binding Display}" ToolTip.Tip="{Binding Path}"/>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </Flyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                        <Button Content="Save…" Command="{Binding SaveDashboardCommand}"
+                                ToolTip.Tip="Save this dashboard under a name"/>
                         <TextBlock Text="Double-click to edit · drag to move · right-click to remove"
                                    VerticalAlignment="Center" FontSize="11" Opacity="0.6" Margin="6,0,0,0"/>
                     </StackPanel>
