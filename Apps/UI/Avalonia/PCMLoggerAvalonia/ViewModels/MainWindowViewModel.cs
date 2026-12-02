@@ -704,9 +704,29 @@ public partial class MainWindowViewModel : ViewModelBase
         this.ReindexGauges();
     }
 
+    // What the Dashboard tab says about the loaded dashboard, as the WinForms logger does: its name, how
+    // many gauges it has and how many still need a parameter. An imported TunerPro dashboard comes in with
+    // its gauges unbound, and an unbound gauge never shows a value, so this is how the user finds out.
+    [ObservableProperty] private string _dashboardStatus = "No dashboard loaded.";
+
+    private string _dashboardName = string.Empty;
+
+    private void UpdateDashboardStatus()
+    {
+        int gauges = this.Gauges.Count;
+        int unbound = this.Gauges.Count(g => string.IsNullOrEmpty(g.ParameterId));
+        string name = string.IsNullOrEmpty(_dashboardName) ? "Dashboard" : _dashboardName;
+        string count = gauges == 1 ? "1 gauge" : $"{gauges} gauges";
+
+        this.DashboardStatus = unbound == 0
+            ? $"{name}: {count}, all bound."
+            : $"{name}: {count}, {unbound} unbound - double-click a gauge to bind it.";
+    }
+
     /// <summary>Rebuild the id-to-gauges map (after a gauge is added, removed or repointed).</summary>
     public void ReindexGauges()
     {
+        this.UpdateDashboardStatus();
         _gaugesById.Clear();
         foreach (GaugeTile tile in this.Gauges)
         {
@@ -974,10 +994,15 @@ public partial class MainWindowViewModel : ViewModelBase
                 ? LoggerPackage.FromAdx(AdxDocument.Load(path), Path.GetFileName(path))
                 : PlzFormat.Load(path);
 
-            this.BuildFromPackage(package);
+            this.BuildFromPackage(package, Path.GetFileName(path));
+
+            int unbound = package.UnboundGaugeCount;
+            string needBinding = unbound > 0
+                ? $" {unbound} gauge{(unbound == 1 ? string.Empty : "s")} still need a parameter - double-click a gauge to bind it."
+                : string.Empty;
             this.StatusText = isAdx
-                ? $"Imported TunerPro dashboard '{Path.GetFileName(path)}'."
-                : $"Loaded dashboard '{Path.GetFileName(path)}'.";
+                ? $"Imported TunerPro dashboard '{Path.GetFileName(path)}'.{needBinding}"
+                : $"Loaded dashboard '{Path.GetFileName(path)}'.{needBinding}";
         }
         catch (Exception exception)
         {
@@ -1022,6 +1047,10 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             PlzFormat.Save(path, _sourcePackage);
+
+            // The dashboard is now that file, as the WinForms status line shows it.
+            _dashboardName = Path.GetFileName(path);
+            this.UpdateDashboardStatus();
             this.StatusText = $"Saved dashboard to '{Path.GetFileName(path)}'.";
         }
         catch (Exception exception)
@@ -1249,9 +1278,10 @@ public partial class MainWindowViewModel : ViewModelBase
     /// loaded .plz, or a TunerPro .adx) rather than a front-end-invented layout. Values arrive by
     /// parameter id from the logging stream.
     /// </summary>
-    private void BuildFromPackage(LoggerPackage package)
+    private void BuildFromPackage(LoggerPackage package, string? fileName = null)
     {
         _sourcePackage = package;
+        _dashboardName = fileName ?? package.Source?.Name ?? string.Empty;
 
         this.Gauges.Clear();
         this.Monitors.Clear();
@@ -1291,6 +1321,9 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         this.SelectedMonitor = this.Monitors.FirstOrDefault();
+
+        // Also when the package has no dashboard, so the line never keeps describing the previous one.
+        this.UpdateDashboardStatus();
     }
 
     /// <summary>The Connect/Disconnect button: connect when idle, release the interface when connected.</summary>
