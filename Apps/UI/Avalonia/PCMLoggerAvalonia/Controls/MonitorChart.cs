@@ -113,6 +113,17 @@ public sealed class MonitorChart : Control
         set => this.SetValue(PausedProperty, value);
     }
 
+    public static readonly StyledProperty<DateTime?> PlaybackStartProperty =
+        AvaloniaProperty.Register<MonitorChart, DateTime?>(nameof(PlaybackStart));
+
+    /// <summary>The first sample of the loaded log. With it, the time axis reads time into the log rather
+    /// than "now", which means nothing for a recording.</summary>
+    public DateTime? PlaybackStart
+    {
+        get => this.GetValue(PlaybackStartProperty);
+        set => this.SetValue(PlaybackStartProperty, value);
+    }
+
     public static readonly StyledProperty<DateTime?> PlaybackNowProperty =
         AvaloniaProperty.Register<MonitorChart, DateTime?>(nameof(PlaybackNow));
 
@@ -195,6 +206,9 @@ public sealed class MonitorChart : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
+
+        // So the arrow keys step through a loaded log after clicking the chart.
+        this.Focus();
 
         PointerPointProperties props = e.GetCurrentPoint(this).Properties;
         if (props.IsRightButtonPressed)
@@ -418,9 +432,30 @@ public sealed class MonitorChart : Control
             : window.ToString("0.#", CultureInfo.CurrentCulture) + " s window";
         FormattedText spanText = new(spanLabel, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 9, muted);
         context.DrawText(spanText, new Point(plot.Left + ((plot.Width - spanText.Width) / 2), plot.Bottom + 3));
-        context.DrawText(
-            new FormattedText("now", CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 9, muted),
-            new Point(plot.Right - 22, plot.Bottom + 3));
+        if (this.PlaybackNow != null && this.PlaybackStart is DateTime logStart)
+        {
+            // A recording: label each end with the time into the log, as WinForms does with the clock time.
+            string Elapsed(DateTime t)
+            {
+                double seconds = Math.Max(0, (t - logStart).TotalSeconds);
+                int minutes = (int)(seconds / 60);
+                string text = (seconds - (minutes * 60)).ToString(window <= 30 ? "00.0" : "00", CultureInfo.CurrentCulture);
+                return minutes + ":" + text;
+            }
+
+            FormattedText leftText = new(Elapsed(now - TimeSpan.FromSeconds(window)), CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight, Typeface.Default, 9, muted);
+            FormattedText rightText = new(Elapsed(now), CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight, Typeface.Default, 9, muted);
+            context.DrawText(leftText, new Point(plot.Left, plot.Bottom + 3));
+            context.DrawText(rightText, new Point(plot.Right - rightText.Width, plot.Bottom + 3));
+        }
+        else
+        {
+            context.DrawText(
+                new FormattedText("now", CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 9, muted),
+                new Point(plot.Right - 22, plot.Bottom + 3));
+        }
 
         // Hover cursor: a dotted vertical line, and each visible trace's value where the line crosses it.
         if (_cursorX is double cx && cx >= plot.Left && cx <= plot.Right)

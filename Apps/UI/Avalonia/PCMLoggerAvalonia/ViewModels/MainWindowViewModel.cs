@@ -434,8 +434,108 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>The chart's right-edge time during playback (null when live).</summary>
     [ObservableProperty] private DateTime? _playbackNow;
 
+    /// <summary>The log's first sample, so the chart can label its time axis with time into the log.</summary>
+    public DateTime? PlaybackStart => this.IsPlayback ? _playbackStart : null;
+
+    // Playing a log back at its own speed: a timer moves the play-head forward by the real time elapsed.
+    private DispatcherTimer? _playTimer;
+    private DateTime _lastPlayTick;
+    private double _playbackFrameSeconds = 0.1;
+
+    /// <summary>True while the loaded log is playing on its own (the play button shows pause).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlayButtonText))]
+    private bool _isPlaying;
+
+    public string PlayButtonText => this.IsPlaying ? "⏸" : "▶";
+
+    [RelayCommand]
+    private void TogglePlayback()
+    {
+        if (!this.IsPlayback)
+        {
+            return;
+        }
+
+        if (this.IsPlaying)
+        {
+            this.StopPlayback();
+            return;
+        }
+
+        // Played to the end already: play from the start again.
+        if (this.PlaybackSeconds >= this.PlaybackMaxSeconds)
+        {
+            this.PlaybackSeconds = 0;
+        }
+
+        _lastPlayTick = DateTime.UtcNow;
+        _playTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        _playTimer.Tick -= this.OnPlayTick;
+        _playTimer.Tick += this.OnPlayTick;
+        _playTimer.Start();
+        this.IsPlaying = true;
+    }
+
+    private void OnPlayTick(object? sender, EventArgs e)
+    {
+        DateTime now = DateTime.UtcNow;
+        double elapsed = (now - _lastPlayTick).TotalSeconds;
+        _lastPlayTick = now;
+
+        double next = this.PlaybackSeconds + elapsed;
+        if (next >= this.PlaybackMaxSeconds)
+        {
+            this.PlaybackSeconds = this.PlaybackMaxSeconds;
+            this.StopPlayback();
+            return;
+        }
+
+        this.PlaybackSeconds = next;
+    }
+
+    private void StopPlayback()
+    {
+        _playTimer?.Stop();
+        this.IsPlaying = false;
+    }
+
+    /// <summary>Move the play-head by whole frames (negative to go back). Stops playing, as stepping is manual.</summary>
+    public void StepPlayback(int frames)
+    {
+        if (!this.IsPlayback)
+        {
+            return;
+        }
+
+        this.StopPlayback();
+        this.PlaybackSeconds = Math.Max(0, Math.Min(this.PlaybackMaxSeconds, this.PlaybackSeconds + (frames * _playbackFrameSeconds)));
+    }
+
+    [RelayCommand]
+    private void PlaybackStepBack() => this.StepPlayback(-1);
+
+    [RelayCommand]
+    private void PlaybackStepForward() => this.StepPlayback(1);
+
+    [RelayCommand]
+    private void PlaybackToStart()
+    {
+        this.StopPlayback();
+        this.PlaybackSeconds = 0;
+    }
+
+    [RelayCommand]
+    private void PlaybackToEnd()
+    {
+        this.StopPlayback();
+        this.PlaybackSeconds = this.PlaybackMaxSeconds;
+    }
+
     public string PlaybackPositionText =>
         $"{FormatSeconds(this.PlaybackSeconds)} / {FormatSeconds(this.PlaybackMaxSeconds)}";
+
+    partial void OnIsPlaybackChanged(bool value) => this.OnPropertyChanged(nameof(PlaybackStart));
 
     partial void OnPlaybackSecondsChanged(double value)
     {
@@ -658,6 +758,10 @@ public partial class MainWindowViewModel : ViewModelBase
         _playbackStart = data.Timestamps[0];
         DateTime end = data.Timestamps[data.Timestamps.Count - 1];
         this.PlaybackMaxSeconds = Math.Max(0, (end - _playbackStart).TotalSeconds);
+        _playbackFrameSeconds = data.Timestamps.Count > 1
+            ? Math.Max(0.001, this.PlaybackMaxSeconds / (data.Timestamps.Count - 1))
+            : 0.1;
+        this.StopPlayback();
         this.IsMonitorPaused = false;             // playback uses PlaybackNow, not the live pause
         this.IsPlayback = true;
         this.PlaybackSeconds = this.PlaybackMaxSeconds;   // start at the end (triggers PlaybackNow)
@@ -742,6 +846,7 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         }
 
+        this.StopPlayback();
         this.IsPlayback = false;
         this.PlaybackNow = null;
         this.PlaybackMaxSeconds = 0;
