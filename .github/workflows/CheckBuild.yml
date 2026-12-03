@@ -436,7 +436,7 @@ jobs:
         java-version: '17'
 
     - name: Setup NuGet
-      uses: NuGet/setup-nuget@v3
+      uses: NuGet/setup-nuget@v4
 
     - name: Download kernels artifact
       uses: actions/download-artifact@v8
