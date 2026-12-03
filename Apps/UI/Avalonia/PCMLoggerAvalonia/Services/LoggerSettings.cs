@@ -39,8 +39,19 @@ public class LoggerSettings
     /// <summary>Whether to read an auxiliary CAN bus (a SeeedStudio USB-CAN analyzer) while logging.</summary>
     public bool AuxiliaryBusEnabled { get; set; }
 
-    /// <summary>The serial port the auxiliary CAN analyzer is on, when one has been chosen.</summary>
+    /// <summary>The serial port the auxiliary interface is on, when one has been chosen.</summary>
     public string AuxiliaryPort { get; set; } = string.Empty;
+
+    // The auxiliary interface is an ordinary interface choice, like the PCM's. Empty category means none.
+    // Settings saved before this existed hold only AuxiliaryPort, which was always the SeeedStudio analyzer.
+
+    /// <summary>"Serial", "J2534", or empty for none.</summary>
+    public string AuxiliaryDeviceCategory { get; set; } = string.Empty;
+
+    /// <summary>The serial device type of the auxiliary interface.</summary>
+    public string AuxiliaryDeviceType { get; set; } = string.Empty;
+
+    public string AuxiliaryJ2534Device { get; set; } = string.Empty;
 
     // The interface chosen in Select Device, so it survives a restart (the WinForms logger keeps the same
     // choices in its application settings). Null/empty port or type means "first found" / auto-detect.
