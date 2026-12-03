@@ -59,6 +59,8 @@ public partial class MainView : UserControl
 
             // The view owns the dialogs (as for Clear Codes), so the view model asks through this.
             _responsiveVm.ConfirmAsync = this.ConfirmDiscardAsync;
+            _responsiveVm.ShowMessageAsync = this.ShowMessageDialogAsync;
+            _responsiveVm.ConfirmReplaceAsync = this.ConfirmReplaceAsync;
         }
 
         this.UpdateResponsiveLayout();
@@ -79,6 +81,35 @@ public partial class MainView : UserControl
         {
             vm.OpenRecentProfileCommand.Execute(item.Path);
         }
+    }
+
+    private async Task<bool> ConfirmReplaceAsync(string message)
+    {
+        FAContentDialog dialog = new()
+        {
+            Title = "Replace dashboard",
+            Content = new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+            PrimaryButtonText = "Replace",
+            CloseButtonText = "Cancel",
+            DefaultButton = FAContentDialogButton.Close,
+        };
+
+        return await dialog.ShowAsync(TopLevel.GetTopLevel(this)) == FAContentDialogResult.Primary;
+    }
+
+    /// <summary>A plain message with an OK button.</summary>
+    private async Task ShowMessageDialogAsync(string title, string message)
+    {
+        FAContentDialog dialog = new()
+        {
+            Title = title,
+            Content = new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+            CloseButtonText = "OK",
+            DefaultButton = FAContentDialogButton.Close,
+        };
+
+        // TopLevel passed explicitly so this works on a mobile single-view (no owning Window) too.
+        await dialog.ShowAsync(TopLevel.GetTopLevel(this));
     }
 
     private async Task<bool> ConfirmDiscardAsync(string message)

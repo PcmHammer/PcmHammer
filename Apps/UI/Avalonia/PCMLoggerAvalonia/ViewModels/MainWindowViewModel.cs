@@ -77,6 +77,14 @@ public partial class MainWindowViewModel : ViewModelBase
     /// go ahead. Unset means "just proceed", for a host with no dialog.</summary>
     public Func<string, Task<bool>>? ConfirmAsync { get; set; }
 
+    /// <summary>Shows a message the user must dismiss (supplied by the view, which owns the dialogs): title,
+    /// then text. Unset on a host with no dialog, where the message goes to the status line instead.</summary>
+    public Func<string, string, Task>? ShowMessageAsync { get; set; }
+
+    /// <summary>Asks whether to replace something that already exists (supplied by the view). Unset on a host
+    /// with no dialog, where the system's own picker handles it.</summary>
+    public Func<string, Task<bool>>? ConfirmReplaceAsync { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectButtonText))]
     private bool _isConnected;
@@ -1169,8 +1177,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
         IReadOnlyList<IStorageFile> files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Load a dashboard",
+            Title = "Load a dashboard (Default.plz is the built-in one)",
             AllowMultiple = false,
+            SuggestedStartLocation = await GetDashboardsStartFolderAsync(storage),
             FileTypeFilter = new[]
             {
                 new FilePickerFileType("Dashboards (.plz, .adx)") { Patterns = new[] { "*.plz", "*.adx" } },
@@ -1223,6 +1232,11 @@ public partial class MainWindowViewModel : ViewModelBase
             Title = "Save dashboard",
             DefaultExtension = "plz",
             SuggestedFileName = "dashboard.plz",
+            SuggestedStartLocation = await GetDashboardsStartFolderAsync(storage),
+
+            // The system's "already exists, replace it?" question is turned off so there is one dialog, not two:
+            // picking Default.plz is explained and refused below, and replacing any other file is asked below too.
+            ShowOverwritePrompt = false,
             FileTypeChoices = new[] { new FilePickerFileType("PcmLogger dashboards (.plz)") { Patterns = new[] { "*.plz" } } },
         });
 
@@ -1232,6 +1246,31 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         string path = file.Path.LocalPath;
+
+        // Default.plz is rewritten with the built-in dashboard at every start, so anything saved over it would
+        // be lost the next time the logger opens. Say so now, instead of letting the save look like it worked.
+        if (IsDefaultDashboardFile(path))
+        {
+            const string title = "Can't save over Default.plz";
+            const string message = "Default.plz is the built-in dashboard, and it is rewritten every time the logger "
+                + "starts, so anything saved there would be lost. Save your dashboard under a different name.";
+
+            if (this.ShowMessageAsync != null)
+            {
+                await this.ShowMessageAsync(title, message);
+            }
+
+            this.StatusText = "Not saved: Default.plz is rewritten at every start. Choose another name.";
+            return;
+        }
+
+        if (File.Exists(path) && this.ConfirmReplaceAsync != null
+            && !await this.ConfirmReplaceAsync(
+                $"A dashboard named '{Path.GetFileNameWithoutExtension(path)}' already exists. Replace it?"))
+        {
+            return;
+        }
+
         try
         {
             // Update the source package's dashboard with the current gauges, then write it back.
@@ -1481,7 +1520,57 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         this.UpdateDeviceSummary();
+        WriteDefaultDashboardFile();
         this.BuildFromPackage(DefaultLoggerPackage.Create());
+    }
+
+    /// <summary>
+    /// Write the built-in dashboard as Default.plz in the Dashboards folder, so going back to it is just
+    /// Load Dashboard and picking that file. Rewritten at each start so it always matches this version;
+    /// a customized dashboard belongs under its own name. Desktop only: Android's pickers cannot see the
+    /// app's private folder.
+    /// </summary>
+    private static void WriteDefaultDashboardFile()
+    {
+#if !ANDROID
+        try
+        {
+            Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+            PlzFormat.Save(
+                Path.Combine(LoggerSettings.DashboardsFolder, LoggerSettings.DefaultDashboardFileName),
+                DefaultLoggerPackage.Create());
+        }
+        catch
+        {
+            // The picker still works; the default just isn't offered as a file.
+        }
+#endif
+    }
+
+    /// <summary>Whether a path is the Default.plz that is rewritten at every start.</summary>
+    private static bool IsDefaultDashboardFile(string path) =>
+        string.Equals(
+            Path.GetFullPath(path),
+            Path.GetFullPath(Path.Combine(LoggerSettings.DashboardsFolder, LoggerSettings.DefaultDashboardFileName)),
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The Dashboards folder as a picker start location, or null where there isn't one.</summary>
+    private static async Task<IStorageFolder?> GetDashboardsStartFolderAsync(IStorageProvider storage)
+    {
+#if ANDROID
+        await Task.CompletedTask;
+        return null;
+#else
+        try
+        {
+            Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+            return await storage.TryGetFolderFromPathAsync(LoggerSettings.DashboardsFolder);
+        }
+        catch
+        {
+            return null;
+        }
+#endif
     }
 
     /// <summary>
