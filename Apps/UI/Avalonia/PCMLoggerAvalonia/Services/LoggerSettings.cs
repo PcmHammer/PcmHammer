@@ -34,6 +34,10 @@ public class LoggerSettings
     /// <summary>Full paths of recently opened or saved profiles, newest first.</summary>
     public List<string> RecentProfiles { get; set; } = new();
 
+    /// <summary>The profile opened or saved last, so the next connect starts with it, as the WinForms logger does.
+    /// Empty means the built-in default.</summary>
+    public string LastProfile { get; set; } = string.Empty;
+
     // Auto-save: record only while the chosen condition holds. Which of them are ticked is remembered.
     public bool AutoSaveAccelerator { get; set; }
     public bool AutoSaveKnockRetard { get; set; }
