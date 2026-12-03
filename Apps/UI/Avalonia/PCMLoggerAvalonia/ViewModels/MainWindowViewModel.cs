@@ -1294,7 +1294,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>Asks for a name (supplied by the view, which owns the dialogs): title, message, starting text.
     /// Returns null when cancelled. Unset on a host with no dialog, where Save falls back to the file picker.</summary>
-    public Func<string, string, string, Task<string?>>? PromptTextAsync { get; set; }
+    public Func<string, string, string, IReadOnlyList<string>, Task<string?>>? PromptTextAsync { get; set; }
 
     // The dashboard file on screen, when it came from one. Null for the built-in one and for an import.
     private string? _dashboardPath;
@@ -1466,7 +1466,24 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         string suggested = this.ActiveDashboardName == "Default" ? "My dashboard" : this.ActiveDashboardName;
-        string? entered = await this.PromptTextAsync("Save dashboard", "Name for this dashboard:", suggested);
+        List<string> existing = new();
+        try
+        {
+            if (Directory.Exists(LoggerSettings.DashboardsFolder))
+            {
+                existing = Directory.GetFiles(LoggerSettings.DashboardsFolder, "*.plz")
+                    .Where(f => !IsDefaultDashboardFile(f))
+                    .Select(f => Path.GetFileNameWithoutExtension(f))
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+        }
+        catch
+        {
+            // No list; the name can still be typed.
+        }
+
+        string? entered = await this.PromptTextAsync("Save dashboard", "Name for this dashboard:", suggested, existing);
         if (entered == null)
         {
             return;

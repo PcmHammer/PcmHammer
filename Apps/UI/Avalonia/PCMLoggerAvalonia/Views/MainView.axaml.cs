@@ -111,12 +111,28 @@ public partial class MainView : UserControl
     }
 
     /// <summary>Ask for a line of text in a dialog; null when cancelled.</summary>
-    private async Task<string?> PromptTextAsync(string title, string message, string initial)
+    private async Task<string?> PromptTextAsync(string title, string message, string initial, IReadOnlyList<string> choices)
     {
         TextBox box = new() { Text = initial };
         StackPanel content = new() { Spacing = 8 };
         content.Children.Add(new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
         content.Children.Add(box);
+
+        // Saved names to pick from, so an existing dashboard is replaced by choosing it, not by retyping its name.
+        if (choices.Count > 0)
+        {
+            content.Children.Add(new TextBlock { Text = "Or pick a saved dashboard to replace:", Opacity = 0.7 });
+            ListBox list = new() { ItemsSource = choices, MaxHeight = 160 };
+            list.SelectionChanged += (_, _) =>
+            {
+                if (list.SelectedItem is string picked)
+                {
+                    box.Text = picked;
+                    box.CaretIndex = picked.Length;
+                }
+            };
+            content.Children.Add(list);
+        }
 
         FAContentDialog dialog = new()
         {
