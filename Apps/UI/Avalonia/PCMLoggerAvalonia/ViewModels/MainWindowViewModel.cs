@@ -50,6 +50,7 @@ public partial class MainWindowViewModel : ViewModelBase
     // list - otherwise repointing a gauge onto a parameter another gauge already shows leaves one unfed.
     private readonly Dictionary<string, List<GaugeTile>> _gaugesById = new();
     private readonly Dictionary<string, List<MonitorSeries>> _seriesByPid = new();
+    private string? _recordingPath;
 
     // The package the dashboard/monitors came from, so Save can update its gauges and write it back.
     private LoggerPackage _sourcePackage = DefaultLoggerPackage.Create();
@@ -343,6 +344,23 @@ public partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>Strip-chart monitors from the shared package (Engine, Fuelling).</summary>
     public ObservableCollection<MonitorTab> Monitors { get; } = new();
+
+    /// <summary>WinForms' monitor summary: "2 monitors, 10 traces, 10 shown, 0 unbound." The Log tab made
+    /// from a loaded file is not part of the dashboard, so it is left out.</summary>
+    public string MonitorSummaryText
+    {
+        get
+        {
+            List<MonitorTab> tabs = this.Monitors.Where(m => !ReferenceEquals(m, _playbackTab)).ToList();
+            List<MonitorSeries> series = tabs.SelectMany(m => m.Series).ToList();
+            int shown = series.Count(x => x.Visible);
+            int unbound = series.Count(x => string.IsNullOrEmpty(x.ParameterId));
+            return $"{tabs.Count} monitor{(tabs.Count == 1 ? string.Empty : "s")}, " +
+                $"{series.Count} trace{(series.Count == 1 ? string.Empty : "s")}, {shown} shown, {unbound} unbound.";
+        }
+    }
+
+    private void RefreshMonitorSummary() => this.OnPropertyChanged(nameof(this.MonitorSummaryText));
 
     [ObservableProperty]
     private MonitorTab? _selectedMonitor;
@@ -1620,6 +1638,14 @@ public partial class MainWindowViewModel : ViewModelBase
             this.Monitors.Add(tab);
             foreach (MonitorSeries series in tab.Series)
             {
+                series.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(MonitorSeries.Visible))
+                    {
+                        this.RefreshMonitorSummary();
+                    }
+                };
+
                 if (string.IsNullOrEmpty(series.ParameterId))
                 {
                     continue;
@@ -1636,6 +1662,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         this.SelectedMonitor = this.Monitors.FirstOrDefault();
+        this.RefreshMonitorSummary();
 
         // Also when the package has no dashboard, so the line never keeps describing the previous one.
         this.UpdateDashboardStatus();
@@ -2154,13 +2181,14 @@ public partial class MainWindowViewModel : ViewModelBase
             Dispatcher.UIThread.Post(() =>
             {
                 this.IsRecording = true;
-                this.StatusText = "Recording to " + path;
+                _recordingPath = path;
+                this.StatusText = "Recording frame 0";
             });
         _controller.RecordingStopped += rows =>
             Dispatcher.UIThread.Post(() =>
             {
                 this.IsRecording = false;
-                this.StatusText = $"Recording stopped - {rows} rows saved.";
+                this.StatusText = this.DescribeFinishedRecording(rows);
             });
         _controller.Reconfigured += count =>
             Dispatcher.UIThread.Post(() => this.StatusText = $"Logging {count} parameters.");
@@ -2195,6 +2223,37 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             this.StatusText = "Could not start recording: " + exception.Message;
         }
+    }
+
+    /// <summary>
+    /// What to tell the user once a recording has closed. A recording with no rows is just the header, so
+    /// it is removed rather than left in the log folder as clutter.
+    /// </summary>
+    private string DescribeFinishedRecording(int rows)
+    {
+        string? path = _recordingPath;
+        _recordingPath = null;
+
+        if (rows == 0)
+        {
+            if (path != null)
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception)
+                {
+                    // An empty file left behind is harmless.
+                }
+            }
+
+            return "Nothing was recorded.";
+        }
+
+        return path != null
+            ? $"Recorded {rows:N0} frames to {path}"
+            : $"Recorded {rows:N0} frames.";
     }
 
     [RelayCommand]
@@ -2668,6 +2727,12 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             _lastRowTime = now;
+
+            // Like WinForms: a running count while a recording is being written.
+            if (this.IsRecording && _controller != null)
+            {
+                this.StatusText = "Recording frame " + _controller.RecordedRowCount.ToString("N0");
+            }
         });
     }
 

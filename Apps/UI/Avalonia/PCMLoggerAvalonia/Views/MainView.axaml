@@ -367,6 +367,8 @@
                         <Button Content="+" Command="{Binding WidenMonitorWindowCommand}" ToolTip.Tip="Longer window"/>
                         <TextBlock VerticalAlignment="Center" FontSize="11" Opacity="0.6" Margin="6,0,0,0"
                                    Text="(or scroll the chart) · hover to read values"/>
+                        <TextBlock VerticalAlignment="Center" FontSize="11" Opacity="0.6" Margin="6,0,0,0"
+                                   Text="{Binding MonitorSummaryText}"/>
                     </WrapPanel>
                     <Border Grid.Row="1"
                             BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
