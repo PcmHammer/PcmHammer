@@ -172,7 +172,7 @@
                                 </Flyout>
                             </DropDownButton.Flyout>
                         </DropDownButton>
-                        <TextBox Grid.Column="5" Watermark="Search…" Text="{Binding ParameterFilter}"/>
+                        <TextBox Grid.Column="5" PlaceholderText="Search…" Text="{Binding ParameterFilter}"/>
                     </Grid>
                     <!-- Click a header to sort; click again to reverse -->
                     <Grid Grid.Row="1" ColumnDefinitions="60,60,*,150" Margin="2,2,2,4">
