@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <PropertyGroup>
+    <!-- J2534DotNet and PcmLibraryWindowsApi target net48;net10.0-windows, so the net10.0 Avalonia
+         projects resolve them through the net48 fallback on purpose (see PCMHammerAvalonia.csproj). -->
+    <NoWarn>$(NoWarn);NU1702</NoWarn>
+  </PropertyGroup>
+</Project>
