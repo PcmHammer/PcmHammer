@@ -197,12 +197,13 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ParameterRow">
                                         <Grid ColumnDefinitions="60,60,*,150" Margin="2,2"
-                                              IsVisible="{Binding MatchesFilter}">
+                                              IsVisible="{Binding MatchesFilter}" Opacity="{Binding RowOpacity}">
                                             <!-- Locked (and ticked) while a dashboard gauge or trace shows this parameter -->
                                             <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}" HorizontalAlignment="Center"
                                                       IsEnabled="{Binding CanEdit}"
                                                       ToolTip.Tip="{Binding RequiredToolTip}" ToolTip.ShowOnDisabled="True"/>
-                                            <CheckBox Grid.Column="1" IsChecked="{Binding Zoom}" HorizontalAlignment="Center"/>
+                                            <CheckBox Grid.Column="1" IsChecked="{Binding Zoom}" HorizontalAlignment="Center"
+                                                      IsEnabled="{Binding IsSupportedByPcm}"/>
                                             <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center"/>
                                             <ComboBox Grid.Column="3" ItemsSource="{Binding UnitOptions}"
                                                       SelectedItem="{Binding SelectedUnit}"
