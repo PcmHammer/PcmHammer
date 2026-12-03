@@ -87,7 +87,7 @@ namespace PcmHacking
             }
             catch
             {
-                claim.Dispose();
+                claim?.Dispose();
                 claim = null;
                 throw;
             }

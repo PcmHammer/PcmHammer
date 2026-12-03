@@ -2422,7 +2422,8 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private AuxiliaryBusLogger? _auxiliaryLogger;
     private Device? _auxiliaryDevice;
-    private bool _refreshingAuxiliaryPorts;
+    // Only ever set on desktop; RefreshAuxiliaryPorts does nothing on Android.
+    private bool _refreshingAuxiliaryPorts = false;
 
     // Opening and closing the analyzer must not overlap (a toggle followed quickly by a port change).
     private readonly SemaphoreSlim _auxiliaryGate = new(1, 1);

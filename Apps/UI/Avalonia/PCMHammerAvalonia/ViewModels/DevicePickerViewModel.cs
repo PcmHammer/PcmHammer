@@ -126,7 +126,7 @@ namespace PCMHammerAvalonia.ViewModels
                 {
                     _settingsService.Settings.SavedSerialPort = "";
                     _settingsService.Settings.SavedSerialDevice = "";
-                    _settingsService.Settings.SavedJ2534Device = J2534DeviceType;
+                    _settingsService.Settings.SavedJ2534Device = J2534DeviceType ?? string.Empty;
                 }
                 _settingsService.Settings.SavedDevice4xCommunicationEnabled = Enable4xReadWrite;
                 _settingsService.SaveSettings();
@@ -151,7 +151,7 @@ namespace PCMHammerAvalonia.ViewModels
             string onPort = string.Empty;
             if (DeviceCategory == DeviceConfiguration.Constants.DeviceCategorySerial)
             {
-                device = DeviceFactory.CreateSerialDevice(SerialPort!.PortName, SerialPortDeviceType, logger);
+                device = DeviceFactory.CreateSerialDevice(SerialPort!.PortName!, SerialPortDeviceType, logger);
                 onPort = " on " + (SerialPort!.PortName ?? "(no port)");
                 target = (SerialPortDeviceType ?? "serial device") + onPort;
             }
