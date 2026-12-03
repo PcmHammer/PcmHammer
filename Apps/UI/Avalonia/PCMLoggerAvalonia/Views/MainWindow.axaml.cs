@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using FluentAvalonia.UI.Controls;
 using PCMLoggerAvalonia.ViewModels;
@@ -18,25 +19,56 @@ public partial class MainWindow : Window
         this.Closing += this.OnWindowClosing;
     }
 
-    // Like the WinForms logger: closing with an unsaved profile asks Save / Don't save / Cancel.
+    // Like the WinForms logger: closing with an unsaved profile asks Save / Don't save / Cancel. A recording
+    // that has not been saved gets the same question, since it only exists in a temporary folder until then.
     private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_closeConfirmed || this.DataContext is not MainWindowViewModel vm || !vm.IsProfileModified)
+        if (_closeConfirmed || this.DataContext is not MainWindowViewModel vm)
         {
             return;
         }
 
-        // The window stays open while the question is asked; it is closed again once there is an answer.
+        if (!vm.IsProfileModified && !vm.HasUnsavedRecording && !vm.IsRecording)
+        {
+            return;
+        }
+
+        // The window stays open while the questions are asked; it is closed again once there are answers.
         e.Cancel = true;
 
-        // X pressed again while the question is already on screen: it is being asked, so do nothing.
+        // X pressed again while a question is already on screen: it is being asked, so do nothing.
         if (_closePromptOpen)
         {
             return;
         }
 
         _closePromptOpen = true;
+        try
+        {
+            if (vm.IsProfileModified && !await this.ConfirmProfileAsync(vm))
+            {
+                return;
+            }
 
+            // A recording still being written is closed first, so it can be offered for saving like any other.
+            await vm.StopRecordingAsync();
+            if (!await vm.ResolveUnsavedRecordingAsync())
+            {
+                return;
+            }
+
+            _closeConfirmed = true;
+            this.Close();
+        }
+        finally
+        {
+            _closePromptOpen = false;
+        }
+    }
+
+    /// <summary>Save / Don't save / Cancel for the profile. True means the window may close.</summary>
+    private async Task<bool> ConfirmProfileAsync(MainWindowViewModel vm)
+    {
         FAContentDialog dialog = new()
         {
             Title = "Unsaved changes",
@@ -52,10 +84,9 @@ public partial class MainWindow : Window
         };
 
         FAContentDialogResult answer = await dialog.ShowAsync(this);
-        _closePromptOpen = false;
         if (answer == FAContentDialogResult.None)
         {
-            return;
+            return false;
         }
 
         if (answer == FAContentDialogResult.Primary)
@@ -63,13 +94,9 @@ public partial class MainWindow : Window
             await vm.SaveProfileCommand.ExecuteAsync(null);
 
             // Still modified: the save was cancelled or failed, so stay open rather than lose the changes.
-            if (vm.IsProfileModified)
-            {
-                return;
-            }
+            return !vm.IsProfileModified;
         }
 
-        _closeConfirmed = true;
-        this.Close();
+        return true;
     }
 }

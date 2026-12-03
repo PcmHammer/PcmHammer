@@ -25,13 +25,17 @@
 
     <Grid RowDefinitions="Auto,*,Auto" Margin="8">
 
-        <!-- Session toolbar (always visible, like the WinForms top strip) -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6">
+        <!-- Session toolbar (always visible, like the WinForms top strip). A WrapPanel, not a horizontal StackPanel:
+             in a narrow window four buttons are wider than the window and a StackPanel clips the last one. -->
+        <WrapPanel Grid.Row="0" Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
             <Button Content="{Binding ConnectButtonText}" Command="{Binding ToggleConnectionCommand}" MinWidth="90"/>
             <Button Content="{Binding StartStopButtonText}" Command="{Binding ToggleLoggingCommand}" MinWidth="110"/>
             <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordingCommand}"
                     IsEnabled="{Binding CanRecordManually}" MinWidth="110"/>
-        </StackPanel>
+            <Button Content="Save Log" Command="{Binding SaveLogCommand}"
+                    IsEnabled="{Binding HasUnsavedRecording}" MinWidth="90"
+                    ToolTip.Tip="Keep the last recording: choose where to save it" ToolTip.ShowOnDisabled="True"/>
+        </WrapPanel>
 
         <!-- Content: the tab bar on the left, the always-visible live-value pane on the right -->
         <Grid Grid.Row="1" Margin="0,8,0,0" ColumnDefinitions="*,Auto">

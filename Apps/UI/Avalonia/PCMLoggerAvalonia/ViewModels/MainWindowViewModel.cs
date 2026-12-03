@@ -52,6 +52,14 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly Dictionary<string, List<MonitorSeries>> _seriesByPid = new();
     private string? _recordingPath;
 
+    // A manual recording is written to a temporary folder and only kept when Save Log is used, so the log
+    // folder is not filled with every recording ever made. The data is on disk the whole time, so a crash
+    // still leaves it behind. These describe the one finished recording that is waiting to be saved.
+    private bool _recordingIsTemporary;
+    private string? _unsavedRecordingPath;
+    private int _unsavedRecordingRows;
+    [ObservableProperty] private bool _hasUnsavedRecording;
+
     // The package the dashboard/monitors came from, so Save can update its gauges and write it back.
     private LoggerPackage _sourcePackage = DefaultLoggerPackage.Create();
 
@@ -117,6 +125,10 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>Asks the user to confirm (supplied by the view, which owns the dialogs). Returns true to
     /// go ahead. Unset means "just proceed", for a host with no dialog.</summary>
     public Func<string, Task<bool>>? ConfirmAsync { get; set; }
+
+    /// <summary>Asks what to do with a recording that has not been saved (supplied by the view): true to
+    /// save it, false to discard it, null to cancel what the user was doing.</summary>
+    public Func<string, Task<bool?>>? AskSaveRecordingAsync { get; set; }
 
     /// <summary>Shows a message the user must dismiss (supplied by the view, which owns the dialogs): title,
     /// then text. Unset on a host with no dialog, where the message goes to the status line instead.</summary>
@@ -2698,13 +2710,148 @@ public partial class MainWindowViewModel : ViewModelBase
 
         try
         {
-            Directory.CreateDirectory(this.LogFolder);
-            string path = Path.Combine(this.LogFolder, "PcmLog_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
+#if ANDROID
+            // The phone has no Save As, so a recording goes straight to the log folder.
+            string folder = this.LogFolder;
+            _recordingIsTemporary = false;
+#else
+            // Starting another recording would replace the one waiting to be saved, so settle that first.
+            if (!await this.ResolveUnsavedRecordingAsync())
+            {
+                return;
+            }
+
+            string folder = TemporaryRecordingFolder;
+            _recordingIsTemporary = true;
+#endif
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, "PcmLog_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
             await _controller.StartRecordingAsync(path);
         }
         catch (Exception exception)
         {
+            _recordingIsTemporary = false;
             this.StatusText = "Could not start recording: " + exception.Message;
+        }
+    }
+
+    private static string TemporaryRecordingFolder =>
+        Path.Combine(Path.GetTempPath(), "PCMLogger", "Recordings");
+
+    /// <summary>Move the finished recording out of the temporary folder to a place the user picks.</summary>
+    [RelayCommand]
+    private async Task SaveLog() => await this.SaveUnsavedRecordingAsync();
+
+    /// <summary>True when the recording was saved. False when the user cancelled or the save failed, in which
+    /// case the recording is still waiting.</summary>
+    private async Task<bool> SaveUnsavedRecordingAsync()
+    {
+        string? temp = _unsavedRecordingPath;
+        if (temp == null || !File.Exists(temp))
+        {
+            this.ForgetUnsavedRecording();
+            return true;
+        }
+
+        IStorageProvider? storage = GetStorageProvider();
+        if (storage == null)
+        {
+            return false;
+        }
+
+        Directory.CreateDirectory(this.LogFolder);
+        IStorageFile? file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = $"Save log ({_unsavedRecordingRows:N0} frames)",
+            DefaultExtension = "csv",
+            SuggestedFileName = Path.GetFileName(temp),
+            SuggestedStartLocation = await storage.TryGetFolderFromPathAsync(this.LogFolder),
+            FileTypeChoices = new[]
+            {
+                new FilePickerFileType("Log files (*.csv)") { Patterns = new[] { "*.csv" } },
+                new FilePickerFileType("All files") { Patterns = new[] { "*" } },
+            },
+        });
+
+        if (file == null)
+        {
+            return false;
+        }
+
+        string destination = file.Path.LocalPath;
+        try
+        {
+            // Copy then delete rather than move: the temporary folder may be on another drive.
+            File.Copy(temp, destination, overwrite: true);
+            File.Delete(temp);
+        }
+        catch (Exception exception)
+        {
+            this.StatusText = $"Not saved - the recording is kept, press Save Log to try again. {exception.Message} (Recording: {temp})";
+            return false;
+        }
+
+        int rows = _unsavedRecordingRows;
+        this.ForgetUnsavedRecording();
+        this.StatusText = $"Saved {rows:N0} frames to {destination}";
+        return true;
+    }
+
+    private void ForgetUnsavedRecording()
+    {
+        _unsavedRecordingPath = null;
+        _unsavedRecordingRows = 0;
+        this.HasUnsavedRecording = false;
+    }
+
+    /// <summary>
+    /// If a recording is waiting to be saved, ask what to do with it before it is replaced or the app closes.
+    /// True means go on (saved, or deliberately discarded); false means the user cancelled.
+    /// </summary>
+    public async Task<bool> ResolveUnsavedRecordingAsync()
+    {
+        if (!this.HasUnsavedRecording || this.AskSaveRecordingAsync == null)
+        {
+            return true;
+        }
+
+        bool? answer = await this.AskSaveRecordingAsync(
+            $"The last recording ({_unsavedRecordingRows:N0} frames) has not been saved. Save it?");
+        if (answer == null)
+        {
+            return false;
+        }
+
+        if (answer == true)
+        {
+            return await this.SaveUnsavedRecordingAsync();
+        }
+
+        try
+        {
+            if (_unsavedRecordingPath != null)
+            {
+                File.Delete(_unsavedRecordingPath);
+            }
+        }
+        catch (Exception)
+        {
+            // A temporary file that cannot be removed now is harmless.
+        }
+
+        this.ForgetUnsavedRecording();
+        return true;
+    }
+
+    /// <summary>Stop a recording in progress and wait until it has been closed. Used before the app closes.</summary>
+    public async Task StopRecordingAsync()
+    {
+        if (_controller != null && _controller.IsRecording)
+        {
+            _controller.StopRecording();
+
+            // The stop is reported on the UI thread; let it run so the recording is ready to be saved.
+            await Dispatcher.UIThread.InvokeAsync(() => { });
         }
     }
 
@@ -2716,6 +2863,8 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         string? path = _recordingPath;
         _recordingPath = null;
+        bool temporary = _recordingIsTemporary;
+        _recordingIsTemporary = false;
 
         if (rows == 0)
         {
@@ -2732,6 +2881,14 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             return "Nothing was recorded.";
+        }
+
+        if (temporary && path != null)
+        {
+            _unsavedRecordingPath = path;
+            _unsavedRecordingRows = rows;
+            this.HasUnsavedRecording = true;
+            return $"Recorded {rows:N0} frames. Save Log to keep a copy.";
         }
 
         return path != null
@@ -2923,6 +3080,8 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         try
         {
+            // A recording started by a trigger is kept: nobody is at the keyboard to click Save Log.
+            _recordingIsTemporary = false;
             Directory.CreateDirectory(this.LogFolder);
             string path = Path.Combine(this.LogFolder, "PcmLog_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv");
             await controller.StartRecordingAsync(path);
