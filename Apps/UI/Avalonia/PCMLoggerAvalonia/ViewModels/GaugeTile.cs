@@ -157,6 +157,14 @@ public sealed class GaugeTile : ObservableObject
         Recompute();
     }
 
+    /// <summary>Forget the last reading, so the gauge shows "--" (used when it is unbound).</summary>
+    public void ClearValue()
+    {
+        _hasValue = false;
+        this.InAlarm = false;
+        Recompute();
+    }
+
     private void Recompute()
     {
         if (!_hasValue)

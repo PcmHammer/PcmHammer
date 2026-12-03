@@ -21,6 +21,10 @@ public partial class GaugeEditDialog : Window
     private readonly GaugeTile? _tile;
     private bool _ready;
 
+    /// <summary>True only when the user pressed OK. Cancel, or closing the window, leaves it false, so a
+    /// newly added gauge can be thrown away.</summary>
+    public bool Accepted { get; private set; }
+
     public GaugeEditDialog()
     {
         InitializeComponent();
@@ -132,6 +136,7 @@ public partial class GaugeEditDialog : Window
             : this.BarRadio.IsChecked == true ? GaugeKind.Bar
             : GaugeKind.Text;
 
+        this.Accepted = true;
         this.Close();
     }
 

@@ -234,7 +234,12 @@ public partial class MainView : UserControl
         if (this.DataContext is MainWindowViewModel vm)
         {
             GaugeTile tile = vm.AddGauge();
-            await this.EditGaugeAsync(tile);
+
+            // Cancelling the editor cancels the whole Add: the new gauge goes away again.
+            if (!await this.EditGaugeAsync(tile))
+            {
+                vm.RemoveGauge(tile);
+            }
         }
     }
 
@@ -356,19 +361,26 @@ public partial class MainView : UserControl
     }
 #endif
 
-    private async Task EditGaugeAsync(GaugeTile tile)
+    /// <summary>Open the gauge editor. True when the user pressed OK, false when they cancelled (or closed
+    /// the window). Where there is no window to host the dialog (a phone) nothing can be edited, and the
+    /// answer is true so the caller keeps the gauge.</summary>
+    private async Task<bool> EditGaugeAsync(GaugeTile tile)
     {
         MainWindowViewModel? vm = this.DataContext as MainWindowViewModel;
         List<ParameterOption> options = vm?.AvailableParameters.ToList() ?? new List<ParameterOption>();
 
+        bool accepted = true;
         Window? owner = this.OwnerWindow;
         if (owner != null)
         {
-            await new GaugeEditDialog(tile, options).ShowDialog(owner);
+            GaugeEditDialog dialog = new(tile, options);
+            await dialog.ShowDialog(owner);
+            accepted = dialog.Accepted;
         }
 
         // The parameter may have changed; re-point the feed.
         vm?.ReindexGauges();
+        return accepted;
     }
 
     private async void GaugeCard_DoubleTapped(object? sender, TappedEventArgs e)
@@ -397,10 +409,20 @@ public partial class MainView : UserControl
             MenuItem edit = new() { Header = "Edit gauge…" };
             edit.Click += async (_, _) => await this.EditGaugeAsync(tile);
 
+            // Detach it from its parameter without removing it, as WinForms' Unbind does. Nothing to do
+            // for a gauge that has no parameter.
+            MenuItem unbind = new()
+            {
+                Header = "Unbind gauge",
+                IsEnabled = !string.IsNullOrEmpty(tile.ParameterId),
+            };
+            unbind.Click += (_, _) => (this.DataContext as MainWindowViewModel)?.UnbindGauge(tile);
+
             MenuItem remove = new() { Header = "Remove gauge" };
             remove.Click += (_, _) => (this.DataContext as MainWindowViewModel)?.RemoveGauge(tile);
 
             flyout.Items.Add(edit);
+            flyout.Items.Add(unbind);
             flyout.Items.Add(remove);
             flyout.ShowAt(control, showAtPointer: true);
             e.Handled = true;
