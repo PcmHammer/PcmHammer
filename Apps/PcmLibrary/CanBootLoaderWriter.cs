@@ -343,10 +343,35 @@ namespace PcmHacking
         /// </summary>
         private static List<Message> BuildUploadMessages(OSIDInfo pcmInfo, uint address, byte[] data)
         {
+            if (pcmInfo.HardwareType == PcmType.E98)
+            {
+                var e98Messages = new List<Message>();
+                int maxDataBytes = pcmInfo.BootLoaderBlockSize - TransferDataHeaderLength; // 0x0FF0 (4080 bytes)
+                int chunkCount = data.Length / maxDataBytes;
+                int remainder = data.Length % maxDataBytes;
+
+                if (remainder > 0)
+                {
+                    int tailOffset = chunkCount * maxDataBytes;
+                    e98Messages.Add(gmlan.CreateRequestDownloadRequest(remainder, 3));
+                    e98Messages.Add(TransferDataMessage(address + (uint)tailOffset, data, tailOffset, remainder));
+                }
+
+                for (int i = chunkCount - 1; i >= 0; i--)
+                {
+                    int off = i * maxDataBytes;
+                    e98Messages.Add(gmlan.CreateRequestDownloadRequest(maxDataBytes, 3));
+                    e98Messages.Add(TransferDataMessage(address + (uint)off, data, off, maxDataBytes));
+                }
+
+                return e98Messages;
+            }
+
             var messages = new List<Message> { gmlan.CreateRequestDownloadRequest(data.Length, 3) };
             AppendTransferData(pcmInfo, messages, address, data, incrementAddress: true);
             return messages;
         }
+
 
         /// <summary>
         /// One module: RequestDownload declares the fixed block size and how the payload is coded, then

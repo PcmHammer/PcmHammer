@@ -319,6 +319,11 @@ namespace PcmHacking
                     osid = this.GetU32BE(unchecked((int)this.GetU32BE(0xC0126)) + 0x105);
                     break;
 
+                case PcmType.E98:
+                    // The OS segment part number is an 8-digit ASCII string at OS start + 0x10 (0x20010).
+                    osid = this.GetU32BE(unchecked((int)this.GetU32BE(0x20036)) + 0x15);
+                    break;
+
                 case PcmType.E39:
                 case PcmType.E39a:
                     // The OS part number is the OSID: a big-endian uint32 in the OS checksum record.
@@ -345,6 +350,7 @@ namespace PcmHacking
                 // generic segment-table path.
                 case PcmType.E38:
                 case PcmType.E92:
+                case PcmType.E98:
                 case PcmType.E39:
                 case PcmType.E39a:
                     break;
@@ -440,6 +446,10 @@ namespace PcmHacking
                 case PcmType.E92:
                     // The E92 uses the same policy with its own per-segment Sum and CVN scheme.
                     return this.ValidateE92SumAndCvn() != SumCvnVerdict.SumError;
+
+                case PcmType.E98:
+                    // The E98 uses the same policy with its own per-segment Sum and CVN scheme.
+                    return this.ValidateE98SumAndCvn() != SumCvnVerdict.SumError;
 
                 case PcmType.E39:
                 case PcmType.E39a:
@@ -764,6 +774,12 @@ namespace PcmHacking
                 {
                     return PcmType.E92;
                 }
+                logger.AddDebugMessage("Trying E98 4096KiB");
+                if (this.LooksLikeE98())
+                {
+                    return PcmType.E98;
+                }
+
             }
 
             logger.AddDebugMessage("Unable to identify or validate bin image content");
@@ -1252,6 +1268,9 @@ namespace PcmHacking
                 case PcmType.E92:
                     return this.HasSize(4096 * 1024) && this.LooksLikeE92();
 
+                case PcmType.E98:
+                    return this.HasSize(4096 * 1024) && this.LooksLikeE98();
+
                 case PcmType.E54:
                     return this.HasSize(512 * 1024) &&
                         this.HasRange(0x20004, 4, "E54 OSID");
@@ -1652,6 +1671,47 @@ namespace PcmHacking
             return segments;
         }
 
+                /// <summary>
+        /// The six E98 master flash segments, in the order a boot loader write streams them: the OS
+        /// first, then the calibration segments. Each segment runs from its pointer-table start to the
+        /// end of the last block its Sum covers. Throws <see cref="InvalidOperationException"/> if the
+        /// table is missing or inconsistent.
+        /// </summary>
+        private static readonly (string Name, int AddrPtr, int CvnOffset, int CvnBlockPtr, int CvnBlockCount, int SumOffset, int SumBlockPtr, int SumBlockCount)[] E98Layout =
+        {
+            ("OS",         0x20036, 0x030, 0x20046, 4, 0x010, 0x20066, 3),
+            ("System",     0x20082, 0x020, 0x2008A, 2, 0x000, 0x2009A, 1),
+            ("Fuel",       0x200A6, 0x020, 0x200AE, 2, 0x000, 0x200BE, 1),
+            ("Speedo",     0x200CA, 0x020, 0x200D2, 2, 0x000, 0x200E2, 1),
+            ("EngineDiag", 0x200EE, 0x020, 0x200F6, 2, 0x000, 0x20106, 1),
+            ("Engine",     0x20112, 0x020, 0x2011A, 2, 0x000, 0x2012A, 1),
+        };
+
+        public static List<FlashSegment> GetE98MasterSegments(byte[] image)
+        {
+            var segments = new List<FlashSegment>();
+            foreach (var segment in E98Layout)
+            {
+                int startAddr = unchecked((int)U32BE(image, segment.AddrPtr));
+                int endAddr = unchecked((int)U32BE(image, segment.SumBlockPtr + (8 * (segment.SumBlockCount - 1)) + 4));
+
+                if (startAddr < 0 || startAddr >= image.Length)
+                    throw new InvalidOperationException(string.Format("{0} start out of range: 0x{1:X6}", segment.Name, startAddr));
+                if (endAddr < 0 || endAddr >= image.Length)
+                    throw new InvalidOperationException(string.Format("{0} end out of range: 0x{1:X6}", segment.Name, endAddr));
+                if (endAddr <= startAddr)
+                    throw new InvalidOperationException(string.Format("{0} range invalid: 0x{1:X6}-0x{2:X6}", segment.Name, startAddr, endAddr));
+                if (endAddr - startAddr < segment.CvnOffset)
+                    throw new InvalidOperationException(string.Format("{0} range too short: 0x{1:X6}-0x{2:X6}", segment.Name, startAddr, endAddr));
+
+                BlockType blockType = segments.Count == 0 ? BlockType.OperatingSystem : BlockType.Calibration;
+                segments.Add(new FlashSegment(startAddr, endAddr, segment.Name, blockType, segment.SumOffset));
+            }
+
+            return segments;
+        }
+
+
         /// <summary>
         /// The E39/E39a master flash segments, in the order a boot loader write streams them.
         /// The OS first, then the five calibration segments. Each segment runs from
@@ -1990,6 +2050,124 @@ namespace PcmHacking
             try
             {
                 this.CollectE92Cvns();
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+        /// <summary>
+        /// The six segments' Sums, then the boot block, then the extra 32-bit Sums located by the code
+        /// signature. Throws <see cref="InvalidOperationException"/> if a pointer or block is out of range.
+        /// </summary>
+        private List<E92Checksum> CollectE98Sums()
+        {
+            List<E92Checksum> sums = new List<E92Checksum>();
+            foreach (var segment in E98Layout)
+            {
+                int start = this.E92SegmentStart(segment);
+                sums.Add(new E92Checksum
+                {
+                    Name = segment.Name,
+                    Address = start + segment.SumOffset,
+                    Blocks = this.ReadE92Blocks(segment.SumBlockPtr, segment.SumBlockCount),
+                });
+            }
+            return sums;
+        }
+        /// <summary>The six segments' CVNs, then the boot block.</summary>
+        private List<E92Checksum> CollectE98Cvns()
+        {
+            List<E92Checksum> cvns = new List<E92Checksum>();
+            foreach (var segment in E98Layout)
+            {
+                int start = this.E92SegmentStart(segment);
+                cvns.Add(new E92Checksum
+                {
+                    Name = segment.Name,
+                    Address = start + segment.CvnOffset,
+                    Blocks = this.ReadE92Blocks(segment.CvnBlockPtr, segment.CvnBlockCount),
+                });
+            }
+            return cvns;
+        }
+
+        /// <summary>
+        /// Validate a 4 MiB E98 image: a Sum table then a CVN table, both in the standard checksum table
+        /// format. A bad Sum is an error; a bad CVN is only a warning; the protected boot block is n/a and
+        /// never fails. Mirrors <see cref="ValidateSumAndCvn"/>.
+        /// </summary>
+         public SumCvnVerdict ValidateE98SumAndCvn()
+        {
+            if (this.image.Length != 0x400000)
+            {
+                logger.AddUserMessage(string.Format(
+                    "File must be 0x400000 bytes; this file is 0x{0:X} bytes.", this.image.Length));
+                return SumCvnVerdict.NotApplicable;
+            }
+
+            List<E92Checksum> sums;
+            List<E92Checksum> cvns;
+            try
+            {
+                sums = this.CollectE98Sums();
+                cvns = this.CollectE98Cvns();
+            }
+            catch (Exception exception)
+            {
+                logger.AddUserMessage("Checksum table is invalid: " + exception.Message);
+                return SumCvnVerdict.NotApplicable;
+            }
+
+            logger.AddUserMessage("Validating 4MB E98 file.");
+            logger.AddUserMessage("Checksum validation:");
+            LogChecksumTableHeader();
+            bool anySumBad = false;
+            foreach (E92Checksum sum in sums)
+            {
+                anySumBad |= !this.LogE92Row(sum, this.CalcE92Sum(sum));
+            }
+
+            logger.AddUserMessage("CVN validation:");
+            LogChecksumTableHeader();
+            bool anyCvnBad = false;
+            foreach (E92Checksum cvn in cvns)
+            {
+                anyCvnBad |= !this.LogE92Row(cvn, this.CalcE92Cvn(cvn));
+            }
+
+            if (anySumBad)
+            {
+                logger.AddUserMessage("This file is corrupt. It would render your PCM unusable.");
+                return SumCvnVerdict.SumError;
+            }
+
+            logger.AddUserMessage("All checksums are valid.");
+            if (anyCvnBad)
+            {
+                logger.AddUserMessage("Warning: One or more CVNs are bad.");
+                return SumCvnVerdict.CvnWarning;
+            }
+
+            return SumCvnVerdict.Good;
+        }
+             
+        /// <summary>
+        /// Identify an E98 image by structure: a 4 MiB file whose segment table parses into the expected
+        /// six well-formed segments. Reuses the same table reader the checksum validation uses, so
+        /// detection and validation never diverge.
+        /// </summary>        
+        private bool LooksLikeE98()
+         {
+            if (this.image.Length != 0x400000)
+            {
+                return false;
+            }
+
+            try
+            {
+                this.CollectE98Cvns();
                 return true;
             }
             catch (Exception)

@@ -453,6 +453,11 @@ namespace PcmHacking
         /// OSID 12672612: seed 0x9D19 -> key 0x04EB.
         /// </summary>
         public const int E92LegacyCanAlgorithm = GmOtherAlgorithmBase + 1;
+        /// <summary>
+        /// The E98 CAN Diesel ECM uses GM_OTHER algorithm 43 (0x2B). Verified on
+        /// OSID 65493455: seed 0xCE1A -> key 0x11B0, seed 0x46BC -> key 0x6FD8.
+        /// </summary>
+        public const int E98CanAlgorithm = GmOtherAlgorithmBase + 0x2B;
 
         /// <summary>
         /// Gets the unlock key for a CAN-bus PCM (e.g. E38). Uses the GMLAN key table, or the GM_OTHER

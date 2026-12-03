@@ -283,6 +283,53 @@ namespace Tests
             Assert.AreEqual(0, modules[1].HeaderLength);
         }
 
+        [TestMethod]
+        public void E98_UsesNativeKernelWrite()
+        {
+            var e98 = new OSIDInfo(PcmType.E98);
+
+            Assert.IsTrue(e98.IsSupportedRead);
+            Assert.IsTrue(e98.IsSupportedWrite);
+            Assert.IsTrue(e98.IsSupportedWriteBySegment);
+            Assert.IsTrue(e98.HasParameterBlocks);
+            Assert.IsFalse(e98.RequiresBootLoaderWrite, "E98 should write through its native kernel.");
+            Assert.IsTrue(e98.IsSupportedTestWrite, "Native kernel supports test writes.");
+            Assert.IsFalse(e98.IsSupportedWriteBootSector, "Boot sectors 0x000000..0x00FFFF must remain protected.");
+            Assert.IsTrue(e98.FlashCRCSupport);
+            Assert.IsTrue(e98.FlashIDSupport);
+            Assert.IsTrue(e98.KernelVersionSupport);
+        }
+
+        [TestMethod]
+        public void E98_FlashChip_CoversEntire4MiBWithBootProtection()
+        {
+            var logger = new TestLogger();
+            FlashChip e98Chip = FlashChip.Create(0x56746020u, logger, PcmType.E98);
+            Assert.AreEqual(4096u * 1024u, e98Chip.Size);
+
+            var ranges = e98Chip.MemoryRanges.ToList();
+            Assert.AreEqual(20, ranges.Count);
+
+            // Boot sectors: 0x000000..0x00FFFF
+            Assert.IsTrue(ranges.Where(r => r.Address < 0x010000).All(r => r.Type == BlockType.Boot));
+            Assert.AreEqual(0x010000u, (uint)ranges.Where(r => r.Type == BlockType.Boot).Sum(r => (long)r.Size));
+
+            // Parameter / emulated-EEPROM NV sectors: 0x010000..0x01FFFF
+            Assert.IsTrue(ranges.Where(r => r.Address >= 0x010000 && r.Address < 0x020000).All(r => r.Type == BlockType.Parameter));
+            Assert.AreEqual(0x010000u, (uint)ranges.Where(r => r.Type == BlockType.Parameter).Sum(r => (long)r.Size));
+
+            // OS Part 1: 0x020000..0x03FFFF, OS Part 2: 0x180000..0x3FFFFF
+            Assert.IsTrue(ranges.Where(r => r.Address >= 0x020000 && r.Address < 0x040000).All(r => r.Type == BlockType.OperatingSystem));
+            Assert.IsTrue(ranges.Where(r => r.Address >= 0x180000).All(r => r.Type == BlockType.OperatingSystem));
+
+            // Calibration: 0x040000..0x17FFFF
+            Assert.IsTrue(ranges.Where(r => r.Address >= 0x040000 && r.Address < 0x180000).All(r => r.Type == BlockType.Calibration));
+
+            // E92 must still receive its own layout for the same MPC5674F chip ID.
+            FlashChip e92Chip = FlashChip.Create(0x56746020u, logger, PcmType.E92);
+            Assert.IsTrue(e92Chip.MemoryRanges.Where(r => r.Address < 0x040000).All(r => r.Type == BlockType.Boot));
+        }
+
         private static List<byte[]> Bytes(CanBootLoaderWriter.DownloadPhase phase) =>
             phase.Messages.Select(m => m.GetBytes()).ToList();
 
