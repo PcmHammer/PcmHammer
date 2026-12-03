@@ -64,10 +64,8 @@
                                 </StackPanel>
 
                                 <!-- Aftermarket CAN sensors (e.g. an AEM wideband) through a second interface.
-                                     Desktop only; hidden on Android. -->
-                                <StackPanel Spacing="6" Margin="0,6,0,0" IsVisible="{Binding AuxiliaryBusSupported}">
-                                    <CheckBox Content="Read an auxiliary bus (a second interface, for example a wideband)"
-                                              IsChecked="{Binding AuxiliaryBusEnabled}"/>
+                                     Shown while "Auxiliary bus" is ticked under View; desktop only. -->
+                                <StackPanel Spacing="6" Margin="0,6,0,0" IsVisible="{Binding ShowAuxiliaryBus}">
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <Button Content="Select Auxiliary Device…" Click="SelectAuxiliaryDevice_Click" MinWidth="170"/>
                                         <TextBlock Text="{Binding AuxiliarySummary}" VerticalAlignment="Center"
@@ -108,6 +106,12 @@
                                     <CheckBox Content="Zoom" IsChecked="{Binding ShowZoom}" Margin="0,0,18,0"
                                               ToolTip.Tip="Big readout of the parameters flagged Zoom on the Parameters tab"/>
                                 </WrapPanel>
+                                <!-- Off by default: almost nobody has an auxiliary bus. Ticking it also turns the bus on. -->
+                                <CheckBox IsChecked="{Binding AuxiliaryBusEnabled}"
+                                          IsVisible="{Binding AuxiliaryBusSupported}"
+                                          AutomationProperties.Name="Auxiliary bus (CAN sensors on a separate interface)">
+                                    <TextBlock Text="Auxiliary bus (CAN sensors on a separate interface)" TextWrapping="Wrap"/>
+                                </CheckBox>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock Text="Theme" VerticalAlignment="Center"/>
                                     <ComboBox ItemsSource="{Binding ThemeOptions}"
@@ -206,6 +210,40 @@
                                                       SelectedItem="{Binding SelectedUnit}"
                                                       IsEnabled="{Binding CanEdit}"
                                                       HorizontalAlignment="Stretch"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- Auxiliary Bus: the broadcast parameters a second interface can supply, with their units (the
+                 WinForms Auxiliary Bus tab). Shown while "Auxiliary bus" is ticked under View. -->
+            <TabItem Header="Auxiliary Bus" IsVisible="{Binding ShowAuxiliaryBus}">
+                <Grid RowDefinitions="Auto,Auto,*">
+                    <TextBlock Grid.Row="0" Text="{Binding AuxiliaryStatus}" TextWrapping="Wrap" Margin="6,6,6,4"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    <Grid Grid.Row="1" ColumnDefinitions="*,145,70" Margin="6,2,6,4">
+                        <TextBlock Grid.Column="0" Text="Parameter Name" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="1" Text="Units" FontWeight="SemiBold"/>
+                        <TextBlock Grid.Column="2" Text="Bus" FontWeight="SemiBold"/>
+                    </Grid>
+                    <Border Grid.Row="2"
+                            BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
+                            BorderThickness="1">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding AuxiliaryParameters}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:AuxiliaryParameterRow">
+                                        <Grid ColumnDefinitions="*,145,70" Margin="6,2">
+                                            <TextBlock Grid.Column="0" Text="{Binding Name}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <ComboBox Grid.Column="1" ItemsSource="{Binding UnitOptions}"
+                                                      SelectedItem="{Binding SelectedUnit}" HorizontalAlignment="Stretch"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding BusText}" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>

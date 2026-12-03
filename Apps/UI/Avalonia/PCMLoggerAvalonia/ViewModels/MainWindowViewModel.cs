@@ -2013,6 +2013,11 @@ public partial class MainWindowViewModel : ViewModelBase
         // before there is a PCM connection to go with it.
         _auxiliaryBusEnabled = _settings.AuxiliaryBusEnabled;
         this.LoadAuxiliarySelection();
+        if (_auxiliaryBusEnabled)
+        {
+            this.EnsureAuxiliaryParameters();
+            this.AuxiliaryStatus = "Will start when the PCM is connected.";
+        }
 
         this.UpdateDeviceSummary();
         WriteDefaultDashboardFile();
@@ -2952,7 +2957,71 @@ public partial class MainWindowViewModel : ViewModelBase
 #endif
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAuxiliaryBus))]
     private bool _auxiliaryBusEnabled;
+
+    /// <summary>The Auxiliary Bus tab and its device picker are shown only while the View option is ticked,
+    /// as in the WinForms logger: few people have a second bus, so they stay out of the way until asked for.</summary>
+    public bool ShowAuxiliaryBus => this.AuxiliaryBusSupported && this.AuxiliaryBusEnabled;
+
+    /// <summary>The broadcast parameters the auxiliary bus can supply, for the Auxiliary Bus tab.</summary>
+    public ObservableCollection<AuxiliaryParameterRow> AuxiliaryParameters { get; } = new();
+
+    /// <summary>Fill the Auxiliary Bus grid the first time it is needed. It does not need a PCM connection, so a
+    /// database is loaded just for listing; the connected one is given the same units when the bus starts.</summary>
+    private void EnsureAuxiliaryParameters()
+    {
+#if !ANDROID
+        if (this.AuxiliaryParameters.Count > 0)
+        {
+            return;
+        }
+
+        try
+        {
+            ParameterDatabase database = _database ?? new ParameterDatabase(PlatformPaths.ResourceDirectory);
+            if (_database == null)
+            {
+                database.LoadDatabase();
+            }
+
+            foreach (BusParameter parameter in database.ListParametersForConnection(_osid, ParameterSources.AuxiliaryConnection)
+                .OfType<BusParameter>())
+            {
+                _settings.AuxiliaryUnits.TryGetValue(parameter.Name, out string? saved);
+                this.AuxiliaryParameters.Add(new AuxiliaryParameterRow(parameter, saved, this.OnAuxiliaryUnitsChanged));
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.AddDebugMessage("Unable to list the auxiliary bus parameters: " + exception.Message);
+        }
+#endif
+    }
+
+    private void OnAuxiliaryUnitsChanged(AuxiliaryParameterRow row)
+    {
+        _settings.AuxiliaryUnits[row.Name] = row.SelectedUnit;
+        _settings.Save();
+
+        // The bus may already be running on the connected database's own copy of the parameter.
+        BusParameter? live = _database?.BusParameters.FirstOrDefault(p => p.Id == row.Parameter.Id);
+        if (live != null && !ReferenceEquals(live, row.Parameter))
+        {
+            live.SelectedConversion = live.Conversions?.FirstOrDefault(c => c.Units == row.SelectedUnit);
+        }
+    }
+
+    /// <summary>Give the connected database's bus parameters the units chosen on the Auxiliary Bus tab.</summary>
+    private void ApplyAuxiliaryUnits(ParameterDatabase database)
+    {
+        foreach (BusParameter parameter in database.BusParameters)
+        {
+            string? units = _settings.AuxiliaryUnits.TryGetValue(parameter.Name, out string? saved) ? saved : null;
+            parameter.SelectedConversion =
+                parameter.Conversions?.FirstOrDefault(c => c.Units == units) ?? parameter.Conversions?.FirstOrDefault();
+        }
+    }
 
     [ObservableProperty]
     private string _auxiliaryStatus = "Off.";
@@ -2975,6 +3044,11 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         _settings.AuxiliaryBusEnabled = value;
         _settings.Save();
+
+        if (value)
+        {
+            this.EnsureAuxiliaryParameters();
+        }
 
         _ = this.ApplyAuxiliaryBusAsync();
     }
@@ -3144,6 +3218,7 @@ public partial class MainWindowViewModel : ViewModelBase
                     ? BusProtocol.Can500k
                     : BusProtocol.VPW;
 
+                this.ApplyAuxiliaryUnits(database);
                 AuxiliaryBusLogger busLogger = new(database, _logger);
                 await busLogger.Start(device, protocol);
                 if (!busLogger.IsRunning)

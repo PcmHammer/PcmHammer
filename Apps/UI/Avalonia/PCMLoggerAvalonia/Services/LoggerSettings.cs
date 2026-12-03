@@ -56,6 +56,10 @@ public class LoggerSettings
 
     public string AuxiliaryJ2534Device { get; set; } = string.Empty;
 
+    /// <summary>The units chosen for each auxiliary-bus parameter, by parameter name. Parameters not listed
+    /// use their first conversion.</summary>
+    public Dictionary<string, string> AuxiliaryUnits { get; set; } = new();
+
     // The interface chosen in Select Device, so it survives a restart (the WinForms logger keeps the same
     // choices in its application settings). Null/empty port or type means "first found" / auto-detect.
 
