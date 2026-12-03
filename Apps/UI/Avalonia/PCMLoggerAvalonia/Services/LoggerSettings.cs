@@ -35,6 +35,25 @@ public class LoggerSettings
     /// <summary>The serial port the auxiliary CAN analyzer is on, when one has been chosen.</summary>
     public string AuxiliaryPort { get; set; } = string.Empty;
 
+    // The interface chosen in Select Device, so it survives a restart (the WinForms logger keeps the same
+    // choices in its application settings). Null/empty port or type means "first found" / auto-detect.
+
+    /// <summary>The user chose "None": there is no interface to connect to.</summary>
+    public bool NoInterface { get; set; }
+
+    public bool UseJ2534 { get; set; }
+
+    /// <summary>The serial port (a COM port, a tty, or a Bluetooth address on Android).</summary>
+    public string DevicePort { get; set; } = string.Empty;
+
+    /// <summary>The serial device type; empty means auto-detect.</summary>
+    public string DeviceType { get; set; } = string.Empty;
+
+    public string J2534Device { get; set; } = string.Empty;
+
+    /// <summary>VPW 4x communication; on by default, as in the WinForms logger.</summary>
+    public bool Enable4x { get; set; } = true;
+
     public static LoggerSettings Load()
     {
         try

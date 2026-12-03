@@ -306,17 +306,21 @@ public partial class MainView : UserControl
             vm.SelectedPortName,
             vm.SelectedDeviceType,
             vm.SelectedJ2534Device,
-            vm.Enable4x);
+            vm.Enable4x,
+            vm.NoInterface,
+            vm.IsConnected);
         await dialog.ShowDialog(owner);
 
         if (dialog.Accepted)
         {
+            vm.NoInterface = dialog.NoInterface;
             vm.UseJ2534 = dialog.UseJ2534;
             vm.SelectedPortName = dialog.PortName;
             vm.SelectedDeviceType = dialog.DeviceType;
             vm.SelectedJ2534Device = dialog.J2534DeviceType;
             vm.Enable4x = dialog.Enable4x;
             vm.UpdateDeviceSummary();
+            vm.SaveDeviceSelection();
         }
     }
 #endif
