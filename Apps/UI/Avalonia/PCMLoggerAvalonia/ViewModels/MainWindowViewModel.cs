@@ -486,10 +486,29 @@ public partial class MainWindowViewModel : ViewModelBase
 
         // Resolve each column to a parameter id (when a database is loaded), so a column can match a
         // monitor series by id even where the series' label differs from the parameter name.
+        //
+        // Not connected means no database yet, and without one only a column whose name is exactly a trace's
+        // title would match ("Engine Speed" does, "Throttle Position" for the "Throttle" trace does not), so
+        // most traces came up empty. The standard parameters apply to any operating system, so a database
+        // loaded just for this lookup (the connected one is left alone) resolves them.
         Dictionary<string, string> nameToId = new(StringComparer.OrdinalIgnoreCase);
-        if (_database != null)
+        ParameterDatabase? lookup = _database;
+        if (lookup == null)
         {
-            foreach (Parameter parameter in _database.ListParametersBySupportedOs(_osid))
+            try
+            {
+                lookup = new ParameterDatabase(PlatformPaths.ResourceDirectory);
+                lookup.LoadDatabase();
+            }
+            catch (Exception)
+            {
+                lookup = null;   // name matching still works for what it can
+            }
+        }
+
+        if (lookup != null)
+        {
+            foreach (Parameter parameter in lookup.ListParametersBySupportedOs(_osid))
             {
                 nameToId[parameter.Name] = parameter.Id;
             }
