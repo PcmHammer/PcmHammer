@@ -23,6 +23,7 @@ public partial class DeviceSelectDialog : Window
     // The probes log through this; the dialog reports results itself, so the messages are dropped.
     private readonly ILogger _logger = new StatusLogger(_ => { }, _ => { });
     private bool _isConnected;
+    private bool _busy;
 
     public bool Accepted { get; private set; }
     public bool NoInterface { get; private set; }
@@ -35,6 +36,17 @@ public partial class DeviceSelectDialog : Window
     public DeviceSelectDialog()
     {
         InitializeComponent();
+
+        // A scan or test cannot be cancelled once it has the port open. Closing the dialog now would leave
+        // the port held with nothing left to release it, so the window stays until the operation is over.
+        this.Closing += (_, args) =>
+        {
+            if (_busy)
+            {
+                args.Cancel = true;
+                this.StatusText.Text = "Please wait for the scan or test to finish.";
+            }
+        };
     }
 
     public DeviceSelectDialog(
@@ -118,6 +130,8 @@ public partial class DeviceSelectDialog : Window
     /// <summary>The buttons that start a slow port operation, so Auto Detect and Test cannot overlap.</summary>
     private void SetBusy(bool busy)
     {
+        _busy = busy;
+        this.CancelButton.IsEnabled = !busy;
         this.AutoDetectButton.IsEnabled = !busy && !this.IsNone && !_isConnected && this.IsSerial;
         this.TestButton.IsEnabled = !busy && !this.IsNone && !_isConnected;
         this.OkButton.IsEnabled = !busy;
@@ -174,6 +188,7 @@ public partial class DeviceSelectDialog : Window
             Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(portName, _logger);
             if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
             {
+                DisposeWhenFinished(detectTask);
                 this.StatusText.Text = "Auto detect timed out on " + portName + ".";
                 await this.ShowMessageAsync(
                     "Auto Detect",
@@ -274,27 +289,7 @@ public partial class DeviceSelectDialog : Window
                     Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(portName!, _logger);
                     if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
                     {
-                        // If the scan finishes later, close what it opened so the port is not left held.
-                        _ = detectTask.ContinueWith(
-                            t =>
-                            {
-                                try
-                                {
-                                    if (t.IsFaulted)
-                                    {
-                                        _ = t.Exception;
-                                    }
-                                    else if (t.Status == TaskStatus.RanToCompletion)
-                                    {
-                                        t.Result?.Dispose();
-                                    }
-                                }
-                                catch (Exception)
-                                {
-                                    // Nothing is waiting on this any more.
-                                }
-                            },
-                            TaskScheduler.Default);
+                        DisposeWhenFinished(detectTask);
 
                         this.StatusText.Text = "Timed out opening " + target + ".";
                         await this.ShowMessageAsync(
@@ -366,6 +361,31 @@ public partial class DeviceSelectDialog : Window
 
             this.SetBusy(false);
         }
+    }
+
+    // If a scan finishes after we gave up on it, close what it opened so the port is not left held.
+    private static void DisposeWhenFinished(Task<Device?> detectTask)
+    {
+        _ = detectTask.ContinueWith(
+            t =>
+            {
+                try
+                {
+                    if (t.IsFaulted)
+                    {
+                        _ = t.Exception;
+                    }
+                    else if (t.Status == TaskStatus.RanToCompletion)
+                    {
+                        t.Result?.Dispose();
+                    }
+                }
+                catch (Exception)
+                {
+                    // Nothing is waiting on this any more.
+                }
+            },
+            TaskScheduler.Default);
     }
 
     private void Cancel_Click(object? sender, RoutedEventArgs e) => this.Close();
