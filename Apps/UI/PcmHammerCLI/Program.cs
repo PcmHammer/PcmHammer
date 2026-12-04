@@ -38,6 +38,7 @@ namespace PcmHacking
             int delaySeconds = BruteForcer.DefaultSecurityDelaySeconds;
             bool listDevices = false;
             bool debug = false;
+            bool enable4x = true;
             BusProtocol monitorProtocol = BusProtocol.VPW;
             List<uint>? monitorCanIds = null;
             bool monitorCanAll = false;
@@ -164,6 +165,11 @@ namespace PcmHacking
                     case "--debug":
                         debug = true;
                         break;
+                    case "--disable-4x":
+                        // Same as unticking "Enable 4x Communication" in the GUI device picker:
+                        // VPW reads and writes stay at standard (1X) speed.
+                        enable4x = false;
+                        break;
                     case "--help":
                     case "/?":
                         PrintHelp();
@@ -225,7 +231,7 @@ namespace PcmHacking
                 Vehicle? vehicle = null;
                 try
                 {
-                    vehicle = await InitializeVehicle(device, logger, kernelDir);
+                    vehicle = await InitializeVehicle(device, logger, kernelDir, enable4x);
                     activeVehicle = vehicle;
 
                     var cts = new CancellationTokenSource();
@@ -796,8 +802,8 @@ namespace PcmHacking
 
             if (protocol == BusProtocol.VPW)
             {
-                // Same 4X rule as the GUIs. InitializeVehicle turns 4X on for every CLI run, so in
-                // practice only the "device can't do 4X" warning can fire here.
+                // Same 4X rule as the GUIs: warn if the device can't do 4X, refuse if --disable-4x
+                // switched it off.
                 VPWMonitorReadiness readiness = BusMonitor.CheckVPWReadiness(vehicle, out string readinessMessage);
                 if (readiness != VPWMonitorReadiness.Ready)
                 {
@@ -858,7 +864,7 @@ namespace PcmHacking
             return key;
         }
 
-        static async Task<Vehicle> InitializeVehicle(Device device, ILogger logger, string kernelDir)
+        static async Task<Vehicle> InitializeVehicle(Device device, ILogger logger, string kernelDir, bool enable4x)
         {
             Protocol protocol = new Protocol();
             var vehicle = new Vehicle(
@@ -892,7 +898,11 @@ namespace PcmHacking
                 throw new Exception("Unable to initialize " + vehicle.DeviceDescription);
             }
 
-            vehicle.Enable4xReadWrite = true;
+            vehicle.Enable4xReadWrite = enable4x;
+            if (!enable4x)
+            {
+                logger.AddUserMessage("VPW 4x disabled: reads and writes will run at standard speed.");
+            }
             logger.AddUserMessage("Device ready: " + vehicle.DeviceDescription);
             return vehicle;
         }
@@ -951,6 +961,7 @@ namespace PcmHacking
             Console.WriteLine("  --device OBDX             Select a J2534 device by partial name (case-insensitive)");
 #endif
             Console.WriteLine("  (omit --device)           Auto-selects when only one device is connected");
+            Console.WriteLine("  --disable-4x              Keep VPW at standard (1X) speed; no switch to 4x");
             Console.WriteLine();
             Console.WriteLine("Kernels:");
 #if LINUX_CLI
