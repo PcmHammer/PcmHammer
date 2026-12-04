@@ -28,6 +28,9 @@ public class LoggerSettings
     /// <summary>The file name the built-in dashboard is written under.</summary>
     public const string DefaultDashboardFileName = "Default.plz";
 
+    /// <summary>The saved dashboard to reopen at startup; empty means the built-in one.</summary>
+    public string LastDashboard { get; set; } = string.Empty;
+
     /// <summary>Full paths of recently opened or saved profiles, newest first.</summary>
     public List<string> RecentProfiles { get; set; } = new();
 

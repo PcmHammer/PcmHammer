@@ -57,10 +57,11 @@ public partial class MainView : UserControl
         {
             _responsiveVm.PropertyChanged += this.OnResponsiveVmPropertyChanged;
 
-            // The view owns the dialogs (as for Clear Codes), so the view model asks through this.
+            // The view owns the dialogs (as for Clear Codes), so the view model asks through these.
             _responsiveVm.ConfirmAsync = this.ConfirmDiscardAsync;
             _responsiveVm.ShowMessageAsync = this.ShowMessageDialogAsync;
             _responsiveVm.ConfirmReplaceAsync = this.ConfirmReplaceAsync;
+            _responsiveVm.PromptTextAsync = this.PromptTextAsync;
         }
 
         this.UpdateResponsiveLayout();
@@ -81,6 +82,77 @@ public partial class MainView : UserControl
         {
             vm.OpenRecentProfileCommand.Execute(item.Path);
         }
+    }
+
+    // The dashboard list is rebuilt each time it opens, so a dashboard saved a moment ago is already in it.
+    private void DashboardFlyout_Opening(object? sender, EventArgs e)
+    {
+        if (this.DataContext is MainWindowViewModel vm)
+        {
+            vm.RefreshDashboardChoices();
+        }
+    }
+
+    private void DashboardList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ListBox list || list.SelectedItem is not DashboardChoice choice)
+        {
+            return;
+        }
+
+        // Clear the selection so choosing the same entry again later still counts, then close the list.
+        list.SelectedItem = null;
+        this.DashboardButton.Flyout?.Hide();
+
+        if (this.DataContext is MainWindowViewModel vm)
+        {
+            vm.OpenDashboardChoiceCommand.Execute(choice);
+        }
+    }
+
+    /// <summary>Ask for a line of text in a dialog; null when cancelled.</summary>
+    private async Task<string?> PromptTextAsync(string title, string message, string initial, IReadOnlyList<string> choices)
+    {
+        TextBox box = new() { Text = initial };
+        StackPanel content = new() { Spacing = 8 };
+        content.Children.Add(new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+        content.Children.Add(box);
+
+        // Saved names to pick from, so an existing dashboard is replaced by choosing it, not by retyping its name.
+        if (choices.Count > 0)
+        {
+            content.Children.Add(new TextBlock { Text = "Or pick a saved dashboard to replace:", Opacity = 0.7 });
+            ListBox list = new() { ItemsSource = choices, MaxHeight = 160 };
+            list.SelectionChanged += (_, _) =>
+            {
+                if (list.SelectedItem is string picked)
+                {
+                    box.Text = picked;
+                    box.CaretIndex = picked.Length;
+                }
+            };
+            content.Children.Add(list);
+        }
+
+        FAContentDialog dialog = new()
+        {
+            Title = title,
+            Content = content,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = FAContentDialogButton.Primary,
+        };
+
+        // Ready to type over the suggested name.
+        box.AttachedToVisualTree += (_, _) =>
+        {
+            box.Focus();
+            box.SelectAll();
+        };
+
+        return await dialog.ShowAsync(TopLevel.GetTopLevel(this)) == FAContentDialogResult.Primary
+            ? box.Text
+            : null;
     }
 
     private async Task<bool> ConfirmReplaceAsync(string message)
@@ -482,8 +554,15 @@ public partial class MainView : UserControl
 
     private void EndGaugeDrag()
     {
+        bool moved = _dragging;
         _dragTile = null;
         _dragPanel = null;
         _dragging = false;
+
+        // Moving a gauge changes the dashboard, so the unsaved-changes check should now notice it.
+        if (moved && this.DataContext is MainWindowViewModel vm)
+        {
+            vm.RefreshDashboardModified();
+        }
     }
 }

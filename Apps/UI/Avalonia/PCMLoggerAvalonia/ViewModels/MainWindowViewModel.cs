@@ -980,6 +980,8 @@ public partial class MainWindowViewModel : ViewModelBase
         this.ApplyDashboardRequirements();
         this.UpdateDashboardStatus();
 
+        // ...and the dashboard may now differ from what was saved.
+        this.RefreshDashboardModified();
         _gaugesById.Clear();
         foreach (GaugeTile tile in this.Gauges)
         {
@@ -1358,6 +1360,19 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         string path = files[0].Path.LocalPath;
+
+        // Asked only now that a file is chosen, so cancelling the picker never raises the question.
+        if (!await this.ConfirmDiscardDashboardChangesAsync())
+        {
+            return;
+        }
+
+        this.LoadDashboardFromPath(path, quiet: false);
+    }
+
+    /// <summary>Load a dashboard (.plz) or import a TunerPro one (.adx). False when it cannot be read.</summary>
+    private bool LoadDashboardFromPath(string path, bool quiet)
+    {
         try
         {
             bool isAdx = Path.GetExtension(path).Equals(".adx", StringComparison.OrdinalIgnoreCase);
@@ -1367,22 +1382,331 @@ public partial class MainWindowViewModel : ViewModelBase
 
             this.BuildFromPackage(package, Path.GetFileName(path));
 
-            int unbound = package.UnboundGaugeCount;
-            string needBinding = unbound > 0
-                ? $" {unbound} gauge{(unbound == 1 ? string.Empty : "s")} still need a parameter - double-click a gauge to bind it."
-                : string.Empty;
-            this.StatusText = isAdx
-                ? $"Imported TunerPro dashboard '{Path.GetFileName(path)}'.{needBinding}"
-                : $"Loaded dashboard '{Path.GetFileName(path)}'.{needBinding}";
+            bool isDefault = IsDefaultDashboardFile(path);
+            _dashboardPath = isAdx ? null : path;
+            this.ActiveDashboardName = isDefault ? "Default" : Path.GetFileNameWithoutExtension(path);
+            this.MarkDashboardClean();
+
+            // A .plz is remembered for the next start (the built-in one as "nothing", so it is always
+            // rebuilt fresh); an import is not a file of ours until it is saved.
+            if (!isAdx)
+            {
+                this.RememberDashboard(isDefault ? string.Empty : path);
+            }
+
+            if (!quiet)
+            {
+                // Say how many gauges still need a parameter, as the status line under the toolbar does.
+                int unbound = package.UnboundGaugeCount;
+                string needBinding = unbound > 0
+                    ? $" {unbound} gauge{(unbound == 1 ? string.Empty : "s")} still need a parameter - double-click a gauge to bind it."
+                    : string.Empty;
+                this.StatusText = isAdx
+                    ? $"Imported TunerPro dashboard '{Path.GetFileName(path)}'.{needBinding}"
+                    : $"Loaded dashboard '{Path.GetFileName(path)}'.{needBinding}";
+            }
+
+            return true;
         }
         catch (Exception exception)
         {
-            this.StatusText = "Load dashboard failed: " + exception.Message;
+            if (!quiet)
+            {
+                this.StatusText = "Load dashboard failed: " + exception.Message;
+            }
+
+            return false;
         }
     }
 
+    // --- Dashboard picker: the saved dashboards one click away --------------------------------------
+    // The Dashboards folder holds Default.plz (the built-in dashboard, rewritten at each start) and the user's
+    // own. The toolbar lists them. Save always asks for a name, so a dashboard is never overwritten by accident.
+
+    /// <summary>What the Dashboard list offers: each saved dashboard, then Load from file and Open folder.</summary>
+    public ObservableCollection<DashboardChoice> DashboardChoices { get; } = new();
+
+    // The name on the Dashboard button, without the extension ("Default", "My dashboard"). The status line under
+    // the toolbar keeps its own _dashboardName, which is the file name with its extension.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DashboardButtonText))]
+    private string _activeDashboardName = "Default";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DashboardButtonText))]
+    private bool _isDashboardModified;
+
+    /// <summary>The toolbar button: the dashboard on screen, with a star once its gauges have been changed.</summary>
+    public string DashboardButtonText =>
+        "Dashboard: " + this.ActiveDashboardName + (this.IsDashboardModified ? " *" : string.Empty);
+
+    /// <summary>Asks for a name (supplied by the view, which owns the dialogs): title, message, starting text.
+    /// Returns null when cancelled. Unset on a host with no dialog, where Save falls back to the file picker.</summary>
+    public Func<string, string, string, IReadOnlyList<string>, Task<string?>>? PromptTextAsync { get; set; }
+
+    // The dashboard file on screen, when it came from one. Null for the built-in one and for an import.
+    private string? _dashboardPath;
+
+    // What the gauges looked like when the dashboard was loaded or last saved; "modified" means they differ.
+    private string _baselineSignature = string.Empty;
+
+    /// <summary>A text summary of every gauge, to tell whether the dashboard has been changed.</summary>
+    private string GaugeSignature()
+    {
+        System.Globalization.CultureInfo c = System.Globalization.CultureInfo.InvariantCulture;
+        return string.Join(";", this.Gauges.Select(tile =>
+        {
+            GaugeLayout g = tile.ToLayout();
+            return string.Join(
+                "|",
+                g.Kind, g.PidId, g.Title, g.Units,
+                g.RangeLow.ToString("R", c), g.RangeHigh.ToString("R", c),
+                g.HasAlarms, g.AlarmLow.ToString("R", c), g.AlarmHigh.ToString("R", c),
+                g.Left.ToString("F4", c), g.Top.ToString("F4", c), g.Width.ToString("F4", c), g.Height.ToString("F4", c));
+        }));
+    }
+
+    private void MarkDashboardClean()
+    {
+        _baselineSignature = this.GaugeSignature();
+        this.IsDashboardModified = false;
+    }
+
+    /// <summary>Re-check whether the gauges differ from the saved dashboard (after an add, remove, edit or move).</summary>
+    public void RefreshDashboardModified() =>
+        this.IsDashboardModified = this.GaugeSignature() != _baselineSignature;
+
+    private async Task<bool> ConfirmDiscardDashboardChangesAsync()
+    {
+        this.RefreshDashboardModified();
+        if (!this.IsDashboardModified || this.ConfirmAsync == null)
+        {
+            return true;
+        }
+
+        return await this.ConfirmAsync($"The dashboard '{this.ActiveDashboardName}' has unsaved changes. Discard them?");
+    }
+
+    /// <summary>Rebuild the list from the Dashboards folder. Called each time the list opens.</summary>
+    public void RefreshDashboardChoices()
+    {
+        this.DashboardChoices.Clear();
+#if !ANDROID
+        try
+        {
+            Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+            string defaultPath = Path.Combine(LoggerSettings.DashboardsFolder, LoggerSettings.DefaultDashboardFileName);
+
+            if (File.Exists(defaultPath))
+            {
+                this.DashboardChoices.Add(new DashboardChoice("Default (built-in)", DashboardChoiceKind.Dashboard, defaultPath));
+            }
+
+            foreach (string file in Directory.GetFiles(LoggerSettings.DashboardsFolder, "*.plz")
+                .Where(f => !IsDefaultDashboardFile(f))
+                .OrderBy(f => Path.GetFileNameWithoutExtension(f), StringComparer.OrdinalIgnoreCase))
+            {
+                this.DashboardChoices.Add(new DashboardChoice(
+                    Path.GetFileNameWithoutExtension(file), DashboardChoiceKind.Dashboard, file));
+            }
+        }
+        catch
+        {
+            // The two fixed entries below still work.
+        }
+#endif
+        this.DashboardChoices.Add(new DashboardChoice("Load from file…", DashboardChoiceKind.LoadFromFile));
+#if !ANDROID
+        this.DashboardChoices.Add(new DashboardChoice("Open dashboards folder", DashboardChoiceKind.OpenFolder));
+#endif
+    }
+
+    [RelayCommand]
+    private async Task OpenDashboardChoice(DashboardChoice? choice)
+    {
+        if (choice == null)
+        {
+            return;
+        }
+
+        switch (choice.Kind)
+        {
+            case DashboardChoiceKind.LoadFromFile:
+                // The unsaved-changes question comes after a file is picked.
+                await this.LoadDashboard();
+                break;
+
+            case DashboardChoiceKind.OpenFolder:
+                try
+                {
+                    Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+                    ILauncher? launcher = GetLauncher();
+                    if (launcher != null)
+                    {
+                        await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(LoggerSettings.DashboardsFolder));
+                    }
+                }
+                catch (Exception exception)
+                {
+                    this.StatusText = "Could not open the dashboards folder: " + exception.Message;
+                }
+
+                break;
+
+            default:
+                if (await this.ConfirmDiscardDashboardChangesAsync())
+                {
+                    this.LoadDashboardFromPath(choice.Path, quiet: false);
+                }
+
+                break;
+        }
+    }
+
+    private void RememberDashboard(string path)
+    {
+#if !ANDROID
+        _settings.LastDashboard = path;
+        _settings.Save();
+#endif
+    }
+
+    /// <summary>At startup, reopen the dashboard that was on screen last time, if it is still there.</summary>
+    private void TryRestoreLastDashboard()
+    {
+#if !ANDROID
+        string last = _settings.LastDashboard;
+        if (!string.IsNullOrEmpty(last) && File.Exists(last) && !IsDefaultDashboardFile(last))
+        {
+            this.LoadDashboardFromPath(last, quiet: true);
+        }
+#endif
+    }
+
+    private static string SanitizeDashboardName(string name)
+    {
+        string cleaned = name.Trim();
+        foreach (char bad in Path.GetInvalidFileNameChars())
+        {
+            cleaned = cleaned.Replace(bad.ToString(), string.Empty);
+        }
+
+        if (cleaned.EndsWith(".plz", StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned = cleaned.Substring(0, cleaned.Length - 4);
+        }
+
+        return cleaned.Trim().TrimEnd('.');
+    }
+
+    /// <summary>
+    /// Save the dashboard under a name asked for every time, into the Dashboards folder. A name that exists
+    /// is replaced only after confirming, so overwriting is deliberate; "Default" is the built-in dashboard
+    /// and is refused. Where there is no dialog (a phone) it falls back to the file picker.
+    /// </summary>
     [RelayCommand]
     private async Task SaveDashboard()
+    {
+        if (this.PromptTextAsync == null)
+        {
+            await this.SaveDashboardWithPickerAsync();
+            return;
+        }
+
+        string suggested = this.ActiveDashboardName == "Default" ? "My dashboard" : this.ActiveDashboardName;
+        List<string> existing = new();
+        try
+        {
+            if (Directory.Exists(LoggerSettings.DashboardsFolder))
+            {
+                existing = Directory.GetFiles(LoggerSettings.DashboardsFolder, "*.plz")
+                    .Where(f => !IsDefaultDashboardFile(f))
+                    .Select(f => Path.GetFileNameWithoutExtension(f))
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+        }
+        catch
+        {
+            // No list; the name can still be typed.
+        }
+
+        string? entered = await this.PromptTextAsync("Save dashboard", "Name for this dashboard:", suggested, existing);
+        if (entered == null)
+        {
+            return;
+        }
+
+        string name = SanitizeDashboardName(entered);
+        if (name.Length == 0)
+        {
+            this.StatusText = "Enter a name to save the dashboard.";
+            return;
+        }
+
+        if (name.Equals("Default", StringComparison.OrdinalIgnoreCase))
+        {
+            await this.ExplainDefaultDashboardRefusalAsync();
+            return;
+        }
+
+        string path = Path.Combine(LoggerSettings.DashboardsFolder, name + ".plz");
+        if (File.Exists(path) && this.ConfirmReplaceAsync != null
+            && !await this.ConfirmReplaceAsync($"A dashboard named '{name}' already exists. Replace it?"))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+            this.WriteGaugesToPackage();
+            PlzFormat.Save(path, _sourcePackage);
+
+            // The status line under the toolbar names the file; the Dashboard button names the dashboard.
+            _dashboardName = Path.GetFileName(path);
+            this.UpdateDashboardStatus();
+            _dashboardPath = path;
+            this.ActiveDashboardName = name;
+            this.MarkDashboardClean();
+            this.RememberDashboard(path);
+            this.StatusText = $"Saved dashboard '{name}'.";
+        }
+        catch (Exception exception)
+        {
+            this.StatusText = "Save dashboard failed: " + exception.Message;
+        }
+    }
+
+    /// <summary>Explain, with a popup where there is a dialog host, that nothing can be saved as Default.plz.</summary>
+    private async Task ExplainDefaultDashboardRefusalAsync()
+    {
+        if (this.ShowMessageAsync != null)
+        {
+            await this.ShowMessageAsync(
+                "Can't save over Default.plz",
+                "Default.plz is the built-in dashboard, and it is rewritten every time the logger starts, so anything "
+                + "saved there would be lost. Save your dashboard under a different name.");
+        }
+
+        this.StatusText = "Not saved: Default.plz is rewritten at every start. Choose another name.";
+    }
+
+    /// <summary>Copy the gauges on screen into the package that is about to be written.</summary>
+    private void WriteGaugesToPackage()
+    {
+        DashboardLayout? dashboard = _sourcePackage.Dashboards.FirstOrDefault();
+        if (dashboard != null)
+        {
+            dashboard.Gauges.Clear();
+            foreach (GaugeTile tile in this.Gauges)
+            {
+                dashboard.Gauges.Add(tile.ToLayout());
+            }
+        }
+    }
+
+    private async Task SaveDashboardWithPickerAsync()
     {
         IStorageProvider? storage = GetStorageProvider();
         if (storage == null)
@@ -1414,16 +1738,7 @@ public partial class MainWindowViewModel : ViewModelBase
         // be lost the next time the logger opens. Say so now, instead of letting the save look like it worked.
         if (IsDefaultDashboardFile(path))
         {
-            const string title = "Can't save over Default.plz";
-            const string message = "Default.plz is the built-in dashboard, and it is rewritten every time the logger "
-                + "starts, so anything saved there would be lost. Save your dashboard under a different name.";
-
-            if (this.ShowMessageAsync != null)
-            {
-                await this.ShowMessageAsync(title, message);
-            }
-
-            this.StatusText = "Not saved: Default.plz is rewritten at every start. Choose another name.";
+            await this.ExplainDefaultDashboardRefusalAsync();
             return;
         }
 
@@ -1437,21 +1752,16 @@ public partial class MainWindowViewModel : ViewModelBase
         try
         {
             // Update the source package's dashboard with the current gauges, then write it back.
-            DashboardLayout? dashboard = _sourcePackage.Dashboards.FirstOrDefault();
-            if (dashboard != null)
-            {
-                dashboard.Gauges.Clear();
-                foreach (GaugeTile tile in this.Gauges)
-                {
-                    dashboard.Gauges.Add(tile.ToLayout());
-                }
-            }
-
+            this.WriteGaugesToPackage();
             PlzFormat.Save(path, _sourcePackage);
 
-            // The dashboard is now that file, as the WinForms status line shows it.
+            // The dashboard is now that file, as the status line and the Dashboard button show it.
             _dashboardName = Path.GetFileName(path);
             this.UpdateDashboardStatus();
+            _dashboardPath = path;
+            this.ActiveDashboardName = Path.GetFileNameWithoutExtension(path);
+            this.MarkDashboardClean();
+            this.RememberDashboard(path);
             this.StatusText = $"Saved dashboard to '{Path.GetFileName(path)}'.";
         }
         catch (Exception exception)
@@ -1710,6 +2020,9 @@ public partial class MainWindowViewModel : ViewModelBase
         this.UpdateDeviceSummary();
         WriteDefaultDashboardFile();
         this.BuildFromPackage(DefaultLoggerPackage.Create());
+
+        // Start on the dashboard that was on screen last time, as the WinForms logger does.
+        this.TryRestoreLastDashboard();
     }
 
     /// <summary>
@@ -1821,6 +2134,12 @@ public partial class MainWindowViewModel : ViewModelBase
 
         // Also when the package has no dashboard, so the line never keeps describing the previous one.
         this.UpdateDashboardStatus();
+
+        // A freshly built dashboard is the baseline for "modified". The callers that load a file then set its
+        // name; a build from the built-in package is the "Default" dashboard.
+        _dashboardPath = null;
+        this.ActiveDashboardName = "Default";
+        this.MarkDashboardClean();
     }
 
     /// <summary>The Connect/Disconnect button: connect when idle, release the interface when connected.</summary>
