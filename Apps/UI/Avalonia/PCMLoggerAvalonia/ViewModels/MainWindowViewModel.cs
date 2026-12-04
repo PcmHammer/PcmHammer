@@ -60,15 +60,55 @@ public partial class MainWindowViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProfileTitle))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private string _profileName = "(no profile)";
 
     // True once the Parameters tab has been changed since the profile was loaded or last saved.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProfileTitle))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isProfileModified;
 
     /// <summary>The profile name as shown to the user, with a star when it has unsaved changes.</summary>
     public string ProfileTitle => this.IsProfileModified ? this.ProfileName + " *" : this.ProfileName;
+
+    /// <summary>
+    /// The window's title bar, as the WinForms logger shows it: the app name, the profile, what the
+    /// logger is doing (Recording before Logging, since recording is also reading the car), and a star
+    /// when the profile has unsaved changes.
+    /// </summary>
+    public string WindowTitle
+    {
+        get
+        {
+            System.Text.StringBuilder title = new("PCM Logger");
+
+            if (!string.IsNullOrEmpty(this.ProfileName) && this.ProfileName != "(no profile)")
+            {
+                title.Append(" - ").Append(this.ProfileName);
+            }
+
+            if (this.IsRecording)
+            {
+                title.Append(" - Recording");
+            }
+            else if (this.IsLogging)
+            {
+                title.Append(" - Logging");
+            }
+            else if (this.IsPlayback)
+            {
+                title.Append(" - Playback");
+            }
+
+            if (this.IsProfileModified)
+            {
+                title.Append('*');
+            }
+
+            return title.ToString();
+        }
+    }
 
     // The file the current profile was opened from or last saved to. Null for the bundled default and
     // for a new profile, so Save asks where instead of overwriting the bundled Overview profile.
@@ -96,6 +136,7 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StartStopButtonText))]
     [NotifyPropertyChangedFor(nameof(CanRecordManually))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isLogging;
 
     /// <summary>The single Start/Stop Logging button's caption.</summary>
@@ -103,6 +144,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RecordButtonText))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isRecording;
 
     public string RecordButtonText =>
@@ -271,7 +313,7 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     // Start logging automatically once connected and a profile is open (the "Options" section).
-    [ObservableProperty] private bool _autoStartLogging;
+    [ObservableProperty] private bool _autoStartLogging = true;
 
     // A short description of the chosen interface, shown in the Devices section.
     [ObservableProperty] private string _deviceSummary = "No device selected.";
@@ -377,7 +419,9 @@ public partial class MainWindowViewModel : ViewModelBase
     private DateTime _playbackStart;
 
     /// <summary>True while a loaded log is shown on the strip chart (the scrub bar is visible).</summary>
-    [ObservableProperty] private bool _isPlayback;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
+    private bool _isPlayback;
 
     /// <summary>The loaded log's length in seconds (the scrub slider's maximum).</summary>
     [ObservableProperty] private double _playbackMaxSeconds;
@@ -737,6 +781,34 @@ public partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>The user chose the "None" category in Select Device: Connect has no interface to use.</summary>
     public bool NoInterface { get; set; }
+
+    /// <summary>Save the Configuration tab's choices as soon as one changes, so they survive a restart.</summary>
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+
+        switch (e.PropertyName)
+        {
+            case nameof(this.ShowDebug):
+            case nameof(this.ShowDashboard):
+            case nameof(this.ShowMonitors):
+            case nameof(this.ShowPids):
+            case nameof(this.ShowZoom):
+            case nameof(this.SelectedTheme):
+            case nameof(this.AutoStartLogging):
+            case nameof(this.LogFolder):
+                _settings.ShowDebug = this.ShowDebug;
+                _settings.ShowDashboard = this.ShowDashboard;
+                _settings.ShowMonitors = this.ShowMonitors;
+                _settings.ShowPids = this.ShowPids;
+                _settings.ShowZoom = this.ShowZoom;
+                _settings.Theme = this.SelectedTheme;
+                _settings.AutoStartLogging = this.AutoStartLogging;
+                _settings.LogFolder = this.LogFolder;
+                _settings.Save();
+                break;
+        }
+    }
 
     /// <summary>Remember the current interface choice (and 4x) so it is still there after a restart.</summary>
     public void SaveDeviceSelection()
@@ -1602,6 +1674,25 @@ public partial class MainWindowViewModel : ViewModelBase
         this.SelectedJ2534Device = string.IsNullOrEmpty(_settings.J2534Device) ? null : _settings.J2534Device;
         this.Enable4x = _settings.Enable4x;
         this.UpdateDeviceSummary();
+
+        // The Configuration tab's choices. Backing fields, so loading them doesn't save them straight
+        // back; the theme is applied by hand for the same reason.
+        _showDebug = _settings.ShowDebug;
+        _showDashboard = _settings.ShowDashboard;
+        _showMonitors = _settings.ShowMonitors;
+        _showPids = _settings.ShowPids;
+        _showZoom = _settings.ShowZoom;
+        _autoStartLogging = _settings.AutoStartLogging;
+        if (ThemeOptions.Contains(_settings.Theme))
+        {
+            _selectedTheme = _settings.Theme;
+            this.OnSelectedThemeChanged(_selectedTheme);
+        }
+
+        if (!string.IsNullOrEmpty(_settings.LogFolder) && Directory.Exists(_settings.LogFolder))
+        {
+            _logFolder = _settings.LogFolder;
+        }
 
         // Backing fields, so loading the saved choices doesn't save them straight back.
         _autoSaveAccelerator = _settings.AutoSaveAccelerator;
