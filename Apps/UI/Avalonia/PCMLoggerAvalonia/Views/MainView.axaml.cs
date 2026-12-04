@@ -251,8 +251,6 @@ public partial class MainView : UserControl
         this.ScrollDebugToEnd();
     }
 
-    // Wire the strip chart's drag-zoom / double-click-fit (playback) to the view model.
-    private MonitorChart? _monitorChart;
     // Playback keys, like WinForms: arrows step one frame, Home / End jump to the ends, Space plays or pauses.
     private void MonitorChart_KeyDown(object? sender, KeyEventArgs e)
     {
@@ -285,6 +283,8 @@ public partial class MainView : UserControl
         e.Handled = true;
     }
 
+    // Wire the strip chart's drag-zoom / double-click-fit (playback) to the view model.
+    private MonitorChart? _monitorChart;
     private void MonitorChart_Loaded(object? sender, RoutedEventArgs e)
     {
         if (sender is not MonitorChart chart || ReferenceEquals(_monitorChart, chart))

@@ -437,9 +437,11 @@ public sealed class MonitorChart : Control
             // A recording: label each end with the time into the log, as WinForms does with the clock time.
             string Elapsed(DateTime t)
             {
-                double seconds = Math.Max(0, (t - logStart).TotalSeconds);
+                // Round before splitting into minutes, so 59.96 s reads 1:00.0 rather than 0:60.0.
+                bool tenths = window <= 30;
+                double seconds = Math.Round(Math.Max(0, (t - logStart).TotalSeconds), tenths ? 1 : 0, MidpointRounding.AwayFromZero);
                 int minutes = (int)(seconds / 60);
-                string text = (seconds - (minutes * 60)).ToString(window <= 30 ? "00.0" : "00", CultureInfo.CurrentCulture);
+                string text = (seconds - (minutes * 60)).ToString(tenths ? "00.0" : "00", CultureInfo.CurrentCulture);
                 return minutes + ":" + text;
             }
 
