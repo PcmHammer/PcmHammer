@@ -16,14 +16,14 @@
 
     <Grid RowDefinitions="Auto,Auto,*,Auto">
 
-        <!-- App header: menu button, logo, title -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="8,4,8,0">
-            <ToggleButton x:Name="MenuToggle" Content="☰" FontSize="20" Padding="12,4"
+        <!-- App header: logo and title at the left, the menu button at the right, as in the PCM Hammer phone app -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="8,4,8,0">
+            <Image Grid.Column="0" Source="avares://PCMLoggerAvalonia/Assets/pcmlogger_256px.ico"
+                   Width="36" Height="36" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <TextBlock Grid.Column="1" Text="PCM Logger" VerticalAlignment="Center" FontSize="18"/>
+            <ToggleButton Grid.Column="2" x:Name="MenuToggle" Content="☰" FontSize="20" Padding="12,4"
                           VerticalAlignment="Center"/>
-            <Image Source="avares://PCMLoggerAvalonia/Assets/pcmlogger_256px.ico"
-                   Width="36" Height="36" VerticalAlignment="Center"/>
-            <TextBlock Text="PCM Logger" VerticalAlignment="Center" FontSize="18"/>
-        </StackPanel>
+        </Grid>
 
         <!-- Session action bar: always visible at top -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="8,4,8,4">
@@ -37,7 +37,7 @@
         <Grid Grid.Row="2">
 
 
-            <SplitView DisplayMode="Overlay" PanePlacement="Left" OpenPaneLength="300"
+            <SplitView DisplayMode="Overlay" PanePlacement="Right" OpenPaneLength="300"
                        IsPaneOpen="{Binding #MenuToggle.IsChecked, Mode=TwoWay}">
 
             <!-- Settings pane: device, log folder, theme, options -->
