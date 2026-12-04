@@ -66,15 +66,12 @@
                                 <!-- Aftermarket CAN sensors (e.g. an AEM wideband) through a second interface.
                                      Desktop only; hidden on Android. -->
                                 <StackPanel Spacing="6" Margin="0,6,0,0" IsVisible="{Binding AuxiliaryBusSupported}">
-                                    <CheckBox Content="Read an auxiliary CAN bus (SeeedStudio USB-CAN analyzer)"
+                                    <CheckBox Content="Read an auxiliary bus (a second interface, for example a wideband)"
                                               IsChecked="{Binding AuxiliaryBusEnabled}"/>
-                                    <StackPanel Orientation="Horizontal" Spacing="10"
-                                                IsEnabled="{Binding AuxiliaryBusEnabled}">
-                                        <TextBlock Text="Analyzer port" VerticalAlignment="Center"/>
-                                        <ComboBox ItemsSource="{Binding AuxiliaryPorts}"
-                                                  SelectedItem="{Binding AuxiliaryPortName, Mode=TwoWay}"
-                                                  MinWidth="160"/>
-                                        <Button Content="Refresh" Command="{Binding RefreshAuxiliaryPortsCommand}"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <Button Content="Select Auxiliary Device…" Click="SelectAuxiliaryDevice_Click" MinWidth="170"/>
+                                        <TextBlock Text="{Binding AuxiliarySummary}" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                     </StackPanel>
                                     <TextBlock Text="{Binding AuxiliaryStatus}" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
@@ -197,12 +194,13 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ParameterRow">
                                         <Grid ColumnDefinitions="60,60,*,150" Margin="2,2"
-                                              IsVisible="{Binding MatchesFilter}">
+                                              IsVisible="{Binding MatchesFilter}" Opacity="{Binding RowOpacity}">
                                             <!-- Locked (and ticked) while a dashboard gauge or trace shows this parameter -->
                                             <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}" HorizontalAlignment="Center"
                                                       IsEnabled="{Binding CanEdit}"
                                                       ToolTip.Tip="{Binding RequiredToolTip}" ToolTip.ShowOnDisabled="True"/>
-                                            <CheckBox Grid.Column="1" IsChecked="{Binding Zoom}" HorizontalAlignment="Center"/>
+                                            <CheckBox Grid.Column="1" IsChecked="{Binding Zoom}" HorizontalAlignment="Center"
+                                                      IsEnabled="{Binding IsSupportedByPcm}"/>
                                             <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center"/>
                                             <ComboBox Grid.Column="3" ItemsSource="{Binding UnitOptions}"
                                                       SelectedItem="{Binding SelectedUnit}"
@@ -278,8 +276,24 @@
                 <Grid RowDefinitions="Auto,Auto,*">
                     <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
                         <Button Content="Add Gauge…" Click="AddGauge_Click"/>
-                        <Button Content="Load Dashboard…" Command="{Binding LoadDashboardCommand}"/>
-                        <Button Content="Save Dashboard…" Command="{Binding SaveDashboardCommand}"/>
+                        <!-- The saved dashboards, one click away; "Load from file…" still opens the file picker -->
+                        <DropDownButton x:Name="DashboardButton" Content="{Binding DashboardButtonText}">
+                            <DropDownButton.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedLeft" Opening="DashboardFlyout_Opening">
+                                    <ListBox x:Name="DashboardList" ItemsSource="{Binding DashboardChoices}"
+                                             MinWidth="240" MaxHeight="360"
+                                             SelectionChanged="DashboardList_SelectionChanged">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:DashboardChoice">
+                                                <TextBlock Text="{Binding Display}" ToolTip.Tip="{Binding Path}"/>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </Flyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                        <Button Content="Save…" Command="{Binding SaveDashboardCommand}"
+                                ToolTip.Tip="Save this dashboard under a name"/>
                         <TextBlock Text="Double-click to edit · drag to move · right-click to remove"
                                    VerticalAlignment="Center" FontSize="11" Opacity="0.6" Margin="6,0,0,0"/>
                     </StackPanel>
@@ -367,6 +381,8 @@
                         <Button Content="+" Command="{Binding WidenMonitorWindowCommand}" ToolTip.Tip="Longer window"/>
                         <TextBlock VerticalAlignment="Center" FontSize="11" Opacity="0.6" Margin="6,0,0,0"
                                    Text="(or scroll the chart) · hover to read values"/>
+                        <TextBlock VerticalAlignment="Center" FontSize="11" Opacity="0.6" Margin="6,0,0,0"
+                                   Text="{Binding MonitorSummaryText}"/>
                     </WrapPanel>
                     <Border Grid.Row="1"
                             BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"

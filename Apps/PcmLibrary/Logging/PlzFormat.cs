@@ -78,11 +78,47 @@ namespace PcmHacking
             }
         }
 
+        /// <summary>
+        /// Write the package to a file. It is written to a temporary file beside the target and moved into
+        /// place only once complete, so a crash, a full disk or a failed write leaves an existing file as it was
+        /// instead of replacing it with a half-written one.
+        /// </summary>
         public static void Save(string path, LoggerPackage package)
         {
-            using (FileStream stream = File.Create(path))
+            if (package == null)
             {
-                Save(stream, package);
+                throw new ArgumentNullException(nameof(package));
+            }
+
+            string temporaryPath = path + ".tmp";
+            try
+            {
+                using (FileStream stream = File.Create(temporaryPath))
+                {
+                    Save(stream, package);
+                }
+
+                if (File.Exists(path))
+                {
+                    File.Replace(temporaryPath, path, null);
+                }
+                else
+                {
+                    File.Move(temporaryPath, path);
+                }
+            }
+            catch
+            {
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (Exception)
+                {
+                    // The original error is the one worth reporting.
+                }
+
+                throw;
             }
         }
 

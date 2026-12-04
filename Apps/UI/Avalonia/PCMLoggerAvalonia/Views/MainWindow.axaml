@@ -9,7 +9,7 @@
         x:DataType="vm:MainWindowViewModel"
         Width="1040" Height="620"
         Icon="/Assets/pcmlogger_256px.ico"
-        Title="PCM Logger">
+        Title="{Binding WindowTitle}">
 
     <!-- Desktop host: the UI itself lives in MainView (a UserControl) so the same content can be hosted
          either in this Window (desktop) or as a single-view root on mobile. MainView inherits this

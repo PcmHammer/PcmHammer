@@ -50,6 +50,7 @@ public partial class MainWindowViewModel : ViewModelBase
     // list - otherwise repointing a gauge onto a parameter another gauge already shows leaves one unfed.
     private readonly Dictionary<string, List<GaugeTile>> _gaugesById = new();
     private readonly Dictionary<string, List<MonitorSeries>> _seriesByPid = new();
+    private string? _recordingPath;
 
     // The package the dashboard/monitors came from, so Save can update its gauges and write it back.
     private LoggerPackage _sourcePackage = DefaultLoggerPackage.Create();
@@ -59,15 +60,55 @@ public partial class MainWindowViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProfileTitle))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private string _profileName = "(no profile)";
 
     // True once the Parameters tab has been changed since the profile was loaded or last saved.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProfileTitle))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isProfileModified;
 
     /// <summary>The profile name as shown to the user, with a star when it has unsaved changes.</summary>
     public string ProfileTitle => this.IsProfileModified ? this.ProfileName + " *" : this.ProfileName;
+
+    /// <summary>
+    /// The window's title bar, as the WinForms logger shows it: the app name, the profile, what the
+    /// logger is doing (Recording before Logging, since recording is also reading the car), and a star
+    /// when the profile has unsaved changes.
+    /// </summary>
+    public string WindowTitle
+    {
+        get
+        {
+            System.Text.StringBuilder title = new("PCM Logger");
+
+            if (!string.IsNullOrEmpty(this.ProfileName) && this.ProfileName != "(no profile)")
+            {
+                title.Append(" - ").Append(this.ProfileName);
+            }
+
+            if (this.IsRecording)
+            {
+                title.Append(" - Recording");
+            }
+            else if (this.IsLogging)
+            {
+                title.Append(" - Logging");
+            }
+            else if (this.IsPlayback)
+            {
+                title.Append(" - Playback");
+            }
+
+            if (this.IsProfileModified)
+            {
+                title.Append('*');
+            }
+
+            return title.ToString();
+        }
+    }
 
     // The file the current profile was opened from or last saved to. Null for the bundled default and
     // for a new profile, so Save asks where instead of overwriting the bundled Overview profile.
@@ -95,6 +136,7 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StartStopButtonText))]
     [NotifyPropertyChangedFor(nameof(CanRecordManually))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isLogging;
 
     /// <summary>The single Start/Stop Logging button's caption.</summary>
@@ -102,6 +144,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RecordButtonText))]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isRecording;
 
     public string RecordButtonText =>
@@ -270,7 +313,7 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     // Start logging automatically once connected and a profile is open (the "Options" section).
-    [ObservableProperty] private bool _autoStartLogging;
+    [ObservableProperty] private bool _autoStartLogging = true;
 
     // A short description of the chosen interface, shown in the Devices section.
     [ObservableProperty] private string _deviceSummary = "No device selected.";
@@ -344,6 +387,23 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>Strip-chart monitors from the shared package (Engine, Fuelling).</summary>
     public ObservableCollection<MonitorTab> Monitors { get; } = new();
 
+    /// <summary>WinForms' monitor summary: "2 monitors, 10 traces, 10 shown, 0 unbound." The Log tab made
+    /// from a loaded file is not part of the dashboard, so it is left out.</summary>
+    public string MonitorSummaryText
+    {
+        get
+        {
+            List<MonitorTab> tabs = this.Monitors.Where(m => !ReferenceEquals(m, _playbackTab)).ToList();
+            List<MonitorSeries> series = tabs.SelectMany(m => m.Series).ToList();
+            int shown = series.Count(x => x.Visible);
+            int unbound = series.Count(x => string.IsNullOrEmpty(x.ParameterId));
+            return $"{tabs.Count} monitor{(tabs.Count == 1 ? string.Empty : "s")}, " +
+                $"{series.Count} trace{(series.Count == 1 ? string.Empty : "s")}, {shown} shown, {unbound} unbound.";
+        }
+    }
+
+    private void RefreshMonitorSummary() => this.OnPropertyChanged(nameof(this.MonitorSummaryText));
+
     [ObservableProperty]
     private MonitorTab? _selectedMonitor;
 
@@ -359,7 +419,9 @@ public partial class MainWindowViewModel : ViewModelBase
     private DateTime _playbackStart;
 
     /// <summary>True while a loaded log is shown on the strip chart (the scrub bar is visible).</summary>
-    [ObservableProperty] private bool _isPlayback;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WindowTitle))]
+    private bool _isPlayback;
 
     /// <summary>The loaded log's length in seconds (the scrub slider's maximum).</summary>
     [ObservableProperty] private double _playbackMaxSeconds;
@@ -486,10 +548,29 @@ public partial class MainWindowViewModel : ViewModelBase
 
         // Resolve each column to a parameter id (when a database is loaded), so a column can match a
         // monitor series by id even where the series' label differs from the parameter name.
+        //
+        // Not connected means no database yet, and without one only a column whose name is exactly a trace's
+        // title would match ("Engine Speed" does, "Throttle Position" for the "Throttle" trace does not), so
+        // most traces came up empty. The standard parameters apply to any operating system, so a database
+        // loaded just for this lookup (the connected one is left alone) resolves them.
         Dictionary<string, string> nameToId = new(StringComparer.OrdinalIgnoreCase);
-        if (_database != null)
+        ParameterDatabase? lookup = _database;
+        if (lookup == null)
         {
-            foreach (Parameter parameter in _database.ListParametersBySupportedOs(_osid))
+            try
+            {
+                lookup = new ParameterDatabase(PlatformPaths.ResourceDirectory);
+                lookup.LoadDatabase();
+            }
+            catch (Exception)
+            {
+                lookup = null;   // name matching still works for what it can
+            }
+        }
+
+        if (lookup != null)
+        {
+            foreach (Parameter parameter in lookup.ListParametersBySupportedOs(_osid))
             {
                 nameToId[parameter.Name] = parameter.Id;
             }
@@ -701,6 +782,34 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>The user chose the "None" category in Select Device: Connect has no interface to use.</summary>
     public bool NoInterface { get; set; }
 
+    /// <summary>Save the Configuration tab's choices as soon as one changes, so they survive a restart.</summary>
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+
+        switch (e.PropertyName)
+        {
+            case nameof(this.ShowDebug):
+            case nameof(this.ShowDashboard):
+            case nameof(this.ShowMonitors):
+            case nameof(this.ShowPids):
+            case nameof(this.ShowZoom):
+            case nameof(this.SelectedTheme):
+            case nameof(this.AutoStartLogging):
+            case nameof(this.LogFolder):
+                _settings.ShowDebug = this.ShowDebug;
+                _settings.ShowDashboard = this.ShowDashboard;
+                _settings.ShowMonitors = this.ShowMonitors;
+                _settings.ShowPids = this.ShowPids;
+                _settings.ShowZoom = this.ShowZoom;
+                _settings.Theme = this.SelectedTheme;
+                _settings.AutoStartLogging = this.AutoStartLogging;
+                _settings.LogFolder = this.LogFolder;
+                _settings.Save();
+                break;
+        }
+    }
+
     /// <summary>Remember the current interface choice (and 4x) so it is still there after a restart.</summary>
     public void SaveDeviceSelection()
     {
@@ -871,6 +980,8 @@ public partial class MainWindowViewModel : ViewModelBase
         this.ApplyDashboardRequirements();
         this.UpdateDashboardStatus();
 
+        // ...and the dashboard may now differ from what was saved.
+        this.RefreshDashboardModified();
         _gaugesById.Clear();
         foreach (GaugeTile tile in this.Gauges)
         {
@@ -942,7 +1053,9 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             foreach (ParameterRow row in this.ParameterRows)
             {
-                bool locked = required.Contains(row.Id);
+                // A PCM that has said it does not have a parameter outranks the dashboard: it is neither ticked nor
+                // locked on the gauge's behalf, and the gauge simply reads nothing (as in WinForms).
+                bool locked = required.Contains(row.Id) && row.IsSupportedByPcm;
                 if (locked && !row.Enabled)
                 {
                     row.Enabled = true;
@@ -964,6 +1077,43 @@ public partial class MainWindowViewModel : ViewModelBase
             this.RebuildReadings();
             this.ReconfigureIfLogging();
         }
+    }
+
+    /// <summary>The highest PID the support masks cover. Above it are the manufacturer's own, which the masks say
+    /// nothing about.</summary>
+    private const uint GenericPidCeiling = 0xFF;
+
+    /// <summary>
+    /// Grey out the generic PIDs the PCM says it does not have, as the WinForms logger does. Only the generic range
+    /// is judged: the manufacturer's own PIDs are absent from the reported set whether or not the module has them,
+    /// so switching those off would hide most of the useful parameters on the strength of a question never asked
+    /// about them. A null set means the PCM could not say, and nothing is disabled.
+    /// </summary>
+    private int ApplySupportedPids(HashSet<uint>? supported)
+    {
+        int disabled = 0;
+        foreach (ParameterRow row in this.ParameterRows)
+        {
+            bool missing = supported != null
+                && row.Parameter is PidParameter pid
+                && pid.PID <= GenericPidCeiling
+                && !supported.Contains(pid.PID);
+
+            row.IsSupportedByPcm = !missing;
+            if (missing)
+            {
+                row.Enabled = false;
+                row.Zoom = false;
+                disabled++;
+            }
+        }
+
+        if (disabled > 0)
+        {
+            _logger.AddDebugMessage($"{disabled} parameters are not supported by this PCM.");
+        }
+
+        return disabled;
     }
 
     /// <summary>Build the Parameters-tab rows from the supported PIDs and watch them for changes.</summary>
@@ -1159,7 +1309,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
             foreach (LogColumn column in profile.Columns)
             {
-                if (byId.TryGetValue(column.Parameter.Id, out ParameterRow? row))
+                if (byId.TryGetValue(column.Parameter.Id, out ParameterRow? row) && row.IsSupportedByPcm)
                 {
                     row.SelectedUnit = column.Conversion.Units;
                     row.Zoom = column.Zoom;
@@ -1210,6 +1360,19 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         string path = files[0].Path.LocalPath;
+
+        // Asked only now that a file is chosen, so cancelling the picker never raises the question.
+        if (!await this.ConfirmDiscardDashboardChangesAsync())
+        {
+            return;
+        }
+
+        this.LoadDashboardFromPath(path, quiet: false);
+    }
+
+    /// <summary>Load a dashboard (.plz) or import a TunerPro one (.adx). False when it cannot be read.</summary>
+    private bool LoadDashboardFromPath(string path, bool quiet)
+    {
         try
         {
             bool isAdx = Path.GetExtension(path).Equals(".adx", StringComparison.OrdinalIgnoreCase);
@@ -1219,22 +1382,332 @@ public partial class MainWindowViewModel : ViewModelBase
 
             this.BuildFromPackage(package, Path.GetFileName(path));
 
-            int unbound = package.UnboundGaugeCount;
-            string needBinding = unbound > 0
-                ? $" {unbound} gauge{(unbound == 1 ? string.Empty : "s")} still need a parameter - double-click a gauge to bind it."
-                : string.Empty;
-            this.StatusText = isAdx
-                ? $"Imported TunerPro dashboard '{Path.GetFileName(path)}'.{needBinding}"
-                : $"Loaded dashboard '{Path.GetFileName(path)}'.{needBinding}";
+            bool isDefault = IsDefaultDashboardFile(path);
+            _dashboardPath = isAdx ? null : path;
+            this.ActiveDashboardName = isDefault ? "Default" : Path.GetFileNameWithoutExtension(path);
+            this.MarkDashboardClean();
+
+            // A .plz is remembered for the next start (the built-in one as "nothing", so it is always
+            // rebuilt fresh); an import is not a file of ours until it is saved.
+            if (!isAdx)
+            {
+                this.RememberDashboard(isDefault ? string.Empty : path);
+            }
+
+            if (!quiet)
+            {
+                // Say how many gauges still need a parameter, as the status line under the toolbar does.
+                int unbound = package.UnboundGaugeCount;
+                string needBinding = unbound > 0
+                    ? $" {unbound} gauge{(unbound == 1 ? string.Empty : "s")} still need a parameter - double-click a gauge to bind it."
+                    : string.Empty;
+                this.StatusText = isAdx
+                    ? $"Imported TunerPro dashboard '{Path.GetFileName(path)}'.{needBinding}"
+                    : $"Loaded dashboard '{Path.GetFileName(path)}'.{needBinding}";
+            }
+
+            return true;
         }
         catch (Exception exception)
         {
-            this.StatusText = "Load dashboard failed: " + exception.Message;
+            if (!quiet)
+            {
+                this.StatusText = "Load dashboard failed: " + exception.Message;
+            }
+
+            return false;
         }
     }
 
+    // --- Dashboard picker: the saved dashboards one click away --------------------------------------
+    // The Dashboards folder holds Default.plz (the built-in dashboard, rewritten at each start) and the user's
+    // own. The toolbar lists them. Save always asks for a name, so a dashboard is never overwritten by accident.
+
+    /// <summary>What the Dashboard list offers: each saved dashboard, then Load from file and Open folder.</summary>
+    public ObservableCollection<DashboardChoice> DashboardChoices { get; } = new();
+
+    // The name on the Dashboard button, without the extension ("Default", "My dashboard"). The status line under
+    // the toolbar keeps its own _dashboardName, which is the file name with its extension.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DashboardButtonText))]
+    private string _activeDashboardName = "Default";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DashboardButtonText))]
+    private bool _isDashboardModified;
+
+    /// <summary>The toolbar button: the dashboard on screen, with a star once its gauges have been changed.</summary>
+    public string DashboardButtonText =>
+        "Dashboard: " + this.ActiveDashboardName + (this.IsDashboardModified ? " *" : string.Empty);
+
+    /// <summary>Asks for a name (supplied by the view, which owns the dialogs): title, message, starting text.
+    /// Returns null when cancelled. Unset on a host with no dialog, where Save falls back to the file picker.</summary>
+    public Func<string, string, string, IReadOnlyList<string>, Task<string?>>? PromptTextAsync { get; set; }
+
+    // The dashboard file on screen, when it came from one. Null for the built-in one and for an import.
+    private string? _dashboardPath;
+
+    // What the gauges looked like when the dashboard was loaded or last saved; "modified" means they differ.
+    private string _baselineSignature = string.Empty;
+
+    /// <summary>A text summary of every gauge, to tell whether the dashboard has been changed.</summary>
+    private string GaugeSignature()
+    {
+        System.Globalization.CultureInfo c = System.Globalization.CultureInfo.InvariantCulture;
+        return string.Join(";", this.Gauges.Select(tile =>
+        {
+            GaugeLayout g = tile.ToLayout();
+            return string.Join(
+                "|",
+                g.Kind, g.PidId, g.Title, g.Units,
+                g.RangeLow.ToString("R", c), g.RangeHigh.ToString("R", c),
+                g.HasAlarms, g.AlarmLow.ToString("R", c), g.AlarmHigh.ToString("R", c),
+                g.Left.ToString("F4", c), g.Top.ToString("F4", c), g.Width.ToString("F4", c), g.Height.ToString("F4", c));
+        }));
+    }
+
+    private void MarkDashboardClean()
+    {
+        _baselineSignature = this.GaugeSignature();
+        this.IsDashboardModified = false;
+    }
+
+    /// <summary>Re-check whether the gauges differ from the saved dashboard (after an add, remove, edit or move).</summary>
+    public void RefreshDashboardModified() =>
+        this.IsDashboardModified = this.GaugeSignature() != _baselineSignature;
+
+    private async Task<bool> ConfirmDiscardDashboardChangesAsync()
+    {
+        this.RefreshDashboardModified();
+        if (!this.IsDashboardModified || this.ConfirmAsync == null)
+        {
+            return true;
+        }
+
+        return await this.ConfirmAsync($"The dashboard '{this.ActiveDashboardName}' has unsaved changes. Discard them?");
+    }
+
+    /// <summary>Rebuild the list from the Dashboards folder. Called each time the list opens. On Android too:
+    /// Save writes there, and the list is the only way back to a saved dashboard on a phone.</summary>
+    public void RefreshDashboardChoices()
+    {
+        this.DashboardChoices.Clear();
+        try
+        {
+            Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+            string defaultPath = Path.Combine(LoggerSettings.DashboardsFolder, LoggerSettings.DefaultDashboardFileName);
+
+            if (File.Exists(defaultPath))
+            {
+                this.DashboardChoices.Add(new DashboardChoice("Default (built-in)", DashboardChoiceKind.Dashboard, defaultPath));
+            }
+
+            foreach (string file in Directory.GetFiles(LoggerSettings.DashboardsFolder, "*.plz")
+                .Where(f => !IsDefaultDashboardFile(f))
+                .OrderBy(f => Path.GetFileNameWithoutExtension(f), StringComparer.OrdinalIgnoreCase))
+            {
+                this.DashboardChoices.Add(new DashboardChoice(
+                    Path.GetFileNameWithoutExtension(file), DashboardChoiceKind.Dashboard, file));
+            }
+        }
+        catch
+        {
+            // The fixed entries below still work.
+        }
+
+        // Only where there is a file picker; on Android there is none, so the entry would do nothing.
+        if (GetStorageProvider() != null)
+        {
+            this.DashboardChoices.Add(new DashboardChoice("Load from file…", DashboardChoiceKind.LoadFromFile));
+        }
+
+#if !ANDROID
+        this.DashboardChoices.Add(new DashboardChoice("Open dashboards folder", DashboardChoiceKind.OpenFolder));
+#endif
+    }
+
+    [RelayCommand]
+    private async Task OpenDashboardChoice(DashboardChoice? choice)
+    {
+        if (choice == null)
+        {
+            return;
+        }
+
+        switch (choice.Kind)
+        {
+            case DashboardChoiceKind.LoadFromFile:
+                // The unsaved-changes question comes after a file is picked.
+                await this.LoadDashboard();
+                break;
+
+            case DashboardChoiceKind.OpenFolder:
+                try
+                {
+                    Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+                    ILauncher? launcher = GetLauncher();
+                    if (launcher != null)
+                    {
+                        await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(LoggerSettings.DashboardsFolder));
+                    }
+                }
+                catch (Exception exception)
+                {
+                    this.StatusText = "Could not open the dashboards folder: " + exception.Message;
+                }
+
+                break;
+
+            default:
+                if (await this.ConfirmDiscardDashboardChangesAsync())
+                {
+                    this.LoadDashboardFromPath(choice.Path, quiet: false);
+                }
+
+                break;
+        }
+    }
+
+    private void RememberDashboard(string path)
+    {
+        _settings.LastDashboard = path;
+        _settings.Save();
+    }
+
+    /// <summary>At startup, reopen the dashboard that was on screen last time, if it is still there.</summary>
+    private void TryRestoreLastDashboard()
+    {
+        string last = _settings.LastDashboard;
+        if (!string.IsNullOrEmpty(last) && File.Exists(last) && !IsDefaultDashboardFile(last))
+        {
+            this.LoadDashboardFromPath(last, quiet: true);
+        }
+    }
+
+    private static string SanitizeDashboardName(string name)
+    {
+        string cleaned = name.Trim();
+        foreach (char bad in Path.GetInvalidFileNameChars())
+        {
+            cleaned = cleaned.Replace(bad.ToString(), string.Empty);
+        }
+
+        if (cleaned.EndsWith(".plz", StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned = cleaned.Substring(0, cleaned.Length - 4);
+        }
+
+        return cleaned.Trim().TrimEnd('.');
+    }
+
+    /// <summary>
+    /// Save the dashboard under a name asked for every time, into the Dashboards folder. A name that exists
+    /// is replaced only after confirming, so overwriting is deliberate; "Default" is the built-in dashboard
+    /// and is refused. Where there is no dialog (a phone) it falls back to the file picker.
+    /// </summary>
     [RelayCommand]
     private async Task SaveDashboard()
+    {
+        if (this.PromptTextAsync == null)
+        {
+            await this.SaveDashboardWithPickerAsync();
+            return;
+        }
+
+        string suggested = this.ActiveDashboardName == "Default" ? "My dashboard" : this.ActiveDashboardName;
+        List<string> existing = new();
+        try
+        {
+            if (Directory.Exists(LoggerSettings.DashboardsFolder))
+            {
+                existing = Directory.GetFiles(LoggerSettings.DashboardsFolder, "*.plz")
+                    .Where(f => !IsDefaultDashboardFile(f))
+                    .Select(f => Path.GetFileNameWithoutExtension(f))
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+        }
+        catch
+        {
+            // No list; the name can still be typed.
+        }
+
+        string? entered = await this.PromptTextAsync("Save dashboard", "Name for this dashboard:", suggested, existing);
+        if (entered == null)
+        {
+            return;
+        }
+
+        string name = SanitizeDashboardName(entered);
+        if (name.Length == 0)
+        {
+            this.StatusText = "Enter a name to save the dashboard.";
+            return;
+        }
+
+        if (name.Equals("Default", StringComparison.OrdinalIgnoreCase))
+        {
+            await this.ExplainDefaultDashboardRefusalAsync();
+            return;
+        }
+
+        string path = Path.Combine(LoggerSettings.DashboardsFolder, name + ".plz");
+        if (File.Exists(path) && this.ConfirmReplaceAsync != null
+            && !await this.ConfirmReplaceAsync($"A dashboard named '{name}' already exists. Replace it?"))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
+            this.WriteGaugesToPackage();
+            PlzFormat.Save(path, _sourcePackage);
+
+            // The status line under the toolbar names the file; the Dashboard button names the dashboard.
+            _dashboardName = Path.GetFileName(path);
+            this.UpdateDashboardStatus();
+            _dashboardPath = path;
+            this.ActiveDashboardName = name;
+            this.MarkDashboardClean();
+            this.RememberDashboard(path);
+            this.StatusText = $"Saved dashboard '{name}'.";
+        }
+        catch (Exception exception)
+        {
+            this.StatusText = "Save dashboard failed: " + exception.Message;
+        }
+    }
+
+    /// <summary>Explain, with a popup where there is a dialog host, that nothing can be saved as Default.plz.</summary>
+    private async Task ExplainDefaultDashboardRefusalAsync()
+    {
+        if (this.ShowMessageAsync != null)
+        {
+            await this.ShowMessageAsync(
+                "Can't save over Default.plz",
+                "Default.plz is the built-in dashboard, and it is rewritten every time the logger starts, so anything "
+                + "saved there would be lost. Save your dashboard under a different name.");
+        }
+
+        this.StatusText = "Not saved: Default.plz is rewritten at every start. Choose another name.";
+    }
+
+    /// <summary>Copy the gauges on screen into the package that is about to be written.</summary>
+    private void WriteGaugesToPackage()
+    {
+        DashboardLayout? dashboard = _sourcePackage.Dashboards.FirstOrDefault();
+        if (dashboard != null)
+        {
+            dashboard.Gauges.Clear();
+            foreach (GaugeTile tile in this.Gauges)
+            {
+                dashboard.Gauges.Add(tile.ToLayout());
+            }
+        }
+    }
+
+    private async Task SaveDashboardWithPickerAsync()
     {
         IStorageProvider? storage = GetStorageProvider();
         if (storage == null)
@@ -1266,16 +1739,7 @@ public partial class MainWindowViewModel : ViewModelBase
         // be lost the next time the logger opens. Say so now, instead of letting the save look like it worked.
         if (IsDefaultDashboardFile(path))
         {
-            const string title = "Can't save over Default.plz";
-            const string message = "Default.plz is the built-in dashboard, and it is rewritten every time the logger "
-                + "starts, so anything saved there would be lost. Save your dashboard under a different name.";
-
-            if (this.ShowMessageAsync != null)
-            {
-                await this.ShowMessageAsync(title, message);
-            }
-
-            this.StatusText = "Not saved: Default.plz is rewritten at every start. Choose another name.";
+            await this.ExplainDefaultDashboardRefusalAsync();
             return;
         }
 
@@ -1289,21 +1753,16 @@ public partial class MainWindowViewModel : ViewModelBase
         try
         {
             // Update the source package's dashboard with the current gauges, then write it back.
-            DashboardLayout? dashboard = _sourcePackage.Dashboards.FirstOrDefault();
-            if (dashboard != null)
-            {
-                dashboard.Gauges.Clear();
-                foreach (GaugeTile tile in this.Gauges)
-                {
-                    dashboard.Gauges.Add(tile.ToLayout());
-                }
-            }
-
+            this.WriteGaugesToPackage();
             PlzFormat.Save(path, _sourcePackage);
 
-            // The dashboard is now that file, as the WinForms status line shows it.
+            // The dashboard is now that file, as the status line and the Dashboard button show it.
             _dashboardName = Path.GetFileName(path);
             this.UpdateDashboardStatus();
+            _dashboardPath = path;
+            this.ActiveDashboardName = Path.GetFileNameWithoutExtension(path);
+            this.MarkDashboardClean();
+            this.RememberDashboard(path);
             this.StatusText = $"Saved dashboard to '{Path.GetFileName(path)}'.";
         }
         catch (Exception exception)
@@ -1503,7 +1962,13 @@ public partial class MainWindowViewModel : ViewModelBase
         // Library messages can arrive on background threads; marshal the status update to the UI.
         _logger = new StatusLogger(
             onUserMessage: message => Dispatcher.UIThread.Post(() => this.StatusText = message),
-            onDebugMessage: message => Dispatcher.UIThread.Post(() => this.AppendDebug(message)));
+            onDebugMessage: message =>
+            {
+                // Stamped here, on the thread that produced the message, not when the UI thread gets round to
+                // showing it: that can be later, and the time is what the line is for. Same format as WinForms.
+                string stamped = "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "]  " + message;
+                Dispatcher.UIThread.Post(() => this.AppendDebug(stamped));
+            });
 
         // Trouble-code descriptions sit in the resource directory (beside the exe on desktop; a copied
         // asset folder on Android), as WinForms/PcmLogger does.
@@ -1521,6 +1986,25 @@ public partial class MainWindowViewModel : ViewModelBase
         this.Enable4x = _settings.Enable4x;
         this.UpdateDeviceSummary();
 
+        // The Configuration tab's choices. Backing fields, so loading them doesn't save them straight
+        // back; the theme is applied by hand for the same reason.
+        _showDebug = _settings.ShowDebug;
+        _showDashboard = _settings.ShowDashboard;
+        _showMonitors = _settings.ShowMonitors;
+        _showPids = _settings.ShowPids;
+        _showZoom = _settings.ShowZoom;
+        _autoStartLogging = _settings.AutoStartLogging;
+        if (ThemeOptions.Contains(_settings.Theme))
+        {
+            _selectedTheme = _settings.Theme;
+            this.OnSelectedThemeChanged(_selectedTheme);
+        }
+
+        if (!string.IsNullOrEmpty(_settings.LogFolder) && Directory.Exists(_settings.LogFolder))
+        {
+            _logFolder = _settings.LogFolder;
+        }
+
         // Backing fields, so loading the saved choices doesn't save them straight back.
         _autoSaveAccelerator = _settings.AutoSaveAccelerator;
         _autoSaveKnockRetard = _settings.AutoSaveKnockRetard;
@@ -1528,26 +2012,24 @@ public partial class MainWindowViewModel : ViewModelBase
         // Backing fields, so loading the saved choice doesn't save it straight back or try to open it
         // before there is a PCM connection to go with it.
         _auxiliaryBusEnabled = _settings.AuxiliaryBusEnabled;
-        _auxiliaryPortName = string.IsNullOrEmpty(_settings.AuxiliaryPort) ? null : _settings.AuxiliaryPort;
-        if (_auxiliaryPortName != null)
-        {
-            this.AuxiliaryPorts.Add(_auxiliaryPortName);
-        }
+        this.LoadAuxiliarySelection();
 
         this.UpdateDeviceSummary();
         WriteDefaultDashboardFile();
         this.BuildFromPackage(DefaultLoggerPackage.Create());
+
+        // Start on the dashboard that was on screen last time, as the WinForms logger does.
+        this.TryRestoreLastDashboard();
     }
 
     /// <summary>
     /// Write the built-in dashboard as Default.plz in the Dashboards folder, so going back to it is just
-    /// Load Dashboard and picking that file. Rewritten at each start so it always matches this version;
-    /// a customized dashboard belongs under its own name. Desktop only: Android's pickers cannot see the
-    /// app's private folder.
+    /// picking "Default (built-in)" from the Dashboard list. Rewritten at each start so it always matches
+    /// this version; a customized dashboard belongs under its own name. On Android too, where the list is
+    /// the only way back to it.
     /// </summary>
     private static void WriteDefaultDashboardFile()
     {
-#if !ANDROID
         try
         {
             Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
@@ -1557,9 +2039,8 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         catch
         {
-            // The picker still works; the default just isn't offered as a file.
+            // The default just isn't offered in the list.
         }
-#endif
     }
 
     /// <summary>Whether a path is the Default.plz that is rewritten at every start.</summary>
@@ -1620,6 +2101,14 @@ public partial class MainWindowViewModel : ViewModelBase
             this.Monitors.Add(tab);
             foreach (MonitorSeries series in tab.Series)
             {
+                series.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(MonitorSeries.Visible))
+                    {
+                        this.RefreshMonitorSummary();
+                    }
+                };
+
                 if (string.IsNullOrEmpty(series.ParameterId))
                 {
                     continue;
@@ -1636,9 +2125,16 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         this.SelectedMonitor = this.Monitors.FirstOrDefault();
+        this.RefreshMonitorSummary();
 
         // Also when the package has no dashboard, so the line never keeps describing the previous one.
         this.UpdateDashboardStatus();
+
+        // A freshly built dashboard is the baseline for "modified". The callers that load a file then set its
+        // name; a build from the built-in package is the "Default" dashboard.
+        _dashboardPath = null;
+        this.ActiveDashboardName = "Default";
+        this.MarkDashboardClean();
     }
 
     /// <summary>The Connect/Disconnect button: connect when idle, release the interface when connected.</summary>
@@ -1797,6 +2293,19 @@ public partial class MainWindowViewModel : ViewModelBase
             _osid = pcm.Osid;
             string bus = pcm.Bus == BusProtocol.Can500k ? "CAN" : "VPW";
 
+            // Ask which generic PIDs the PCM has, to grey out the rest. Null means it could not say (a CAN PCM, or
+            // one that does not answer), and then nothing is disabled.
+            this.StatusText = "Reading the PCM's supported parameters...";
+            HashSet<uint>? supportedPids = null;
+            try
+            {
+                supportedPids = await _vehicle.ReadSupportedPids(CancellationToken.None);
+            }
+            catch (Exception exception)
+            {
+                _logger.AddDebugMessage("Unable to read the supported PIDs: " + exception.Message);
+            }
+
             _database = new ParameterDatabase(PlatformPaths.ResourceDirectory);
             _database.LoadDatabase();
 
@@ -1810,10 +2319,12 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             this.PopulateParameterRows(supported);
+            int unsupportedCount = this.ApplySupportedPids(supportedPids);
             this.TryLoadDefaultProfile();
 
             this.IsConnected = true;
-            this.StatusText = $"Connected: {_device.GetDeviceType()}, OSID {_osid} on {bus}.";
+            this.StatusText = $"Connected: {_device.GetDeviceType()}, OSID {_osid} on {bus}."
+                + (unsupportedCount > 0 ? $" {unsupportedCount} parameters are not supported by this PCM." : string.Empty);
 
             // Say what was actually found, not just what was asked for: "Auto-detect on COM2" becomes
             // "OBDX Pro VT on COM2 - CAN". Disconnect puts the selection back.
@@ -1825,7 +2336,6 @@ public partial class MainWindowViewModel : ViewModelBase
             // A failure there is reported on the Configuration tab and does not stop the connection.
             if (this.AuxiliaryBusEnabled)
             {
-                this.RefreshAuxiliaryPorts();
                 await this.ApplyAuxiliaryBusAsync();
             }
 
@@ -2154,13 +2664,14 @@ public partial class MainWindowViewModel : ViewModelBase
             Dispatcher.UIThread.Post(() =>
             {
                 this.IsRecording = true;
-                this.StatusText = "Recording to " + path;
+                _recordingPath = path;
+                this.StatusText = "Recording frame 0";
             });
         _controller.RecordingStopped += rows =>
             Dispatcher.UIThread.Post(() =>
             {
                 this.IsRecording = false;
-                this.StatusText = $"Recording stopped - {rows} rows saved.";
+                this.StatusText = this.DescribeFinishedRecording(rows);
             });
         _controller.Reconfigured += count =>
             Dispatcher.UIThread.Post(() => this.StatusText = $"Logging {count} parameters.");
@@ -2195,6 +2706,37 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             this.StatusText = "Could not start recording: " + exception.Message;
         }
+    }
+
+    /// <summary>
+    /// What to tell the user once a recording has closed. A recording with no rows is just the header, so
+    /// it is removed rather than left in the log folder as clutter.
+    /// </summary>
+    private string DescribeFinishedRecording(int rows)
+    {
+        string? path = _recordingPath;
+        _recordingPath = null;
+
+        if (rows == 0)
+        {
+            if (path != null)
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception)
+                {
+                    // An empty file left behind is harmless.
+                }
+            }
+
+            return "Nothing was recorded.";
+        }
+
+        return path != null
+            ? $"Recorded {rows:N0} frames to {path}"
+            : $"Recorded {rows:N0} frames.";
     }
 
     [RelayCommand]
@@ -2396,10 +2938,10 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
-    // ---- Auxiliary CAN bus (SeeedStudio USB-CAN analyzer) ------------------------------------------------
+    // ---- Auxiliary bus -----------------------------------------------------------------------------------
     // Reads aftermarket CAN sensors (an AEM wideband and the like) from a second interface while the PCM
-    // is logged, as the WinForms logger does. The analyzer is a separate device from the OBD2 interface,
-    // so it has its own port. Desktop only: it needs serial-port enumeration, which Android doesn't have
+    // is logged, as the WinForms logger does. The interface is chosen like the PCM's (any serial type or a
+    // J2534 device, or the SeeedStudio USB-CAN analyzer) and must be different hardware from it. Desktop only: it needs serial-port enumeration, which Android doesn't have
     // here. A failure to open it is reported and ignored, because a second bus that won't open is no
     // reason to stop logging the PCM.
 
@@ -2413,17 +2955,18 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool _auxiliaryBusEnabled;
 
     [ObservableProperty]
-    private string? _auxiliaryPortName;
-
-    [ObservableProperty]
     private string _auxiliaryStatus = "Off.";
 
-    public ObservableCollection<string> AuxiliaryPorts { get; } = new();
+    /// <summary>The interface chosen for the auxiliary bus; empty ("none") until one is picked.</summary>
+    private DeviceSelection _auxiliarySelection = DeviceSelection.None;
+
+    [ObservableProperty]
+    private string _auxiliarySummary = "No interface selected";
+
+    public DeviceSelection AuxiliarySelection => _auxiliarySelection;
 
     private AuxiliaryBusLogger? _auxiliaryLogger;
     private Device? _auxiliaryDevice;
-    // Only ever set on desktop; RefreshAuxiliaryPorts does nothing on Android.
-    private bool _refreshingAuxiliaryPorts = false;
 
     // Opening and closing the analyzer must not overlap (a toggle followed quickly by a port change).
     private readonly SemaphoreSlim _auxiliaryGate = new(1, 1);
@@ -2433,65 +2976,115 @@ public partial class MainWindowViewModel : ViewModelBase
         _settings.AuxiliaryBusEnabled = value;
         _settings.Save();
 
-        if (value)
-        {
-            this.RefreshAuxiliaryPorts();
-        }
-
         _ = this.ApplyAuxiliaryBusAsync();
     }
 
-    partial void OnAuxiliaryPortNameChanged(string? value)
+    /// <summary>The PCM interface as a selection, so it can be compared with the auxiliary one.</summary>
+    private DeviceSelection PcmSelection =>
+        this.NoInterface
+            ? DeviceSelection.None
+            : this.UseJ2534
+                ? new DeviceSelection(DeviceConstants.DeviceCategoryJ2534, this.SelectedJ2534Device, string.Empty, string.Empty)
+                : new DeviceSelection(DeviceConstants.DeviceCategorySerial, string.Empty, this.SelectedPortName, this.SelectedDeviceType);
+
+    /// <summary>Whether two selections are the same piece of hardware: the same serial port, or the same J2534
+    /// device. The serial device type is ignored, since the PCM's can be "auto-detect" and still be that port.</summary>
+    private static bool SameHardware(DeviceSelection a, DeviceSelection b)
     {
-        // The list being rebuilt clears the ComboBox selection; that is not the user's choice.
-        if (_refreshingAuxiliaryPorts)
+        if (!a.IsSelected || !b.IsSelected || a.Category != b.Category)
         {
-            return;
+            return false;
         }
 
-        _settings.AuxiliaryPort = value ?? string.Empty;
-        _settings.Save();
+        return a.Category == DeviceConstants.DeviceCategoryJ2534
+            ? !string.IsNullOrEmpty(a.J2534DeviceType)
+                && string.Equals(a.J2534DeviceType, b.J2534DeviceType, StringComparison.OrdinalIgnoreCase)
+            : !string.IsNullOrEmpty(a.SerialPort)
+                && string.Equals(a.SerialPort, b.SerialPort, StringComparison.OrdinalIgnoreCase);
+    }
 
-        if (this.AuxiliaryBusEnabled)
+    /// <summary>Load the saved auxiliary interface. Settings from before it was an ordinary choice hold only a
+    /// port, which was always the SeeedStudio analyzer.</summary>
+    private void LoadAuxiliarySelection()
+    {
+        string category = _settings.AuxiliaryDeviceCategory;
+        if (string.IsNullOrEmpty(category) && !string.IsNullOrEmpty(_settings.AuxiliaryPort))
         {
-            _ = this.ApplyAuxiliaryBusAsync();
+            _auxiliarySelection = new DeviceSelection(
+                DeviceConstants.DeviceCategorySerial, string.Empty, _settings.AuxiliaryPort, UsbCanAnalyzerDevice.DeviceType);
+        }
+        else
+        {
+            _auxiliarySelection = new DeviceSelection(
+                category, _settings.AuxiliaryJ2534Device, _settings.AuxiliaryPort, _settings.AuxiliaryDeviceType);
+        }
+
+        this.AuxiliarySummary = _auxiliarySelection.Describe();
+    }
+
+    /// <summary>Tell the user something they must not miss: a popup where there is a dialog host, with the
+    /// same text on the status line either way.</summary>
+    private async Task TellUserAsync(string title, string message)
+    {
+        this.StatusText = message;
+        if (this.ShowMessageAsync != null)
+        {
+            await this.ShowMessageAsync(title, message);
         }
     }
 
-    /// <summary>List the serial ports, keeping the saved choice selected even if it isn't plugged in.</summary>
-    [RelayCommand]
-    private void RefreshAuxiliaryPorts()
+    /// <summary>
+    /// Use <paramref name="chosen"/> for the auxiliary bus. One interface cannot serve both buses, so choosing
+    /// the PCM's hands it over (as the WinForms logger does) rather than leaving the user to undo that first,
+    /// unless the PCM is connected through it right now.
+    /// </summary>
+    public async Task ChooseAuxiliaryDeviceAsync(DeviceSelection chosen)
     {
-#if !ANDROID
-        string? current = this.AuxiliaryPortName;
-        _refreshingAuxiliaryPorts = true;
-        try
+        if (chosen.IsSelected && !chosen.IsUsable)
         {
-            this.AuxiliaryPorts.Clear();
-            foreach (SerialPortInfo port in PortDiscovery.GetPorts(_logger))
+            await this.TellUserAsync(
+                "Auxiliary device",
+                "That interface is not fully specified, so the auxiliary bus is unchanged.");
+            return;
+        }
+
+        if (SameHardware(chosen, this.PcmSelection))
+        {
+            if (this.IsConnected)
             {
-                if (!string.IsNullOrEmpty(port.PortName) && !this.AuxiliaryPorts.Contains(port.PortName))
-                {
-                    this.AuxiliaryPorts.Add(port.PortName);
-                }
+                await this.TellUserAsync(
+                    "Auxiliary device",
+                    $"{chosen.Describe()} is the PCM interface and is connected. Disconnect first, or choose another interface. "
+                    + "The auxiliary bus is unchanged.");
+                return;
             }
 
-            if (!string.IsNullOrEmpty(current) && !this.AuxiliaryPorts.Contains(current))
-            {
-                this.AuxiliaryPorts.Add(current);
-            }
+            this.NoInterface = true;
+            this.UseJ2534 = false;
+            this.SelectedPortName = null;
+            this.SelectedDeviceType = null;
+            this.SelectedJ2534Device = null;
+            this.UpdateDeviceSummary();
+            this.SaveDeviceSelection();
+            await this.TellUserAsync(
+                "Auxiliary device",
+                $"{chosen.Describe()} was the PCM's interface, so it has been released from the PCM. "
+                + "Choose a PCM interface with Select OBD2 Device.");
+        }
 
-            this.AuxiliaryPortName = current;
-        }
-        catch (Exception exception)
+        _auxiliarySelection = chosen;
+        _settings.AuxiliaryDeviceCategory = chosen.IsSelected ? chosen.Category : string.Empty;
+        _settings.AuxiliaryPort = chosen.SerialPort;
+        _settings.AuxiliaryDeviceType = chosen.SerialPortDeviceType;
+        _settings.AuxiliaryJ2534Device = chosen.J2534DeviceType;
+        _settings.Save();
+        this.AuxiliarySummary = chosen.Describe();
+        this.OnPropertyChanged(nameof(AuxiliarySelection));
+
+        if (this.AuxiliaryBusEnabled)
         {
-            _logger.AddDebugMessage("Unable to list serial ports for the auxiliary bus: " + exception.Message);
+            await this.ApplyAuxiliaryBusAsync();
         }
-        finally
-        {
-            _refreshingAuxiliaryPorts = false;
-        }
-#endif
     }
 
     /// <summary>Open the analyzer and start reading it, or stop, to match the settings and connection.</summary>
@@ -2516,40 +3109,47 @@ public partial class MainWindowViewModel : ViewModelBase
                 return;
             }
 
-            string? port = this.AuxiliaryPortName;
-            if (string.IsNullOrEmpty(port))
+            DeviceSelection wanted = _auxiliarySelection;
+            if (!wanted.IsUsable)
             {
-                this.AuxiliaryStatus = "Choose the analyzer's port.";
+                this.AuxiliaryStatus = "Choose an interface for the auxiliary bus.";
                 return;
             }
 
-            if (string.Equals(port, this.SelectedPortName, StringComparison.OrdinalIgnoreCase))
+            if (SameHardware(wanted, this.PcmSelection))
             {
-                this.AuxiliaryStatus = $"{port} is the OBD2 interface's port. The analyzer needs its own.";
+                this.AuxiliaryStatus = $"{wanted.Describe()} is the PCM's interface. The auxiliary bus needs its own.";
                 return;
             }
 
             Device? device = null;
             try
             {
-                this.AuxiliaryStatus = $"Opening {port}...";
+                this.AuxiliaryStatus = $"Opening {wanted.Describe()}...";
 
-                device = await Task.Run(() =>
-                    DeviceFactory.CreateSerialDevice(port, UsbCanAnalyzerDevice.DeviceType, _logger));
+                device = await Task.Run(() => wanted.Category == DeviceConstants.DeviceCategoryJ2534
+                    ? DeviceFactory.CreateJ2534Device(wanted.J2534DeviceType, _logger)
+                    : DeviceFactory.CreateSerialDevice(wanted.SerialPort, wanted.SerialPortDeviceType, _logger));
 
                 if (device == null || !await device.Initialize())
                 {
                     device?.Dispose();
-                    this.AuxiliaryStatus = $"Unable to open the analyzer on {port}.";
+                    this.AuxiliaryStatus = $"Unable to open {wanted.Describe()}.";
                     return;
                 }
 
+                // Whichever bus the interface can do. One that offers both is put on CAN, since a VPW auxiliary
+                // bus is the rarer case and the PCM interface is usually the VPW one (as in the WinForms logger).
+                BusProtocol protocol = device.MonitorableProtocols.Contains(BusProtocol.Can500k)
+                    ? BusProtocol.Can500k
+                    : BusProtocol.VPW;
+
                 AuxiliaryBusLogger busLogger = new(database, _logger);
-                await busLogger.Start(device, BusProtocol.Can500k);
+                await busLogger.Start(device, protocol);
                 if (!busLogger.IsRunning)
                 {
                     device.Dispose();
-                    this.AuxiliaryStatus = $"The analyzer on {port} could not start reading CAN.";
+                    this.AuxiliaryStatus = $"{wanted.Describe()} could not start reading {protocol}.";
                     return;
                 }
 
@@ -2557,14 +3157,14 @@ public partial class MainWindowViewModel : ViewModelBase
                 _auxiliaryLogger = busLogger;
                 _controller?.SetAuxiliaryBus(busLogger);
                 this.RebuildReadings();
-                this.AuxiliaryStatus = $"Reading CAN 500k on {port}.";
+                this.AuxiliaryStatus = $"Reading {protocol} on {wanted.Describe()}.";
             }
             catch (Exception exception)
             {
                 // Opening a port that is absent or held by something else throws rather than returning
                 // false. Logging the PCM carries on without the second bus.
                 device?.Dispose();
-                this.AuxiliaryStatus = $"Unable to open {port}: {exception.Message}";
+                this.AuxiliaryStatus = $"Unable to open {wanted.Describe()}: {exception.Message}";
                 _logger.AddDebugMessage(exception.ToString());
             }
         }
@@ -2669,6 +3269,12 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             _lastRowTime = now;
+
+            // Like WinForms: a running count while a recording is being written.
+            if (this.IsRecording && _controller != null)
+            {
+                this.StatusText = "Recording frame " + _controller.RecordedRowCount.ToString("N0");
+            }
         });
     }
 

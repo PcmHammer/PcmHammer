@@ -23,6 +23,7 @@ public partial class DeviceSelectDialog : Window
     // The probes log through this; the dialog reports results itself, so the messages are dropped.
     private readonly ILogger _logger = new StatusLogger(_ => { }, _ => { });
     private bool _isConnected;
+    private bool _busy;
 
     public bool Accepted { get; private set; }
     public bool NoInterface { get; private set; }
@@ -35,6 +36,17 @@ public partial class DeviceSelectDialog : Window
     public DeviceSelectDialog()
     {
         InitializeComponent();
+
+        // A scan or test cannot be cancelled once it has the port open. Closing the dialog now would leave
+        // the port held with nothing left to release it, so the window stays until the operation is over.
+        this.Closing += (_, args) =>
+        {
+            if (_busy)
+            {
+                args.Cancel = true;
+                this.StatusText.Text = "Please wait for the scan or test to finish.";
+            }
+        };
     }
 
     public DeviceSelectDialog(
@@ -91,6 +103,28 @@ public partial class DeviceSelectDialog : Window
         this.UpdatePanels();
     }
 
+    /// <summary>
+    /// Make this the picker for the auxiliary bus, which is read alongside the PCM through a second interface:
+    /// a note says so, 4x and the purchase link (about the PCM interface) are hidden, the SeeedStudio USB-CAN
+    /// analyzer is offered as a device type, and the device type must be named (there is no auto-detect to
+    /// leave it to).
+    /// </summary>
+    public void ConfigureForAuxiliary(string? currentSerialType)
+    {
+        this.Title = "Select Auxiliary Device";
+        this.NoteText.Text = "This interface watches a second bus, for example a wideband. "
+            + "The PCM uses the one chosen on the Configuration tab.";
+        this.NoteText.IsVisible = true;
+        this.FourXCheck.IsVisible = false;
+        this.BuyLink.IsVisible = false;
+
+        List<string> types = new() { UsbCanAnalyzerDevice.DeviceType, ElmDevice.DeviceType, AvtDevice.DeviceType, OBDXProDevice.DeviceType };
+        this.DeviceTypeBox.ItemsSource = types;
+        this.DeviceTypeBox.SelectedItem = currentSerialType != null && types.Contains(currentSerialType)
+            ? currentSerialType
+            : UsbCanAnalyzerDevice.DeviceType;
+    }
+
     private bool IsNone => this.NoneRadio.IsChecked == true;
 
     private bool IsSerial => this.SerialRadio.IsChecked == true;
@@ -118,6 +152,8 @@ public partial class DeviceSelectDialog : Window
     /// <summary>The buttons that start a slow port operation, so Auto Detect and Test cannot overlap.</summary>
     private void SetBusy(bool busy)
     {
+        _busy = busy;
+        this.CancelButton.IsEnabled = !busy;
         this.AutoDetectButton.IsEnabled = !busy && !this.IsNone && !_isConnected && this.IsSerial;
         this.TestButton.IsEnabled = !busy && !this.IsNone && !_isConnected;
         this.OkButton.IsEnabled = !busy;
@@ -174,6 +210,7 @@ public partial class DeviceSelectDialog : Window
             Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(portName, _logger);
             if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
             {
+                DisposeWhenFinished(detectTask);
                 this.StatusText.Text = "Auto detect timed out on " + portName + ".";
                 await this.ShowMessageAsync(
                     "Auto Detect",
@@ -274,27 +311,7 @@ public partial class DeviceSelectDialog : Window
                     Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(portName!, _logger);
                     if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
                     {
-                        // If the scan finishes later, close what it opened so the port is not left held.
-                        _ = detectTask.ContinueWith(
-                            t =>
-                            {
-                                try
-                                {
-                                    if (t.IsFaulted)
-                                    {
-                                        _ = t.Exception;
-                                    }
-                                    else if (t.Status == TaskStatus.RanToCompletion)
-                                    {
-                                        t.Result?.Dispose();
-                                    }
-                                }
-                                catch (Exception)
-                                {
-                                    // Nothing is waiting on this any more.
-                                }
-                            },
-                            TaskScheduler.Default);
+                        DisposeWhenFinished(detectTask);
 
                         this.StatusText.Text = "Timed out opening " + target + ".";
                         await this.ShowMessageAsync(
@@ -366,6 +383,31 @@ public partial class DeviceSelectDialog : Window
 
             this.SetBusy(false);
         }
+    }
+
+    // If a scan finishes after we gave up on it, close what it opened so the port is not left held.
+    private static void DisposeWhenFinished(Task<Device?> detectTask)
+    {
+        _ = detectTask.ContinueWith(
+            t =>
+            {
+                try
+                {
+                    if (t.IsFaulted)
+                    {
+                        _ = t.Exception;
+                    }
+                    else if (t.Status == TaskStatus.RanToCompletion)
+                    {
+                        t.Result?.Dispose();
+                    }
+                }
+                catch (Exception)
+                {
+                    // Nothing is waiting on this any more.
+                }
+            },
+            TaskScheduler.Default);
     }
 
     private void Cancel_Click(object? sender, RoutedEventArgs e) => this.Close();
