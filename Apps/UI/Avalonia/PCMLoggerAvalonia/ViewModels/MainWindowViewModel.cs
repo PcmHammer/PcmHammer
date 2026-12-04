@@ -2320,7 +2320,10 @@ public partial class MainWindowViewModel : ViewModelBase
 
             this.PopulateParameterRows(supported);
             int unsupportedCount = this.ApplySupportedPids(supportedPids);
-            this.TryLoadDefaultProfile();
+            if (!this.TryLoadLastProfile())
+            {
+                this.TryLoadDefaultProfile();
+            }
 
             this.IsConnected = true;
             this.StatusText = $"Connected: {_device.GetDeviceType()}, OSID {_osid} on {bus}."
@@ -2428,18 +2431,26 @@ public partial class MainWindowViewModel : ViewModelBase
         this.LoadProfileFromPath(path);
     }
 
-    /// <summary>Read a .LogProfile and apply it to the Parameters tab.</summary>
-    private void LoadProfileFromPath(string path)
+    /// <summary>Read a .LogProfile and apply it to the Parameters tab. With <paramref name="refuseEmpty"/>, a profile
+    /// that yields no parameters is not applied and false is returned: the reader reports a file it cannot parse, or
+    /// a bad unit, by logging a message and returning an empty profile, which is not an error to its caller.</summary>
+    private bool LoadProfileFromPath(string path, bool refuseEmpty = false)
     {
         if (_database == null)
         {
-            return;
+            return false;
         }
 
         try
         {
             LogProfileReader reader = new(_database, _osid, _logger);
-            _profile = reader.Read(path);
+            LogProfile read = reader.Read(path);
+            if (refuseEmpty && read.IsEmpty)
+            {
+                return false;
+            }
+
+            _profile = read;
 
             // Apply the profile to the Parameters tab: enable the matching rows, set their units and
             // zoom. The rows are the source of truth, so the live-value pane and Start follow from them.
@@ -2448,6 +2459,7 @@ public partial class MainWindowViewModel : ViewModelBase
             this.ProfileName = System.IO.Path.GetFileName(path);
             _profilePath = path;
             this.IsProfileModified = false;
+            _settings.LastProfile = path;
             this.AddRecentProfile(path);
             this.StatusText = $"Loaded profile '{this.ProfileName}' ({this.Readings.Count} parameters).";
 
@@ -2456,11 +2468,32 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 this.Start();
             }
+
+            return true;
         }
         catch (Exception exception)
         {
             this.StatusText = "Open profile failed: " + exception.Message;
+            return false;
         }
+    }
+
+    /// <summary>
+    /// On connect, start with the profile used last time, as the WinForms logger does, instead of always going back
+    /// to the built-in one. False when there is none, its file has gone, or it cannot be read for this PCM; the
+    /// caller then falls back to the default.
+    /// </summary>
+    private bool TryLoadLastProfile()
+    {
+        string last = _settings.LastProfile;
+        if (string.IsNullOrEmpty(last) || !File.Exists(last))
+        {
+            return false;
+        }
+
+        // A damaged profile, or one with nothing this PCM supports, comes back empty; use the default instead of
+        // showing an empty profile under that name.
+        return this.LoadProfileFromPath(last, refuseEmpty: true);
     }
 
     // Recently opened or saved profiles, newest first, kept across runs in the logger's settings file.
@@ -2562,6 +2595,7 @@ public partial class MainWindowViewModel : ViewModelBase
             _profilePath = path;
             this.ProfileName = Path.GetFileName(path);
             this.IsProfileModified = false;
+            _settings.LastProfile = path;
             this.AddRecentProfile(path);
             this.StatusText = $"Saved profile '{this.ProfileName}' ({columns.Count} parameters).";
         }
