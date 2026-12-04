@@ -30,7 +30,8 @@ CAN (GMLAN) PowerPC PCMs:
 
 - **Command-line interface (`pcmhammer-cli`):** a scriptable CLI for read,
   test-read, write, test-write, verify, and identify-pcm, with device and
-  external-kernel selection.
+  external-kernel selection, and `--disable-4x` to keep VPW at standard speed
+  (matching the GUI's "Enable 4x Communication" setting).
 - **Uno cross-platform UI (Windows and Android) - experimental:** a new UI built
   on the Uno Platform, including read/write pages, a settings page, background
   data/progress services, Android storage-permission handling and APK packaging,
