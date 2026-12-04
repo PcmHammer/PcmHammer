@@ -184,6 +184,36 @@ namespace PcmHacking.Tests
         }
 
         /// <summary>
+        /// Saving to a path replaces an existing file in one step and leaves no temporary file behind, so a
+        /// failed save cannot leave a half-written dashboard in place of a good one.
+        /// </summary>
+        [TestMethod]
+        public void SavingToAPathReplacesTheFileAndLeavesNoTemporaryFile()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "plz-save-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                string path = Path.Combine(folder, "Mine.plz");
+
+                LoggerPackage first = Import();
+                first.Description = "first";
+                PlzFormat.Save(path, first);
+
+                LoggerPackage second = Import();
+                second.Description = "second";
+                PlzFormat.Save(path, second);
+
+                Assert.AreEqual("second", PlzFormat.Load(path).Description);
+                CollectionAssert.AreEqual(new[] { path }, Directory.GetFiles(folder));
+            }
+            finally
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+
+        /// <summary>
         /// A gauge gets a scale unless it is switched off, so a dashboard imported from ADX - or
         /// saved before the scale existed - shows one without anyone having to ask.
         /// </summary>
