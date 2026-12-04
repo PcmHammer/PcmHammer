@@ -62,6 +62,7 @@ public partial class MainView : UserControl
             _responsiveVm.ShowMessageAsync = this.ShowMessageDialogAsync;
             _responsiveVm.ConfirmReplaceAsync = this.ConfirmReplaceAsync;
             _responsiveVm.PromptTextAsync = this.PromptTextAsync;
+            _responsiveVm.AskSaveRecordingAsync = this.AskSaveRecordingAsync;
         }
 
         this.UpdateResponsiveLayout();
@@ -153,6 +154,28 @@ public partial class MainView : UserControl
         return await dialog.ShowAsync(TopLevel.GetTopLevel(this)) == FAContentDialogResult.Primary
             ? box.Text
             : null;
+    }
+
+    /// <summary>Save / Discard / Cancel for a recording that has not been saved: true, false, null.</summary>
+    private async Task<bool?> AskSaveRecordingAsync(string message)
+    {
+        FAContentDialog dialog = new()
+        {
+            Title = "Unsaved recording",
+            Content = new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+            PrimaryButtonText = "Save",
+            SecondaryButtonText = "Discard",
+            CloseButtonText = "Cancel",
+            DefaultButton = FAContentDialogButton.Primary,
+        };
+
+        FAContentDialogResult answer = await dialog.ShowAsync(TopLevel.GetTopLevel(this));
+        return answer switch
+        {
+            FAContentDialogResult.Primary => true,
+            FAContentDialogResult.Secondary => false,
+            _ => null,
+        };
     }
 
     private async Task<bool> ConfirmReplaceAsync(string message)
