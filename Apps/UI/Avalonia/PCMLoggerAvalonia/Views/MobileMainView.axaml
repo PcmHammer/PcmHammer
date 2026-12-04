@@ -95,9 +95,9 @@
                     <Style Selector="TabItem">
                         <Setter Property="FontWeight" Value="Normal"/>
                         <Setter Property="Foreground" Value="#D0D0D0"/>
-                        <Setter Property="FontSize" Value="13"/>
+                        <Setter Property="FontSize" Value="12"/>
                         <Setter Property="MinHeight" Value="0"/>
-                        <Setter Property="Padding" Value="4,6"/>
+                        <Setter Property="Padding" Value="2,6"/>
                         <Setter Property="HorizontalContentAlignment" Value="Center"/>
                     </Style>
                     <Style Selector="TabItem:selected">
@@ -325,6 +325,11 @@
                             </ItemsControl>
                         </ScrollViewer>
                     </Border>
+                </TabItem>
+
+                <!-- Help: the manual (Assets/help.md), drawn by HelpView; the same page as on the desktop. -->
+                <TabItem Header="Help">
+                    <ctrl:HelpView/>
                 </TabItem>
 
             </TabControl>
