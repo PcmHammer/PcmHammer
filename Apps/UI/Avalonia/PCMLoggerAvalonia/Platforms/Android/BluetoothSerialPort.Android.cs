@@ -31,10 +31,14 @@ public class BluetoothSerialPort : IPort
 
     public override string ToString() => this.address;
 
+    // BluetoothAdapter.DefaultAdapter is obsolete from API 31; BluetoothManager.Adapter is its replacement.
+    private static BluetoothAdapter? GetAdapter() =>
+        (Android.App.Application.Context.GetSystemService(Android.Content.Context.BluetoothService) as BluetoothManager)?.Adapter;
+
     /// <summary>The paired (bonded) Bluetooth devices, for the mobile device picker.</summary>
     public static IReadOnlyList<(string Name, string Address)> GetPairedDevices()
     {
-        BluetoothAdapter? adapter = BluetoothAdapter.DefaultAdapter;
+        BluetoothAdapter? adapter = GetAdapter();
         if (adapter?.BondedDevices == null)
         {
             return Array.Empty<(string, string)>();
@@ -69,7 +73,7 @@ public class BluetoothSerialPort : IPort
             return;
         }
 
-        BluetoothAdapter adapter = BluetoothAdapter.DefaultAdapter
+        BluetoothAdapter adapter = GetAdapter()
             ?? throw new InvalidOperationException("No Bluetooth adapter on this device.");
         adapter.CancelDiscovery();
 
@@ -137,7 +141,7 @@ public class BluetoothSerialPort : IPort
     // device.getClass().getMethod("createRfcommSocket", int.class).invoke(device, 1)
     private static BluetoothSocket? CreateReflectionSocket(BluetoothDevice device)
     {
-        Java.Lang.Reflect.Method method = device.Class.GetMethod("createRfcommSocket", Java.Lang.Integer.Type)!;
+        Java.Lang.Reflect.Method method = device.Class.GetMethod("createRfcommSocket", Java.Lang.Integer.Type!)!;
         return method.Invoke(device, Java.Lang.Integer.ValueOf(1)) as BluetoothSocket;
     }
 

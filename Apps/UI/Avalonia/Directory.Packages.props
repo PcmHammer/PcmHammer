@@ -22,5 +22,7 @@
     <PackageVersion Include="Xamarin.AndroidX.Core.SplashScreen" Version="1.0.1.14" />
     <!-- Serial transport for the Android logger (Platforms/Android serial IPort). -->
     <PackageVersion Include="System.IO.Ports" Version="10.0.11" />
+    <!-- Pins the transitive Tmds.DBus from InTheHand.Net.Bluetooth to the fixed version (see ../../Directory.Packages.props). -->
+    <PackageVersion Include="Tmds.DBus" Version="0.95.0" />
   </ItemGroup>
 </Project>

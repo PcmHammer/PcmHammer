@@ -72,6 +72,9 @@
 	<ItemGroup Condition="'$(TargetPlatformIdentifier)' != 'android'">
 		<ProjectReference Include="..\..\..\J2534DotNet\J2534DotNet\J2534DotNet.csproj" />
 		<ProjectReference Include="..\..\..\PcmLibraryWindowsApi\PcmLibraryWindowsApi.csproj" />
+		<!-- InTheHand.Net.Bluetooth (via PcmLibraryWindowsApi) pulls in Tmds.DBus 0.20.0, which has a
+		     known vulnerability (NU1903); pin the fixed version, as BluetoothLib does. -->
+		<PackageReference Include="Tmds.DBus" />
 	</ItemGroup>
 
 	<!-- Android has no PcmLibraryWindowsApi, so it compiles its own copy of the version helper. -->
