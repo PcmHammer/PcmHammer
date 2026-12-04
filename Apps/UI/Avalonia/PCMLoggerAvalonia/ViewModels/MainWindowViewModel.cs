@@ -1387,6 +1387,13 @@ public partial class MainWindowViewModel : ViewModelBase
             this.ActiveDashboardName = isDefault ? "Default" : Path.GetFileNameWithoutExtension(path);
             this.MarkDashboardClean();
 
+            // An import is not a file of ours until it is saved, so it counts as having unsaved changes: switching
+            // to another dashboard asks before throwing it away. Saving under a name clears this.
+            if (isAdx)
+            {
+                this.MarkDashboardUnsaved();
+            }
+
             // A .plz is remembered for the next start (the built-in one as "nothing", so it is always
             // rebuilt fresh); an import is not a file of ours until it is saved.
             if (!isAdx)
@@ -1402,7 +1409,7 @@ public partial class MainWindowViewModel : ViewModelBase
                     ? $" {unbound} gauge{(unbound == 1 ? string.Empty : "s")} still need a parameter - double-click a gauge to bind it."
                     : string.Empty;
                 this.StatusText = isAdx
-                    ? $"Imported TunerPro dashboard '{Path.GetFileName(path)}'.{needBinding}"
+                    ? $"Imported TunerPro dashboard '{Path.GetFileName(path)}'.{needBinding} Not saved yet."
                     : $"Loaded dashboard '{Path.GetFileName(path)}'.{needBinding}";
             }
 
@@ -1470,6 +1477,16 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         _baselineSignature = this.GaugeSignature();
         this.IsDashboardModified = false;
+    }
+
+    // A baseline no gauge layout can produce (GaugeSignature never contains a NUL), for a dashboard that exists only
+    // on screen, such as an import that has not been saved yet.
+    private const string UnsavedBaseline = "\0unsaved";
+
+    private void MarkDashboardUnsaved()
+    {
+        _baselineSignature = UnsavedBaseline;
+        this.IsDashboardModified = true;
     }
 
     /// <summary>Re-check whether the gauges differ from the saved dashboard (after an add, remove, edit or move).</summary>
