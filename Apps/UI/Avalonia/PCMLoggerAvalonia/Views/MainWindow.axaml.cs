@@ -10,6 +10,7 @@ namespace PCMLoggerAvalonia.Views;
 public partial class MainWindow : Window
 {
     private bool _closeConfirmed;
+    private bool _closePromptOpen;
 
     public MainWindow()
     {
@@ -28,6 +29,14 @@ public partial class MainWindow : Window
         // The window stays open while the question is asked; it is closed again once there is an answer.
         e.Cancel = true;
 
+        // X pressed again while the question is already on screen: it is being asked, so do nothing.
+        if (_closePromptOpen)
+        {
+            return;
+        }
+
+        _closePromptOpen = true;
+
         FAContentDialog dialog = new()
         {
             Title = "Unsaved changes",
@@ -43,6 +52,7 @@ public partial class MainWindow : Window
         };
 
         FAContentDialogResult answer = await dialog.ShowAsync(this);
+        _closePromptOpen = false;
         if (answer == FAContentDialogResult.None)
         {
             return;
