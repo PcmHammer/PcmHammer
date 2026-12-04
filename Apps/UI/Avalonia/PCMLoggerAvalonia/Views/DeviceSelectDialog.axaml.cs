@@ -103,6 +103,28 @@ public partial class DeviceSelectDialog : Window
         this.UpdatePanels();
     }
 
+    /// <summary>
+    /// Make this the picker for the auxiliary bus, which is read alongside the PCM through a second interface:
+    /// a note says so, 4x and the purchase link (about the PCM interface) are hidden, the SeeedStudio USB-CAN
+    /// analyzer is offered as a device type, and the device type must be named (there is no auto-detect to
+    /// leave it to).
+    /// </summary>
+    public void ConfigureForAuxiliary(string? currentSerialType)
+    {
+        this.Title = "Select Auxiliary Device";
+        this.NoteText.Text = "This interface watches a second bus, for example a wideband. "
+            + "The PCM uses the one chosen on the Configuration tab.";
+        this.NoteText.IsVisible = true;
+        this.FourXCheck.IsVisible = false;
+        this.BuyLink.IsVisible = false;
+
+        List<string> types = new() { UsbCanAnalyzerDevice.DeviceType, ElmDevice.DeviceType, AvtDevice.DeviceType, OBDXProDevice.DeviceType };
+        this.DeviceTypeBox.ItemsSource = types;
+        this.DeviceTypeBox.SelectedItem = currentSerialType != null && types.Contains(currentSerialType)
+            ? currentSerialType
+            : UsbCanAnalyzerDevice.DeviceType;
+    }
+
     private bool IsNone => this.NoneRadio.IsChecked == true;
 
     private bool IsSerial => this.SerialRadio.IsChecked == true;

@@ -433,6 +433,52 @@ public partial class MainView : UserControl
     }
 #endif
 
+    // Choose the interface for the auxiliary bus with the same dialog as the PCM's. Desktop only: the dialog and
+    // serial enumeration are not built for Android, where the auxiliary bus is not offered.
+    private async void SelectAuxiliaryDevice_Click(object? sender, RoutedEventArgs e)
+    {
+#if !ANDROID
+        if (this.DataContext is not MainWindowViewModel vm || this.OwnerWindow is not Window owner)
+        {
+            return;
+        }
+
+        DeviceSelection current = vm.AuxiliarySelection;
+        bool none = !current.IsSelected;
+        bool j2534 = current.Category == DeviceConstants.DeviceCategoryJ2534;
+
+        // isConnected is false: this dialog's Auto Detect and Test open the auxiliary port, not the PCM's.
+        DeviceSelectDialog dialog = new(
+            vm.GetSerialPorts(),
+            vm.GetJ2534Devices(),
+            MainWindowViewModel.IsJ2534Supported,
+            j2534,
+            string.IsNullOrEmpty(current.SerialPort) ? null : current.SerialPort,
+            string.IsNullOrEmpty(current.SerialPortDeviceType) ? null : current.SerialPortDeviceType,
+            string.IsNullOrEmpty(current.J2534DeviceType) ? null : current.J2534DeviceType,
+            false,
+            none,
+            false);
+        dialog.ConfigureForAuxiliary(string.IsNullOrEmpty(current.SerialPortDeviceType) ? null : current.SerialPortDeviceType);
+        await dialog.ShowDialog(owner);
+
+        if (!dialog.Accepted)
+        {
+            return;
+        }
+
+        DeviceSelection chosen = dialog.NoInterface
+            ? DeviceSelection.None
+            : dialog.UseJ2534
+                ? new DeviceSelection(DeviceConstants.DeviceCategoryJ2534, dialog.J2534DeviceType, string.Empty, string.Empty)
+                : new DeviceSelection(DeviceConstants.DeviceCategorySerial, string.Empty, dialog.PortName, dialog.DeviceType);
+
+        await vm.ChooseAuxiliaryDeviceAsync(chosen);
+#else
+        await System.Threading.Tasks.Task.CompletedTask;
+#endif
+    }
+
     /// <summary>Open the gauge editor. True when the user pressed OK, false when they cancelled (or closed
     /// the window). Where there is no window to host the dialog (a phone) nothing can be edited, and the
     /// answer is true so the caller keeps the gauge.</summary>

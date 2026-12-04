@@ -7,6 +7,8 @@
         Title="Select OBD2 Device">
 
     <StackPanel Margin="16" Spacing="8">
+        <!-- Shown when the dialog picks the auxiliary interface, to say what it is for -->
+        <TextBlock x:Name="NoteText" IsVisible="False" TextWrapping="Wrap" Opacity="0.8"/>
         <TextBlock Text="Device category" FontWeight="SemiBold"/>
         <StackPanel Orientation="Horizontal" Spacing="16">
             <RadioButton x:Name="NoneRadio" GroupName="Category" Content="None"/>

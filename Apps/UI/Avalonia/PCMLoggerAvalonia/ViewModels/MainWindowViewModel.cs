@@ -2012,11 +2012,7 @@ public partial class MainWindowViewModel : ViewModelBase
         // Backing fields, so loading the saved choice doesn't save it straight back or try to open it
         // before there is a PCM connection to go with it.
         _auxiliaryBusEnabled = _settings.AuxiliaryBusEnabled;
-        _auxiliaryPortName = string.IsNullOrEmpty(_settings.AuxiliaryPort) ? null : _settings.AuxiliaryPort;
-        if (_auxiliaryPortName != null)
-        {
-            this.AuxiliaryPorts.Add(_auxiliaryPortName);
-        }
+        this.LoadAuxiliarySelection();
 
         this.UpdateDeviceSummary();
         WriteDefaultDashboardFile();
@@ -2340,7 +2336,6 @@ public partial class MainWindowViewModel : ViewModelBase
             // A failure there is reported on the Configuration tab and does not stop the connection.
             if (this.AuxiliaryBusEnabled)
             {
-                this.RefreshAuxiliaryPorts();
                 await this.ApplyAuxiliaryBusAsync();
             }
 
@@ -2943,10 +2938,10 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
-    // ---- Auxiliary CAN bus (SeeedStudio USB-CAN analyzer) ------------------------------------------------
+    // ---- Auxiliary bus -----------------------------------------------------------------------------------
     // Reads aftermarket CAN sensors (an AEM wideband and the like) from a second interface while the PCM
-    // is logged, as the WinForms logger does. The analyzer is a separate device from the OBD2 interface,
-    // so it has its own port. Desktop only: it needs serial-port enumeration, which Android doesn't have
+    // is logged, as the WinForms logger does. The interface is chosen like the PCM's (any serial type or a
+    // J2534 device, or the SeeedStudio USB-CAN analyzer) and must be different hardware from it. Desktop only: it needs serial-port enumeration, which Android doesn't have
     // here. A failure to open it is reported and ignored, because a second bus that won't open is no
     // reason to stop logging the PCM.
 
@@ -2960,16 +2955,18 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool _auxiliaryBusEnabled;
 
     [ObservableProperty]
-    private string? _auxiliaryPortName;
-
-    [ObservableProperty]
     private string _auxiliaryStatus = "Off.";
 
-    public ObservableCollection<string> AuxiliaryPorts { get; } = new();
+    /// <summary>The interface chosen for the auxiliary bus; empty ("none") until one is picked.</summary>
+    private DeviceSelection _auxiliarySelection = DeviceSelection.None;
+
+    [ObservableProperty]
+    private string _auxiliarySummary = "No interface selected";
+
+    public DeviceSelection AuxiliarySelection => _auxiliarySelection;
 
     private AuxiliaryBusLogger? _auxiliaryLogger;
     private Device? _auxiliaryDevice;
-    private bool _refreshingAuxiliaryPorts;
 
     // Opening and closing the analyzer must not overlap (a toggle followed quickly by a port change).
     private readonly SemaphoreSlim _auxiliaryGate = new(1, 1);
@@ -2979,65 +2976,115 @@ public partial class MainWindowViewModel : ViewModelBase
         _settings.AuxiliaryBusEnabled = value;
         _settings.Save();
 
-        if (value)
-        {
-            this.RefreshAuxiliaryPorts();
-        }
-
         _ = this.ApplyAuxiliaryBusAsync();
     }
 
-    partial void OnAuxiliaryPortNameChanged(string? value)
+    /// <summary>The PCM interface as a selection, so it can be compared with the auxiliary one.</summary>
+    private DeviceSelection PcmSelection =>
+        this.NoInterface
+            ? DeviceSelection.None
+            : this.UseJ2534
+                ? new DeviceSelection(DeviceConstants.DeviceCategoryJ2534, this.SelectedJ2534Device, string.Empty, string.Empty)
+                : new DeviceSelection(DeviceConstants.DeviceCategorySerial, string.Empty, this.SelectedPortName, this.SelectedDeviceType);
+
+    /// <summary>Whether two selections are the same piece of hardware: the same serial port, or the same J2534
+    /// device. The serial device type is ignored, since the PCM's can be "auto-detect" and still be that port.</summary>
+    private static bool SameHardware(DeviceSelection a, DeviceSelection b)
     {
-        // The list being rebuilt clears the ComboBox selection; that is not the user's choice.
-        if (_refreshingAuxiliaryPorts)
+        if (!a.IsSelected || !b.IsSelected || a.Category != b.Category)
         {
-            return;
+            return false;
         }
 
-        _settings.AuxiliaryPort = value ?? string.Empty;
-        _settings.Save();
+        return a.Category == DeviceConstants.DeviceCategoryJ2534
+            ? !string.IsNullOrEmpty(a.J2534DeviceType)
+                && string.Equals(a.J2534DeviceType, b.J2534DeviceType, StringComparison.OrdinalIgnoreCase)
+            : !string.IsNullOrEmpty(a.SerialPort)
+                && string.Equals(a.SerialPort, b.SerialPort, StringComparison.OrdinalIgnoreCase);
+    }
 
-        if (this.AuxiliaryBusEnabled)
+    /// <summary>Load the saved auxiliary interface. Settings from before it was an ordinary choice hold only a
+    /// port, which was always the SeeedStudio analyzer.</summary>
+    private void LoadAuxiliarySelection()
+    {
+        string category = _settings.AuxiliaryDeviceCategory;
+        if (string.IsNullOrEmpty(category) && !string.IsNullOrEmpty(_settings.AuxiliaryPort))
         {
-            _ = this.ApplyAuxiliaryBusAsync();
+            _auxiliarySelection = new DeviceSelection(
+                DeviceConstants.DeviceCategorySerial, string.Empty, _settings.AuxiliaryPort, UsbCanAnalyzerDevice.DeviceType);
+        }
+        else
+        {
+            _auxiliarySelection = new DeviceSelection(
+                category, _settings.AuxiliaryJ2534Device, _settings.AuxiliaryPort, _settings.AuxiliaryDeviceType);
+        }
+
+        this.AuxiliarySummary = _auxiliarySelection.Describe();
+    }
+
+    /// <summary>Tell the user something they must not miss: a popup where there is a dialog host, with the
+    /// same text on the status line either way.</summary>
+    private async Task TellUserAsync(string title, string message)
+    {
+        this.StatusText = message;
+        if (this.ShowMessageAsync != null)
+        {
+            await this.ShowMessageAsync(title, message);
         }
     }
 
-    /// <summary>List the serial ports, keeping the saved choice selected even if it isn't plugged in.</summary>
-    [RelayCommand]
-    private void RefreshAuxiliaryPorts()
+    /// <summary>
+    /// Use <paramref name="chosen"/> for the auxiliary bus. One interface cannot serve both buses, so choosing
+    /// the PCM's hands it over (as the WinForms logger does) rather than leaving the user to undo that first,
+    /// unless the PCM is connected through it right now.
+    /// </summary>
+    public async Task ChooseAuxiliaryDeviceAsync(DeviceSelection chosen)
     {
-#if !ANDROID
-        string? current = this.AuxiliaryPortName;
-        _refreshingAuxiliaryPorts = true;
-        try
+        if (chosen.IsSelected && !chosen.IsUsable)
         {
-            this.AuxiliaryPorts.Clear();
-            foreach (SerialPortInfo port in PortDiscovery.GetPorts(_logger))
+            await this.TellUserAsync(
+                "Auxiliary device",
+                "That interface is not fully specified, so the auxiliary bus is unchanged.");
+            return;
+        }
+
+        if (SameHardware(chosen, this.PcmSelection))
+        {
+            if (this.IsConnected)
             {
-                if (!string.IsNullOrEmpty(port.PortName) && !this.AuxiliaryPorts.Contains(port.PortName))
-                {
-                    this.AuxiliaryPorts.Add(port.PortName);
-                }
+                await this.TellUserAsync(
+                    "Auxiliary device",
+                    $"{chosen.Describe()} is the PCM interface and is connected. Disconnect first, or choose another interface. "
+                    + "The auxiliary bus is unchanged.");
+                return;
             }
 
-            if (!string.IsNullOrEmpty(current) && !this.AuxiliaryPorts.Contains(current))
-            {
-                this.AuxiliaryPorts.Add(current);
-            }
+            this.NoInterface = true;
+            this.UseJ2534 = false;
+            this.SelectedPortName = null;
+            this.SelectedDeviceType = null;
+            this.SelectedJ2534Device = null;
+            this.UpdateDeviceSummary();
+            this.SaveDeviceSelection();
+            await this.TellUserAsync(
+                "Auxiliary device",
+                $"{chosen.Describe()} was the PCM's interface, so it has been released from the PCM. "
+                + "Choose a PCM interface with Select OBD2 Device.");
+        }
 
-            this.AuxiliaryPortName = current;
-        }
-        catch (Exception exception)
+        _auxiliarySelection = chosen;
+        _settings.AuxiliaryDeviceCategory = chosen.IsSelected ? chosen.Category : string.Empty;
+        _settings.AuxiliaryPort = chosen.SerialPort;
+        _settings.AuxiliaryDeviceType = chosen.SerialPortDeviceType;
+        _settings.AuxiliaryJ2534Device = chosen.J2534DeviceType;
+        _settings.Save();
+        this.AuxiliarySummary = chosen.Describe();
+        this.OnPropertyChanged(nameof(AuxiliarySelection));
+
+        if (this.AuxiliaryBusEnabled)
         {
-            _logger.AddDebugMessage("Unable to list serial ports for the auxiliary bus: " + exception.Message);
+            await this.ApplyAuxiliaryBusAsync();
         }
-        finally
-        {
-            _refreshingAuxiliaryPorts = false;
-        }
-#endif
     }
 
     /// <summary>Open the analyzer and start reading it, or stop, to match the settings and connection.</summary>
@@ -3062,40 +3109,47 @@ public partial class MainWindowViewModel : ViewModelBase
                 return;
             }
 
-            string? port = this.AuxiliaryPortName;
-            if (string.IsNullOrEmpty(port))
+            DeviceSelection wanted = _auxiliarySelection;
+            if (!wanted.IsUsable)
             {
-                this.AuxiliaryStatus = "Choose the analyzer's port.";
+                this.AuxiliaryStatus = "Choose an interface for the auxiliary bus.";
                 return;
             }
 
-            if (string.Equals(port, this.SelectedPortName, StringComparison.OrdinalIgnoreCase))
+            if (SameHardware(wanted, this.PcmSelection))
             {
-                this.AuxiliaryStatus = $"{port} is the OBD2 interface's port. The analyzer needs its own.";
+                this.AuxiliaryStatus = $"{wanted.Describe()} is the PCM's interface. The auxiliary bus needs its own.";
                 return;
             }
 
             Device? device = null;
             try
             {
-                this.AuxiliaryStatus = $"Opening {port}...";
+                this.AuxiliaryStatus = $"Opening {wanted.Describe()}...";
 
-                device = await Task.Run(() =>
-                    DeviceFactory.CreateSerialDevice(port, UsbCanAnalyzerDevice.DeviceType, _logger));
+                device = await Task.Run(() => wanted.Category == DeviceConstants.DeviceCategoryJ2534
+                    ? DeviceFactory.CreateJ2534Device(wanted.J2534DeviceType, _logger)
+                    : DeviceFactory.CreateSerialDevice(wanted.SerialPort, wanted.SerialPortDeviceType, _logger));
 
                 if (device == null || !await device.Initialize())
                 {
                     device?.Dispose();
-                    this.AuxiliaryStatus = $"Unable to open the analyzer on {port}.";
+                    this.AuxiliaryStatus = $"Unable to open {wanted.Describe()}.";
                     return;
                 }
 
+                // Whichever bus the interface can do. One that offers both is put on CAN, since a VPW auxiliary
+                // bus is the rarer case and the PCM interface is usually the VPW one (as in the WinForms logger).
+                BusProtocol protocol = device.MonitorableProtocols.Contains(BusProtocol.Can500k)
+                    ? BusProtocol.Can500k
+                    : BusProtocol.VPW;
+
                 AuxiliaryBusLogger busLogger = new(database, _logger);
-                await busLogger.Start(device, BusProtocol.Can500k);
+                await busLogger.Start(device, protocol);
                 if (!busLogger.IsRunning)
                 {
                     device.Dispose();
-                    this.AuxiliaryStatus = $"The analyzer on {port} could not start reading CAN.";
+                    this.AuxiliaryStatus = $"{wanted.Describe()} could not start reading {protocol}.";
                     return;
                 }
 
@@ -3103,14 +3157,14 @@ public partial class MainWindowViewModel : ViewModelBase
                 _auxiliaryLogger = busLogger;
                 _controller?.SetAuxiliaryBus(busLogger);
                 this.RebuildReadings();
-                this.AuxiliaryStatus = $"Reading CAN 500k on {port}.";
+                this.AuxiliaryStatus = $"Reading {protocol} on {wanted.Describe()}.";
             }
             catch (Exception exception)
             {
                 // Opening a port that is absent or held by something else throws rather than returning
                 // false. Logging the PCM carries on without the second bus.
                 device?.Dispose();
-                this.AuxiliaryStatus = $"Unable to open {port}: {exception.Message}";
+                this.AuxiliaryStatus = $"Unable to open {wanted.Describe()}: {exception.Message}";
                 _logger.AddDebugMessage(exception.ToString());
             }
         }
