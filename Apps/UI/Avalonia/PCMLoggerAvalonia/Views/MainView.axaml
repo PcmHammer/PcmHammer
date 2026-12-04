@@ -525,6 +525,11 @@
                     </Border>
                 </Grid>
             </TabItem>
+
+            <!-- Help: the manual (Assets/help.md), drawn by HelpView; read the first time the tab is opened. -->
+            <TabItem Header="Help">
+                <ctrl:HelpView/>
+            </TabItem>
         </TabControl>
 
             <!-- Always-visible live-value pane (the WinForms right panel): the enabled parameters.
