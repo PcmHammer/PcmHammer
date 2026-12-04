@@ -1487,11 +1487,11 @@ public partial class MainWindowViewModel : ViewModelBase
         return await this.ConfirmAsync($"The dashboard '{this.ActiveDashboardName}' has unsaved changes. Discard them?");
     }
 
-    /// <summary>Rebuild the list from the Dashboards folder. Called each time the list opens.</summary>
+    /// <summary>Rebuild the list from the Dashboards folder. Called each time the list opens. On Android too:
+    /// Save writes there, and the list is the only way back to a saved dashboard on a phone.</summary>
     public void RefreshDashboardChoices()
     {
         this.DashboardChoices.Clear();
-#if !ANDROID
         try
         {
             Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
@@ -1512,10 +1512,15 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         catch
         {
-            // The two fixed entries below still work.
+            // The fixed entries below still work.
         }
-#endif
-        this.DashboardChoices.Add(new DashboardChoice("Load from file…", DashboardChoiceKind.LoadFromFile));
+
+        // Only where there is a file picker; on Android there is none, so the entry would do nothing.
+        if (GetStorageProvider() != null)
+        {
+            this.DashboardChoices.Add(new DashboardChoice("Load from file…", DashboardChoiceKind.LoadFromFile));
+        }
+
 #if !ANDROID
         this.DashboardChoices.Add(new DashboardChoice("Open dashboards folder", DashboardChoiceKind.OpenFolder));
 #endif
@@ -1565,22 +1570,18 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void RememberDashboard(string path)
     {
-#if !ANDROID
         _settings.LastDashboard = path;
         _settings.Save();
-#endif
     }
 
     /// <summary>At startup, reopen the dashboard that was on screen last time, if it is still there.</summary>
     private void TryRestoreLastDashboard()
     {
-#if !ANDROID
         string last = _settings.LastDashboard;
         if (!string.IsNullOrEmpty(last) && File.Exists(last) && !IsDefaultDashboardFile(last))
         {
             this.LoadDashboardFromPath(last, quiet: true);
         }
-#endif
     }
 
     private static string SanitizeDashboardName(string name)
@@ -2027,13 +2028,12 @@ public partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>
     /// Write the built-in dashboard as Default.plz in the Dashboards folder, so going back to it is just
-    /// Load Dashboard and picking that file. Rewritten at each start so it always matches this version;
-    /// a customized dashboard belongs under its own name. Desktop only: Android's pickers cannot see the
-    /// app's private folder.
+    /// picking "Default (built-in)" from the Dashboard list. Rewritten at each start so it always matches
+    /// this version; a customized dashboard belongs under its own name. On Android too, where the list is
+    /// the only way back to it.
     /// </summary>
     private static void WriteDefaultDashboardFile()
     {
-#if !ANDROID
         try
         {
             Directory.CreateDirectory(LoggerSettings.DashboardsFolder);
@@ -2043,9 +2043,8 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         catch
         {
-            // The picker still works; the default just isn't offered as a file.
+            // The default just isn't offered in the list.
         }
-#endif
     }
 
     /// <summary>Whether a path is the Default.plz that is rewritten at every start.</summary>
