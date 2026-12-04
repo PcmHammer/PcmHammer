@@ -1542,7 +1542,13 @@ public partial class MainWindowViewModel : ViewModelBase
         // Library messages can arrive on background threads; marshal the status update to the UI.
         _logger = new StatusLogger(
             onUserMessage: message => Dispatcher.UIThread.Post(() => this.StatusText = message),
-            onDebugMessage: message => Dispatcher.UIThread.Post(() => this.AppendDebug(message)));
+            onDebugMessage: message =>
+            {
+                // Stamped here, on the thread that produced the message, not when the UI thread gets round to
+                // showing it: that can be later, and the time is what the line is for. Same format as WinForms.
+                string stamped = "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "]  " + message;
+                Dispatcher.UIThread.Post(() => this.AppendDebug(stamped));
+            });
 
         // Trouble-code descriptions sit in the resource directory (beside the exe on desktop; a copied
         // asset folder on Android), as WinForms/PcmLogger does.
