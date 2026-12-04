@@ -66,12 +66,37 @@ public sealed class ParameterRow : ObservableObject
         }
     }
 
+    private bool _isSupportedByPcm = true;
+    /// <summary>
+    /// False when the PCM has said it does not have this generic PID. The row is then greyed, switched off and
+    /// cannot be ticked, as in the WinForms logger: asking for something the PCM has refused only has it refused
+    /// again.
+    /// </summary>
+    public bool IsSupportedByPcm
+    {
+        get => _isSupportedByPcm;
+        set
+        {
+            if (SetProperty(ref _isSupportedByPcm, value))
+            {
+                this.OnPropertyChanged(nameof(CanEdit));
+                this.OnPropertyChanged(nameof(RequiredToolTip));
+                this.OnPropertyChanged(nameof(RowOpacity));
+            }
+        }
+    }
+
     /// <summary>Whether the Enable box and the Units choice can be changed.</summary>
-    public bool CanEdit => !_isRequiredByDashboard;
+    public bool CanEdit => !_isRequiredByDashboard && _isSupportedByPcm;
+
+    /// <summary>The row reads as greyed when the PCM does not support it.</summary>
+    public double RowOpacity => _isSupportedByPcm ? 1.0 : 0.45;
 
     /// <summary>Why the row is locked, or null when it is not.</summary>
     public string? RequiredToolTip =>
-        _isRequiredByDashboard ? "Required by the dashboard. Unbind the gauge to release it." : null;
+        !_isSupportedByPcm
+            ? "Not supported by this PCM."
+            : _isRequiredByDashboard ? "Required by the dashboard. Unbind the gauge to release it." : null;
 
     private bool _matchesFilter = true;
     /// <summary>False while the Parameters search box hides this row.</summary>

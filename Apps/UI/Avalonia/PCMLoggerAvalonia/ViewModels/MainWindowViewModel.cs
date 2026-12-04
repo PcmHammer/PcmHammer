@@ -942,7 +942,9 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             foreach (ParameterRow row in this.ParameterRows)
             {
-                bool locked = required.Contains(row.Id);
+                // A PCM that has said it does not have a parameter outranks the dashboard: it is neither ticked nor
+                // locked on the gauge's behalf, and the gauge simply reads nothing (as in WinForms).
+                bool locked = required.Contains(row.Id) && row.IsSupportedByPcm;
                 if (locked && !row.Enabled)
                 {
                     row.Enabled = true;
@@ -964,6 +966,43 @@ public partial class MainWindowViewModel : ViewModelBase
             this.RebuildReadings();
             this.ReconfigureIfLogging();
         }
+    }
+
+    /// <summary>The highest PID the support masks cover. Above it are the manufacturer's own, which the masks say
+    /// nothing about.</summary>
+    private const uint GenericPidCeiling = 0xFF;
+
+    /// <summary>
+    /// Grey out the generic PIDs the PCM says it does not have, as the WinForms logger does. Only the generic range
+    /// is judged: the manufacturer's own PIDs are absent from the reported set whether or not the module has them,
+    /// so switching those off would hide most of the useful parameters on the strength of a question never asked
+    /// about them. A null set means the PCM could not say, and nothing is disabled.
+    /// </summary>
+    private int ApplySupportedPids(HashSet<uint>? supported)
+    {
+        int disabled = 0;
+        foreach (ParameterRow row in this.ParameterRows)
+        {
+            bool missing = supported != null
+                && row.Parameter is PidParameter pid
+                && pid.PID <= GenericPidCeiling
+                && !supported.Contains(pid.PID);
+
+            row.IsSupportedByPcm = !missing;
+            if (missing)
+            {
+                row.Enabled = false;
+                row.Zoom = false;
+                disabled++;
+            }
+        }
+
+        if (disabled > 0)
+        {
+            _logger.AddDebugMessage($"{disabled} parameters are not supported by this PCM.");
+        }
+
+        return disabled;
     }
 
     /// <summary>Build the Parameters-tab rows from the supported PIDs and watch them for changes.</summary>
@@ -1159,7 +1198,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
             foreach (LogColumn column in profile.Columns)
             {
-                if (byId.TryGetValue(column.Parameter.Id, out ParameterRow? row))
+                if (byId.TryGetValue(column.Parameter.Id, out ParameterRow? row) && row.IsSupportedByPcm)
                 {
                     row.SelectedUnit = column.Conversion.Units;
                     row.Zoom = column.Zoom;
@@ -1797,6 +1836,19 @@ public partial class MainWindowViewModel : ViewModelBase
             _osid = pcm.Osid;
             string bus = pcm.Bus == BusProtocol.Can500k ? "CAN" : "VPW";
 
+            // Ask which generic PIDs the PCM has, to grey out the rest. Null means it could not say (a CAN PCM, or
+            // one that does not answer), and then nothing is disabled.
+            this.StatusText = "Reading the PCM's supported parameters...";
+            HashSet<uint>? supportedPids = null;
+            try
+            {
+                supportedPids = await _vehicle.ReadSupportedPids(CancellationToken.None);
+            }
+            catch (Exception exception)
+            {
+                _logger.AddDebugMessage("Unable to read the supported PIDs: " + exception.Message);
+            }
+
             _database = new ParameterDatabase(PlatformPaths.ResourceDirectory);
             _database.LoadDatabase();
 
@@ -1810,10 +1862,12 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             this.PopulateParameterRows(supported);
+            int unsupportedCount = this.ApplySupportedPids(supportedPids);
             this.TryLoadDefaultProfile();
 
             this.IsConnected = true;
-            this.StatusText = $"Connected: {_device.GetDeviceType()}, OSID {_osid} on {bus}.";
+            this.StatusText = $"Connected: {_device.GetDeviceType()}, OSID {_osid} on {bus}."
+                + (unsupportedCount > 0 ? $" {unsupportedCount} parameters are not supported by this PCM." : string.Empty);
 
             // Say what was actually found, not just what was asked for: "Auto-detect on COM2" becomes
             // "OBDX Pro VT on COM2 - CAN". Disconnect puts the selection back.
