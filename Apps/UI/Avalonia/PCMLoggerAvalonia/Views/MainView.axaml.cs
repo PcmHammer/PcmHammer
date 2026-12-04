@@ -274,6 +274,38 @@ public partial class MainView : UserControl
         this.ScrollDebugToEnd();
     }
 
+    // Playback keys, like WinForms: arrows step one frame, Home / End jump to the ends, Space plays or pauses.
+    private void MonitorChart_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (this.DataContext is not MainWindowViewModel vm || !vm.IsPlayback)
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.Left:
+                vm.StepPlayback(-1);
+                break;
+            case Key.Right:
+                vm.StepPlayback(1);
+                break;
+            case Key.Home:
+                vm.PlaybackToStartCommand.Execute(null);
+                break;
+            case Key.End:
+                vm.PlaybackToEndCommand.Execute(null);
+                break;
+            case Key.Space:
+                vm.TogglePlaybackCommand.Execute(null);
+                break;
+            default:
+                return;
+        }
+
+        e.Handled = true;
+    }
+
     // Wire the strip chart's drag-zoom / double-click-fit (playback) to the view model.
     private MonitorChart? _monitorChart;
     private void MonitorChart_Loaded(object? sender, RoutedEventArgs e)

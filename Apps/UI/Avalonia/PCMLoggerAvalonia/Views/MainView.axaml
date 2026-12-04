@@ -430,15 +430,24 @@
                             BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
                             BorderThickness="1">
                         <ctrl:MonitorChart Monitor="{Binding SelectedMonitor}" Paused="{Binding IsMonitorPaused}"
-                                           PlaybackNow="{Binding PlaybackNow}" Loaded="MonitorChart_Loaded"/>
+                                           PlaybackNow="{Binding PlaybackNow}" PlaybackStart="{Binding PlaybackStart}"
+                                           Focusable="True" KeyDown="MonitorChart_KeyDown" Loaded="MonitorChart_Loaded"/>
                     </Border>
 
                     <!-- Scrub bar: move the play-head through a loaded log -->
-                    <Grid Grid.Row="2" IsVisible="{Binding IsPlayback}" ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0">
+                    <Grid Grid.Row="2" IsVisible="{Binding IsPlayback}" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,6,0,0">
                         <TextBlock Grid.Column="0" Text="Playback" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <Slider Grid.Column="1" Minimum="0" Maximum="{Binding PlaybackMaxSeconds}"
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="0,0,8,0">
+                            <Button Content="&lt;&lt;" Command="{Binding PlaybackToStartCommand}" ToolTip.Tip="To the start (Home)"/>
+                            <Button Content="&lt;" Command="{Binding PlaybackStepBackCommand}" ToolTip.Tip="One frame back (Left arrow)"/>
+                            <Button Content="{Binding PlayButtonText}" Command="{Binding TogglePlaybackCommand}"
+                                    MinWidth="40" ToolTip.Tip="Play / pause (Space)"/>
+                            <Button Content="&gt;" Command="{Binding PlaybackStepForwardCommand}" ToolTip.Tip="One frame forward (Right arrow)"/>
+                            <Button Content="&gt;&gt;" Command="{Binding PlaybackToEndCommand}" ToolTip.Tip="To the end (End)"/>
+                        </StackPanel>
+                        <Slider Grid.Column="2" Minimum="0" Maximum="{Binding PlaybackMaxSeconds}"
                                 Value="{Binding PlaybackSeconds}" VerticalAlignment="Center"/>
-                        <TextBlock Grid.Column="2" Text="{Binding PlaybackPositionText}" VerticalAlignment="Center"
+                        <TextBlock Grid.Column="3" Text="{Binding PlaybackPositionText}" VerticalAlignment="Center"
                                    Margin="8,0,0,0" FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, monospace"/>
                     </Grid>
                 </Grid>
