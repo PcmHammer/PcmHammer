@@ -99,7 +99,7 @@ A profile is the set of parameters (and their units) you want to log. Profiles a
 
 ### Dashboards
 
-- The **Dashboard** button (it shows the dashboard's name, with a `*` when it has unsaved changes) opens a list of your saved dashboards. **Default (built-in)** is always first. **Load from file…** opens one from anywhere, including a TunerPro `.adx` dashboard, and **Open dashboards folder** shows where they are kept. An imported `.adx` counts as unsaved until you save it, so switching to another dashboard asks first.
+- The **Dashboard** button (it shows the dashboard's name, with a `*` when it has unsaved changes) opens a list of your saved dashboards. **Default (built-in)** is always first. **Load from file…** opens one from anywhere, including a TunerPro `.adx` dashboard, and **Open dashboards folder** shows where they are kept. An imported `.adx` counts as unsaved until you save it, so switching to another dashboard asks first, and so does closing the window while a dashboard has unsaved changes.
 - **Add Gauge…** adds a gauge. Double-click a gauge to edit it or choose its parameter, drag it to move it, and right-click to remove it. A gauge with no parameter shows dashes until you bind one.
 - **Save…** asks for a name, and you can pick an existing dashboard from the list to replace it. The built-in Default is rewritten each time the logger starts, so keep your own under another name.
 - Parameters a dashboard needs are ticked and locked on the Parameters tab while it is on screen.
