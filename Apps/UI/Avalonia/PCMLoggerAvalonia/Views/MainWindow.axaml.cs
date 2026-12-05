@@ -1,8 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using FluentAvalonia.UI.Controls;
 using PCMLoggerAvalonia.ViewModels;
+using Button = Avalonia.Controls.Button;
+using HorizontalAlignment = Avalonia.Layout.HorizontalAlignment;
+using Path = System.IO.Path;
+using TextWrapping = Avalonia.Media.TextWrapping;
+using Thickness = Avalonia.Thickness;
 
 namespace PCMLoggerAvalonia.Views;
 
@@ -17,6 +23,105 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         this.Closing += this.OnWindowClosing;
+        this.Opened += this.OnWindowOpened;
+    }
+
+    // A recording is kept in a temporary folder until it is saved, so if the logger crashed (or was killed) while
+    // recording, the data is still there. Offer it back at start-up; nothing is deleted without being asked.
+    private async void OnWindowOpened(object? sender, EventArgs e)
+    {
+        if (this.DataContext is not MainWindowViewModel vm)
+        {
+            return;
+        }
+
+        List<MainWindowViewModel.LeftoverRecording> left = vm.FindLeftoverRecordings();
+        while (left.Count > 0)
+        {
+            FAContentDialogResult answer = await this.AskAboutLeftoverRecordingsAsync(vm, left);
+            if (answer == FAContentDialogResult.Primary)
+            {
+                // One Save As per recording; one that is cancelled or fails stays in the list and is offered again.
+                foreach (MainWindowViewModel.LeftoverRecording recording in left.ToArray())
+                {
+                    if (await vm.SaveLeftoverRecordingAsync(recording))
+                    {
+                        left.Remove(recording);
+                    }
+                }
+            }
+            else if (answer == FAContentDialogResult.Secondary)
+            {
+                if (await this.ConfirmDeleteLeftoverRecordingsAsync(left.Count))
+                {
+                    vm.DeleteLeftoverRecordings(left);
+                    left.Clear();
+                }
+            }
+            else
+            {
+                return;   // Not now: they stay where they are, and are offered again next time.
+            }
+        }
+    }
+
+    private async Task<FAContentDialogResult> AskAboutLeftoverRecordingsAsync(
+        MainWindowViewModel vm, List<MainWindowViewModel.LeftoverRecording> left)
+    {
+        StackPanel content = new() { Spacing = 8 };
+        content.Children.Add(new TextBlock
+        {
+            Text = (left.Count == 1 ? "A recording was" : left.Count + " recordings were")
+                + " left behind the last time the logger closed unexpectedly (for example after a crash). "
+                + "Nothing is deleted unless you choose Delete.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        foreach (MainWindowViewModel.LeftoverRecording recording in left)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = $"{Path.GetFileName(recording.Path)}: {recording.Frames:N0} frames, "
+                    + $"{Math.Max(1, recording.Bytes / 1024):N0} KB, {recording.Modified:MMM d, h:mm tt}",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(12, 0, 0, 0),
+            });
+        }
+
+        Button open = new() { Content = "Open the folder", HorizontalAlignment = HorizontalAlignment.Left };
+        open.Click += async (_, _) => await vm.OpenLeftoverRecordingsFolderAsync();
+        content.Children.Add(open);
+
+        FAContentDialog dialog = new()
+        {
+            Title = left.Count == 1 ? "Recording left behind" : "Recordings left behind",
+            Content = new ScrollViewer { Content = content, MaxHeight = 360 },
+            PrimaryButtonText = "Save…",
+            SecondaryButtonText = "Delete",
+            CloseButtonText = "Not now",
+            DefaultButton = FAContentDialogButton.Primary,
+        };
+
+        return await dialog.ShowAsync(this);
+    }
+
+    private async Task<bool> ConfirmDeleteLeftoverRecordingsAsync(int count)
+    {
+        FAContentDialog dialog = new()
+        {
+            Title = "Delete recordings",
+            Content = new TextBlock
+            {
+                Text = (count == 1 ? "Delete this recording?" : $"Delete these {count} recordings?")
+                    + " This cannot be undone.",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Delete",
+            CloseButtonText = "Cancel",
+            DefaultButton = FAContentDialogButton.Close,
+        };
+
+        return await dialog.ShowAsync(this) == FAContentDialogResult.Primary;
     }
 
     // Like the WinForms logger: closing with an unsaved profile asks Save / Don't save / Cancel. A recording
