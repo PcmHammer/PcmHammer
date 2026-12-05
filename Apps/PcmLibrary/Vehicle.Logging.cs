@@ -1,6 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -84,8 +85,12 @@ namespace PcmHacking
             return Response.Create(ResponseStatus.Timeout, Array.Empty<byte>());
         }
 
-        /// <summary>How many leftover stream rows to step over while waiting for one configuration answer.</summary>
-        private const int MaxStreamFramesWhileConfiguring = 50;
+        /// <summary>
+        /// How long to wait for the PCM to answer one configuration request. Rows from a stream that is
+        /// still running are interleaved with the answer, and over Bluetooth reads return in pieces, so
+        /// this is a time, not a number of reads.
+        /// </summary>
+        private static readonly TimeSpan ConfigurationAnswerTime = TimeSpan.FromSeconds(2);
 
         /// <summary>
         /// Prepare the PCM to begin sending collections of parameters.
@@ -186,13 +191,16 @@ namespace PcmHacking
                     // Wait for a success or fail message.
                     // TODO: move this into the protocol layer.
                     bool configured = false;
-                    int streamFrames = 0;
-                    for (int attempt = 0; attempt < 3; attempt++)
+                    Stopwatch waiting = Stopwatch.StartNew();
+                    while (!configured && waiting.Elapsed < ConfigurationAnswerTime)
                     {
                         Message responseMessage = await this.ReceiveMessage();
 
                         if (responseMessage == null)
                         {
+                            // Nothing complete arrived yet. A read can also come back early with only part
+                            // of a frame, so wait out the time limit instead of counting reads.
+                            await Task.Delay(5);
                             continue;
                         }
 
@@ -201,13 +209,10 @@ namespace PcmHacking
                             continue;
                         }
 
-                        // A stream that was running a moment ago is still delivering rows that were
-                        // already on their way. They are not an answer, and must not use up the
-                        // attempts that wait for one.
-                        if (responseMessage[3] == 0x6A && streamFrames < MaxStreamFramesWhileConfiguring)
+                        // Rows from a stream that was running a moment ago keep arriving between the
+                        // request and its answer. They are not the answer: keep waiting.
+                        if (responseMessage[3] == 0x6A)
                         {
-                            streamFrames++;
-                            attempt--;
                             continue;
                         }
 
@@ -215,10 +220,8 @@ namespace PcmHacking
                         {
                             logger.AddDebugMessage("Configured " + column.ToString());
                             configured = true;
-                            break;
                         }
-
-                        if (responseMessage[3] == 0x7F && responseMessage[4] == 0x2C)
+                        else if (responseMessage[3] == 0x7F && responseMessage[4] == 0x2C)
                         {
                             // This PCM does not implement this parameter. Drop it and keep going.
                             logger.AddUserMessage(

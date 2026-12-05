@@ -71,12 +71,6 @@ namespace PcmHacking
         /// </summary>
         public override async Task Suspend()
         {
-            if (this.Dpids == null)
-            {
-                // Configuration never finished, so nothing was started.
-                return;
-            }
-
             await this.Vehicle.SetDeviceTimeout(TimeoutScenario.Minimum);
             await this.Vehicle.StopDpidStream(this.Dpids);
         }
