@@ -19,8 +19,9 @@ public partial class MainWindow : Window
         this.Closing += this.OnWindowClosing;
     }
 
-    // Like the WinForms logger: closing with an unsaved profile asks Save / Don't save / Cancel. A recording
-    // that has not been saved gets the same question, since it only exists in a temporary folder until then.
+    // Like the WinForms logger: closing with an unsaved profile asks Save / Don't save / Cancel. A dashboard with
+    // unsaved changes (an import, or an edited one) gets the same question, as in TunerPro, and so does a recording
+    // that has not been saved, since it only exists in a temporary folder until then.
     private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
         if (_closeConfirmed || this.DataContext is not MainWindowViewModel vm)
@@ -28,7 +29,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!vm.IsProfileModified && !vm.HasUnsavedRecording && !vm.IsRecording)
+        vm.RefreshDashboardModified();
+        if (!vm.IsProfileModified && !vm.IsDashboardModified && !vm.HasUnsavedRecording && !vm.IsRecording)
         {
             return;
         }
@@ -50,6 +52,11 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (vm.IsDashboardModified && !await this.ConfirmDashboardAsync(vm))
+            {
+                return;
+            }
+
             // A recording still being written is closed first, so it can be offered for saving like any other.
             await vm.StopRecordingAsync();
             if (!await vm.ResolveUnsavedRecordingAsync())
@@ -67,14 +74,30 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Save / Don't save / Cancel for the profile. True means the window may close.</summary>
-    private async Task<bool> ConfirmProfileAsync(MainWindowViewModel vm)
+    private Task<bool> ConfirmProfileAsync(MainWindowViewModel vm) =>
+        this.ConfirmSaveAsync(
+            $"'{vm.ProfileName}' has unsaved changes. Save them before closing?",
+            () => vm.SaveProfileCommand.ExecuteAsync(null),
+            () => vm.IsProfileModified);
+
+    /// <summary>Save / Don't save / Cancel for the dashboard. True means the window may close.</summary>
+    private Task<bool> ConfirmDashboardAsync(MainWindowViewModel vm) =>
+        this.ConfirmSaveAsync(
+            $"The dashboard '{vm.ActiveDashboardName}' has unsaved changes. Save it before closing?",
+            () => vm.SaveDashboardCommand.ExecuteAsync(null),
+            () => vm.IsDashboardModified);
+
+    /// <summary>Ask Save / Don't save / Cancel about one thing. True means the window may close: it was saved, or the
+    /// user chose not to. Saving can be cancelled (a name is asked for, or the save fails); the thing is then still
+    /// unsaved, and the window stays open rather than lose it.</summary>
+    private async Task<bool> ConfirmSaveAsync(string message, Func<Task> save, Func<bool> stillUnsaved)
     {
         FAContentDialog dialog = new()
         {
             Title = "Unsaved changes",
             Content = new TextBlock
             {
-                Text = $"'{vm.ProfileName}' has unsaved changes. Save them before closing?",
+                Text = message,
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap,
             },
             PrimaryButtonText = "Save",
@@ -91,10 +114,8 @@ public partial class MainWindow : Window
 
         if (answer == FAContentDialogResult.Primary)
         {
-            await vm.SaveProfileCommand.ExecuteAsync(null);
-
-            // Still modified: the save was cancelled or failed, so stay open rather than lose the changes.
-            return !vm.IsProfileModified;
+            await save();
+            return !stillUnsaved();
         }
 
         return true;
