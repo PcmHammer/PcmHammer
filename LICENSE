@@ -1,9 +1,28 @@
-The portion of this software that executes on the PCM is NOT open 
-source, and may not be redistributed except when contained in official
-releases of this software.
+PCM Hammer is made of two separately licensed parts.
 
-The remainder of this software IS open source, and is licensed under
-the terms of the GNU General Public License, Version 3:
+1. The kernels - the PCM Hammer project's own software that executes on the PCM, meaning the
+   source and the Kernel-*.bin and Loader-*.bin binaries in the Kernels directory, and every
+   binary built from that source, including where it is packaged inside PCM Hammer releases and
+   executables. Third-party files distributed with PCM Hammer, such as BootLib-*.bin and
+   SlaveLibrary, are not covered by either license and remain the property of their
+   respective owners.
+
+   The kernels are NOT under the GPL or any other open-source license, even where their
+   source is published. They are licensed under the PCM Hammer Kernels License in
+   Kernels/LICENSE, which lets anyone use, change and share them with PCM Hammer free of
+   charge, including for paid work. Use without PCM Hammer, or in or by a commercial product
+   or service, requires a paid commercial license.
+
+   Exception: the E98 kernel (Kernels/PPC-CAN-Asm-E98) was released by its author under the
+   GNU General Public License, version 3 only, and is not covered by the PCM Hammer Kernels
+   License. Kernels/LICENSE lists which license covers each kernel.
+
+   Required Notice: Copyright (c) 2018-2026 Antus / PCMHacking.net, NSFW, Gampy and the PCM Hammer kernel contributors.
+   Required Notice: Use of the PCM Hammer kernels other than through PCM Hammer, or in or by a commercial product or service, requires a paid commercial license. Contact the licensors via https://pcmhacking.net.
+
+2. Everything else IS open source, and is licensed under the terms of the GNU General
+   Public License, Version 3, below. The kernels are a separate work packaged alongside the
+   GPL program, and the GPL does not extend to them.
 
 
                     GNU GENERAL PUBLIC LICENSE

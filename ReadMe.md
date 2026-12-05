@@ -81,3 +81,7 @@ Most people use tunerpro. To do so you need to know the operating system id of y
 ## What is a phz file?
 
 /phz stands for PCM Hammer Zip. It is a zip file that can contain multiple bin files and is suited for more modern PCMs. It is required for PCMs that have slave CPUs, and will be required for vehicles that have PCM and TCM in the future when PCM Hammer gets TCM support. PCM Hammer can still read and write bins, and has import and export bin options. If you have a phz and need a bin for editing in a 3rd party program you can use the import and export bin features.
+
+## License
+
+PCM Hammer is open source under the [GNU GPL v3](LICENSE), **except for the kernels** (the software that runs on the PCM, in [Kernels](Kernels)). The kernels are not under an open-source license, even where their source is published. Anyone may use, change and share them with PCM Hammer free of charge, including for paid work such as tuning vehicles, and other free software may include and run PCM Hammer. Using the kernels without PCM Hammer, or in or by a commercial product or service, requires a paid commercial license. The one exception is the E98 kernel, which its author released under the GPL (version 3 only). [Kernels/LICENSE](Kernels/LICENSE) lists which license covers each kernel.

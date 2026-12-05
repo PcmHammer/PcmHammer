@@ -106,6 +106,7 @@ Source: "{#WinFormsRoot}\VpwExplorer\*"; DestDir: "{app}\VpwExplorer"; Component
 
 ; --- Command-line tool ---
 Source: "{#CliRoot}\pcmhammer-cli.exe"; DestDir: "{app}\Cli"; Components: cli; Flags: ignoreversion
+Source: "{#CliRoot}\*LICENSE.txt"; DestDir: "{app}\Cli"; Components: cli; Flags: ignoreversion
 ; The CLI loads kernels from disk (default: its working directory). Ship the kernels
 ; next to it so it works out of the box from {app}\Cli.
 Source: "{#WinFormsRoot}\PcmHammer\Kernel-*.bin"; DestDir: "{app}\Cli"; Components: cli; Flags: ignoreversion skipifsourcedoesntexist
