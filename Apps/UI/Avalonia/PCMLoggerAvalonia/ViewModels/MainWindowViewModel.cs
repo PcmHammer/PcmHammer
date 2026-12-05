@@ -2570,9 +2570,9 @@ public partial class MainWindowViewModel : ViewModelBase
         this.LoadProfileFromPath(path);
     }
 
-    /// <summary>Read a .LogProfile and apply it to the Parameters tab. With <paramref name="refuseEmpty"/>, a profile
-    /// that yields no parameters is not applied and false is returned: the reader reports a file it cannot parse, or
-    /// a bad unit, by logging a message and returning an empty profile, which is not an error to its caller.</summary>
+    /// <summary>Read a .LogProfile and apply it to the Parameters tab. A file the reader cannot read is not applied: the
+    /// current profile stays, the status line says why, and false is returned. With <paramref name="refuseEmpty"/>, a
+    /// profile that yields no parameters (nothing in it applies to this PCM) is refused too.</summary>
     private bool LoadProfileFromPath(string path, bool refuseEmpty = false)
     {
         if (_database == null)
@@ -2584,6 +2584,14 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             LogProfileReader reader = new(_database, _osid, _logger);
             LogProfile read = reader.Read(path);
+            if (reader.ReadError != null)
+            {
+                // Posted, like the reader's own "Unable to load profile" message, so that this one (which says why) is shown last.
+                string why = $"Could not open '{Path.GetFileName(path)}': {reader.ReadError.TrimEnd('.')}. The current profile is unchanged.";
+                Dispatcher.UIThread.Post(() => this.StatusText = why);
+                return false;
+            }
+
             if (refuseEmpty && read.IsEmpty)
             {
                 return false;
