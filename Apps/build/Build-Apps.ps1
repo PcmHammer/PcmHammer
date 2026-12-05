@@ -142,6 +142,12 @@ try {
     if (-not (Test-Path $kernelDir)) { throw "Kernel build dir not found: $kernelDir" }
     Copy-Item -Path (Join-Path $kernelDir "*.bin") -Destination (Join-Path $staging "WinForms\PcmHammer") -Force
 
+    # Kernels/LICENSE requires its terms and Required Notice lines to travel with every copy.
+    foreach ($sub in "WinForms\PcmHammer", "CLI") {
+        Copy-Item -Path (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $staging "$sub\LICENSE.txt") -Force
+        Copy-Item -Path (Join-Path $repoRoot "Kernels\LICENSE") -Destination (Join-Path $staging "$sub\KERNEL-LICENSE.txt") -Force
+    }
+
     # Logger profiles / parameter files (read-only resources).
     $loggerSrc = Join-Path $apps "UI\WindowsForms\PcmLogger"
     $loggerDst = Join-Path $staging "WinForms\PcmLogger"

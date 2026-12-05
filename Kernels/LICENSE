@@ -1,0 +1,115 @@
+PCM Hammer Kernels License 1.0
+==============================
+
+Required Notice: Copyright (c) 2018-2026 Antus / PCMHacking.net, NSFW, Gampy and the PCM Hammer kernel contributors.
+Required Notice: Use of the PCM Hammer kernels other than through PCM Hammer, or in or by a commercial product or service, requires a paid commercial license. Contact the licensors via https://pcmhacking.net.
+
+The kernels are NOT open source. All rights are reserved except the permissions given in
+term 2. Anything else requires a separate, paid, written commercial license from the licensors.
+
+Definitions
+-----------
+
+"The kernels" means the PCM Hammer project's own software that executes on the PCM: the
+source and the Kernel-*.bin and Loader-*.bin binaries in this Kernels directory, and every
+binary built from that source, wherever it is found, including inside PCM Hammer releases,
+installers, packages and executables. It does not include the kernels listed under "Kernels
+under other licenses" below.
+
+Third-party files distributed with PCM Hammer, including the boot loader libraries
+(BootLib-*.bin) and the slave CPU library (SlaveLibrary), are not the kernels and are not
+covered by this license. They remain the property of their respective owners.
+
+"The licensors" means Antus / PCMHacking.net and NSFW, who grant commercial licenses for the
+kernels.
+
+"PCM Hammer" means the applications published by the PCM Hammer project at
+https://github.com/PcmHammer/PcmHammer, each run as a whole program under the name the project
+publishes it with, whether a published release or built from its source, with or without
+changes. Other software built from parts of them, such as their libraries, is not PCM Hammer,
+and neither is a copy presented under another name.
+
+"A commercial product or service" means any software, tool, device, firmware or service that
+is sold, licensed, rented or offered for a subscription, or that is offered free of charge to
+promote or support something that is. Using the kernels yourself with PCM Hammer, including
+for paid work such as tuning vehicles, is not a commercial product or service.
+
+"You" means the person or organisation using the kernels, and anyone acting on its behalf or
+under its control.
+
+What covers what
+----------------
+
+Covered by this license (the kernels):
+
+  68k-VPW-Asm        source of the P01, P04_Early, P05, P08, P10, P11, P12, E54 and BlackBox
+                     kernels, built by the kernel build
+  68k-VPW-Asm-P04    source of the P04 kernel and loader, built by the kernel build
+  68k-VPW-C          source of the C kernels (not currently shipped)
+  68k-CAN-Asm-P05c   binaries only: Kernel-P05c-read.bin, Kernel-P05c-write.bin
+  PPC-CAN-Asm-E38    binary only: Kernel-E38.bin
+  PPC-CAN-Asm-E39    binary only: Kernel-E39.bin
+  PPC-CAN-Asm-E92    binary only: Kernel-E92.bin
+  every Kernel-*.bin and Loader-*.bin built from the source above, in build/ and in releases
+
+Kernels under other licenses (not covered by this license; terms 1 to 7 do not apply):
+
+  PPC-CAN-Asm-E98    source of the E98 kernel, and the Kernel-E98.bin built from it. Released
+                     by its author under the GNU General Public License, version 3 only
+                     (GPL-3.0-only). See PPC-CAN-Asm-E98/LICENSE.
+
+Build scripts and notes in this directory and its subdirectories (Build.cmd, BuildAll.cmd,
+Clean.cmd, CreateCKernelPCMSpecificLinkerScript.cmd, the makefiles, the BuildKernel.cmd,
+ci-build.sh and CFiles-*.list files, .gitignore and the readme files) do not execute on the
+PCM. They are part of the GPL program described in ../LICENSE. Linker scripts (*.ld) are
+kernel source.
+
+A new kernel directory is covered by this license unless its files carry a different license
+and it is listed above under another license.
+
+Terms
+-----
+
+1. Separate work. The kernels are a separate work from the PCM Hammer applications, which
+   are licensed under the GNU General Public License version 3 (see ../LICENSE). The
+   applications only package the kernels alongside themselves. The GPL does not apply to
+   the kernels, and nothing in it grants any right in them.
+
+2. What you may do. You may, without paying the licensors:
+   a. use the kernels for any purpose, including paid work, but only as loaded onto a PCM by
+      PCM Hammer;
+   b. read, build and change the kernel source;
+   c. give others PCM Hammer, including the kernels and your changes to them, on its own or
+      included whole in other software, free of charge and with this license included;
+   d. offer changes to the official project, for example as a GitHub pull request, under
+      ../CONTRIBUTING.md.
+
+3. Commercial products and services. Without a paid, written commercial license from the
+   licensors, no commercial product or service may, itself or through its users:
+   a. include, download, extract, run or use the kernels, or works based on them; or
+   b. include, download, install or drive PCM Hammer so that the kernels are used.
+   This applies however the kernels are obtained, including from a PCM Hammer release,
+   installer or package, or from the source in the repository.
+
+4. Notices. You may not remove or change any copyright notice, license notice or build
+   identifier in the kernels.
+
+5. Breach. Anything these terms do not permit is unlicensed. The permissions in term 2 end
+   automatically for anyone who breaches these terms, and can be reinstated only in writing
+   by the licensors. Ending them does not waive any claim for past use.
+
+6. Contributions. Contributions to the kernels are accepted under the terms in
+   ../CONTRIBUTING.md.
+
+7. No warranty. The kernels are provided "as is", without warranty of any kind. Writing to a
+   PCM can damage it, and the vehicle it controls. To the extent the law allows, the
+   licensors and contributors are not liable for any loss or damage arising from the
+   kernels or their use.
+
+Earlier versions
+----------------
+
+Kernel versions published before these terms were added to the PCM Hammer repository remain
+available only under the terms they were released under: "The portion of this software that
+executes on the PCM is NOT open source, and may not be redistributed except when contained in
+official releases of this software."

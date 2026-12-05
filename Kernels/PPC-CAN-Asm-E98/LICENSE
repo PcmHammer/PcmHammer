@@ -1,0 +1,13 @@
+E98 kernel license
+==================
+
+The E98 kernel in this directory (its source, linker script and build scripts) and the
+Kernel-E98.bin built from it are free software. Its author released it under the GNU
+General Public License, version 3 only (SPDX-License-Identifier: GPL-3.0-only), in
+PcmHammer/PcmHammer pull request #124. The full license text is in ../../LICENSE.
+
+It is NOT covered by the PCM Hammer Kernels License in ../LICENSE, which covers the other
+kernels. ../LICENSE lists which license covers each kernel directory.
+
+The corresponding source for the Kernel-E98.bin shipped in a PCM Hammer release is this
+directory at that release's tag in https://github.com/PcmHammer/PcmHammer.

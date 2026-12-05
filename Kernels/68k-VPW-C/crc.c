@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: LicenseRef-PcmHammer-Kernels
+// Copyright (c) 2018-2026 Antus / PCMHacking.net, NSFW, Gampy and the PCM Hammer kernel contributors.
+// NOT open source. Use other than through PCM Hammer, or in or by a commercial product or
+// service, requires a paid commercial license. See Kernels/LICENSE.
+// The CRC routines below are adapted from Barr Group sample code (link below) and keep its terms.
+
 #include "common.h"
 
 /* From https://barrgroup.com/Embedded-Systems/How-To/CRC-Calculation-C-Code
