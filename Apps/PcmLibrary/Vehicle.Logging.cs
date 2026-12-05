@@ -84,6 +84,9 @@ namespace PcmHacking
             return Response.Create(ResponseStatus.Timeout, Array.Empty<byte>());
         }
 
+        /// <summary>How many leftover stream rows to step over while waiting for one configuration answer.</summary>
+        private const int MaxStreamFramesWhileConfiguring = 50;
+
         /// <summary>
         /// Prepare the PCM to begin sending collections of parameters.
         /// </summary>
@@ -183,6 +186,7 @@ namespace PcmHacking
                     // Wait for a success or fail message.
                     // TODO: move this into the protocol layer.
                     bool configured = false;
+                    int streamFrames = 0;
                     for (int attempt = 0; attempt < 3; attempt++)
                     {
                         Message responseMessage = await this.ReceiveMessage();
@@ -194,6 +198,16 @@ namespace PcmHacking
 
                         if (responseMessage.Length < 5)
                         {
+                            continue;
+                        }
+
+                        // A stream that was running a moment ago is still delivering rows that were
+                        // already on their way. They are not an answer, and must not use up the
+                        // attempts that wait for one.
+                        if (responseMessage[3] == 0x6A && streamFrames < MaxStreamFramesWhileConfiguring)
+                        {
+                            streamFrames++;
+                            attempt--;
                             continue;
                         }
 

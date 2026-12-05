@@ -98,10 +98,30 @@ namespace PcmHacking
         public IEnumerable<string> GetColumnNames() =>
             this.logger?.GetColumnNames() ?? Enumerable.Empty<string>();
 
-        public Task Close()
+        /// <summary>
+        /// Stop the PCM streaming before letting go of the logger. A stream runs until it is halted, so
+        /// without this the next Open configures its parameters while the old rows are still arriving,
+        /// and the PCM's answers to the configuration requests are lost among them.
+        /// </summary>
+        public async Task Close()
         {
+            Logger? closing = this.logger;
             this.logger = null;
-            return Task.CompletedTask;
+
+            if (closing == null)
+            {
+                return;
+            }
+
+            try
+            {
+                await closing.Suspend();
+            }
+            catch (Exception exception)
+            {
+                // Best effort: the connection may already be gone.
+                this.uiLogger.AddDebugMessage("Unable to stop the data stream: " + exception.Message);
+            }
         }
 
         public void Dispose()
