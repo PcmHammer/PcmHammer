@@ -11,10 +11,11 @@ your contribution is licensed the same way (`SPDX-License-Identifier: GPL-3.0-on
 ## Kernels
 
 The kernels (the software that runs on the PCM: the kernel source and binaries in the `Kernels`
-directory, and the binaries built from it) are not open source. They are licensed under
-[Kernels/LICENSE](Kernels/LICENSE), which lets anyone use, change and share them with
-PCM Hammer free of charge, and offer changes as a pull request. Use without PCM Hammer, or in
-or by a commercial product or service, requires a paid commercial license.
+directory, and the binaries built from it) are not under an open-source license, even where
+their source is published. They are licensed under [Kernels/LICENSE](Kernels/LICENSE), which
+lets anyone use, change and share them with PCM Hammer free of charge, and offer changes as a
+pull request. Use without PCM Hammer, or in or by a commercial product or service, requires a
+paid commercial license.
 
 The exception is a kernel released under another license, which `Kernels/LICENSE` lists
 (currently the E98 kernel in `Kernels/PPC-CAN-Asm-E98`, GPL-3.0-only). Changes to such a kernel
@@ -36,6 +37,6 @@ New kernel source files start with the header used by the existing ones:
 ```
 SPDX-License-Identifier: LicenseRef-PcmHammer-Kernels
 Copyright (c) 2018-2026 Antus / PCMHacking.net, NSFW, Gampy and the PCM Hammer kernel contributors.
-NOT open source. Use other than through PCM Hammer, or in or by a commercial product or
-service, requires a paid commercial license. See Kernels/LICENSE.
+Not an open-source license. Use other than through PCM Hammer, or in or by a commercial
+product or service, requires a paid commercial license. See Kernels/LICENSE.
 ```

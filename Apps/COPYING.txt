@@ -7,10 +7,11 @@ PCM Hammer is made of two separately licensed parts.
    SlaveLibrary, are not covered by either license and remain the property of their
    respective owners.
 
-   The kernels are NOT open source and are NOT licensed under the GPL. They are licensed
-   under the PCM Hammer Kernels License in Kernels/LICENSE, which lets anyone use, change and
-   share them with PCM Hammer free of charge, including for paid work. Use without PCM Hammer,
-   or in or by a commercial product or service, requires a paid commercial license.
+   The kernels are NOT under the GPL or any other open-source license, even where their
+   source is published. They are licensed under the PCM Hammer Kernels License in
+   Kernels/LICENSE, which lets anyone use, change and share them with PCM Hammer free of
+   charge, including for paid work. Use without PCM Hammer, or in or by a commercial product
+   or service, requires a paid commercial license.
 
    Exception: the E98 kernel (Kernels/PPC-CAN-Asm-E98) was released by its author under the
    GNU General Public License, version 3 only, and is not covered by the PCM Hammer Kernels
