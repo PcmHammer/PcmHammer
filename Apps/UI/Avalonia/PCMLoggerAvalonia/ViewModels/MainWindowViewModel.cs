@@ -2914,6 +2914,19 @@ public partial class MainWindowViewModel : ViewModelBase
             return true;
         }
 
+        if (!await this.SaveTemporaryRecordingAsync(temp, _unsavedRecordingRows, ", press Save Log to try again"))
+        {
+            return false;
+        }
+
+        this.ForgetUnsavedRecording();
+        return true;
+    }
+
+    /// <summary>Ask where to keep a recording from the temporary folder, move it there and say so. False when the
+    /// user cancelled or the copy failed; the recording is then still in the temporary folder.</summary>
+    private async Task<bool> SaveTemporaryRecordingAsync(string temp, int rows, string retryHint)
+    {
         IStorageProvider? storage = GetStorageProvider();
         if (storage == null)
         {
@@ -2923,7 +2936,7 @@ public partial class MainWindowViewModel : ViewModelBase
         Directory.CreateDirectory(this.LogFolder);
         IStorageFile? file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = $"Save log ({_unsavedRecordingRows:N0} frames)",
+            Title = $"Save log ({rows:N0} frames)",
             DefaultExtension = "csv",
             SuggestedFileName = Path.GetFileName(temp),
             SuggestedStartLocation = await storage.TryGetFolderFromPathAsync(this.LogFolder),
@@ -2948,14 +2961,108 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         catch (Exception exception)
         {
-            this.StatusText = $"Not saved - the recording is kept, press Save Log to try again. {exception.Message} (Recording: {temp})";
+            this.StatusText = $"Not saved - the recording is kept{retryHint}. {exception.Message} (Recording: {temp})";
             return false;
         }
 
-        int rows = _unsavedRecordingRows;
-        this.ForgetUnsavedRecording();
         this.StatusText = $"Saved {rows:N0} frames to {destination}";
         return true;
+    }
+
+    // ---- Recordings left behind by a run that ended without asking (a crash, or the process being killed) ----------
+
+    /// <summary>A recording found in the temporary folder at start-up.</summary>
+    public sealed record LeftoverRecording(string Path, int Frames, long Bytes, DateTime Modified);
+
+    /// <summary>
+    /// The recordings in the temporary folder that no running logger owns: a recording is moved out of that folder
+    /// when it is saved or discarded, so one still there was left by a run that ended without asking. A file another
+    /// copy of the logger is still writing is open, so it is skipped, and a file with no data rows has nothing to
+    /// keep and is not offered (it is not deleted either).
+    /// </summary>
+    public List<LeftoverRecording> FindLeftoverRecordings()
+    {
+        List<LeftoverRecording> found = new();
+        try
+        {
+            if (!Directory.Exists(TemporaryRecordingFolder))
+            {
+                return found;
+            }
+
+            foreach (string path in Directory.GetFiles(TemporaryRecordingFolder, "*.csv"))
+            {
+                try
+                {
+                    using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    {
+                    }
+
+                    int frames = File.ReadLines(path).Count() - 1;   // the first line is the column names
+                    if (frames > 0)
+                    {
+                        FileInfo info = new(path);
+                        found.Add(new LeftoverRecording(path, frames, info.Length, info.LastWriteTime));
+                    }
+                }
+                catch (IOException)
+                {
+                    // In use by another copy of the logger, or unreadable: leave it alone.
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.AddDebugMessage("Unable to look for leftover recordings: " + exception.Message);
+        }
+
+        return found.OrderBy(r => r.Modified).ToList();
+    }
+
+    /// <summary>Ask where to keep one leftover recording and move it there. False when cancelled or it failed.</summary>
+    public Task<bool> SaveLeftoverRecordingAsync(LeftoverRecording recording) =>
+        this.SaveTemporaryRecordingAsync(recording.Path, recording.Frames, ", it will be offered again next time");
+
+    /// <summary>Delete leftover recordings the user has chosen to delete. Returns how many were deleted.</summary>
+    public int DeleteLeftoverRecordings(IEnumerable<LeftoverRecording> recordings)
+    {
+        int deleted = 0;
+        foreach (LeftoverRecording recording in recordings)
+        {
+            try
+            {
+                File.Delete(recording.Path);
+                deleted++;
+            }
+            catch (Exception exception)
+            {
+                this.StatusText = $"Could not delete {Path.GetFileName(recording.Path)}: {exception.Message}";
+            }
+        }
+
+        if (deleted > 0)
+        {
+            this.StatusText = deleted == 1 ? "Deleted 1 leftover recording." : $"Deleted {deleted} leftover recordings.";
+        }
+
+        return deleted;
+    }
+
+    /// <summary>Show the temporary recordings folder in the file manager.</summary>
+    public async Task OpenLeftoverRecordingsFolderAsync()
+    {
+        try
+        {
+            ILauncher? launcher = GetLauncher();
+            if (launcher != null && Directory.Exists(TemporaryRecordingFolder))
+            {
+                await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(TemporaryRecordingFolder));
+            }
+        }
+        catch (Exception exception)
+        {
+            this.StatusText = "Could not open the recordings folder: " + exception.Message;
+        }
     }
 
     private void ForgetUnsavedRecording()
