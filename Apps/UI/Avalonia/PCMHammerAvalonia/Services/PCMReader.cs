@@ -6,11 +6,7 @@ namespace PCMHammerAvalonia.Services
 {
     public class PcmReader(Vehicle vehicle, ILogger logger)
     {
-        public Task Alert(string title, string message)
-        {
-            logger.AddUserMessage($"ALERT [{title}]: {message}");
-            return Task.CompletedTask;
-        }
+        public Task Alert(string message, string title) => AlertPopup.ShowAsync(message, title);
 
         // Message first, then title: the order PcmLibrary passes them in (and the WinForms app's prompt takes them).
         public static async Task<bool> PromptForYesNo(string message, string title)
