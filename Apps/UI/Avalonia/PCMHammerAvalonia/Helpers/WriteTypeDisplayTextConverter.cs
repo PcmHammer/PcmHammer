@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Globalization;
 using Avalonia.Data.Converters;
+using PcmHacking;
 
 namespace PCMHammerAvalonia.Helpers;
 
@@ -11,15 +12,8 @@ public class WriteTypeDisplayTextConverter : IValueConverter
         if (value == null)
             return string.Empty;
 
-        string stringValue = value.ToString() ?? string.Empty;
-
-        return stringValue switch
-        {
-            "Full" => "Clone (Full Flash)",
-            "OsPlusCalibrationPlusBoot" => "OS, Calibration, Boot",
-            "Parameters" => "Parameters",
-            _ => stringValue
-        };
+        // The shared labels, so both apps name each operation the same way.
+        return value is WriteType writeType ? OperationOptions.Label(writeType) : value.ToString();
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)

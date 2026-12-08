@@ -51,16 +51,11 @@
             </ComboBox.ItemTemplate>
         </ComboBox>
 
-        <!-- Row 2: Reset Pin -->
-        <Label Grid.Row="2"
-               Content="Reset Pin Used"
-               VerticalAlignment="Center"
-               Target="{Binding #PCMRestPinCheckBox}"/>
-        <CheckBox x:Name="PCMRestPinCheckBox"
-                  Grid.Row="2"
-                  Grid.Column="1"
-                  Margin="10,5"
-                  IsChecked="{Binding SuppressOSIDWarning}"/>
+        <!-- Row 2: What was detected -->
+        <TextBlock Grid.Row="2"
+                   Grid.Column="1"
+                   Margin="10,5"
+                   Text="{Binding DetectionMessage}"/>
 
         <!-- Row 3: Action Buttons -->
         <Grid Grid.Row="3"
@@ -80,6 +75,7 @@
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Center"
                     HotKey="Enter"
+                    IsEnabled="{Binding CanWrite}"
                     Command="{Binding AcceptAndCloseCommand}"/>
         </Grid>
     </Grid>

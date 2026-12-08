@@ -191,13 +191,13 @@ public partial class MainWindowViewModel : ObservableObject
     public async Task ChangeVIN() => await ExecuteChangeVINAsync();
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task WriteParameters() => await ExecuteWritePCMAsync(WriteType.Parameters);
+    public async Task WriteParameters() => await ExecuteWritePCMAsyncWithDialog(WriteType.Parameters);
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task WriteOSCalibrationBoot() => await ExecuteWritePCMAsync(WriteType.OsPlusCalibrationPlusBoot);
+    public async Task WriteOSCalibrationBoot() => await ExecuteWritePCMAsyncWithDialog(WriteType.OsPlusCalibrationPlusBoot);
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task WriteFullFlashClone() => await ExecuteWritePCMAsync(WriteType.Full);
+    public async Task WriteFullFlashClone() => await ExecuteWritePCMAsyncWithDialog(WriteType.Full);
 
     [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public async Task TestFileChecksums() => await TestFileChecksumsAsync();
@@ -772,7 +772,7 @@ public partial class MainWindowViewModel : ObservableObject
     public async Task WritePCM()
     {
         IsDrawerOpen = false;
-        await ExecuteWritePCMAsyncWithDialog();
+        await ExecuteWritePCMAsyncWithDialog(WritePlan.DefaultWriteType());
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
@@ -1461,16 +1461,52 @@ public partial class MainWindowViewModel : ObservableObject
         _settingsService.SaveSettings();
     }
 
-    private async Task ExecuteWritePCMAsyncWithDialog()
+    // As in WinForms: ask the PCM what it is first, so the picker offers only what it supports.
+    private async Task<OSIDInfo?> DetectPcmForWriteAsync(Vehicle vehicle)
     {
+        try
+        {
+            IsOperationRunning = true;
+            StatusText = "Detecting PCM...";
+            _logger.AddUserMessage("Detecting PCM...");
+
+            DetectedModule? pcm = await Task.Run(() => vehicle.DetectAndSelectPcm(CancellationToken.None));
+            if (pcm == null)
+            {
+                _logger.AddUserMessage("No PCM detected. Choose the options manually.");
+                return null;
+            }
+
+            _logger.AddUserMessage($"Detected {pcm.Info.HardwareType} on {pcm.Bus}");
+            return pcm.Info;
+        }
+        catch (Exception exception)
+        {
+            _logger.AddUserMessage("Could not detect the PCM. Choose the options manually. " + exception.Message);
+            return null;
+        }
+        finally
+        {
+            IsOperationRunning = false;
+            StatusText = "Ready";
+        }
+    }
+
+    private async Task ExecuteWritePCMAsyncWithDialog(WriteType requested)
+    {
+        if (Vehicle == null || IsOperationRunning)
+            return;
+
+        OSIDInfo? detected = await DetectPcmForWriteAsync(Vehicle);
+
 #if ANDROID
-        await ExecuteWritePCMAndroidWithDialogAsync();
+        await ExecuteWritePCMAndroidWithDialogAsync(detected, requested);
 #else
         Window? owner = null;
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             owner = desktop.MainWindow;
 
-        var dialog = new WriteOperationDialogBox();
+        var dialog = new WriteOperationDialogBox(detected, requested);
 
         // Pass 'this' (the current parent window) to make it modal
         bool? result = await dialog.ShowDialog<bool?>(owner!);
@@ -1485,11 +1521,9 @@ public partial class MainWindowViewModel : ObservableObject
 #if ANDROID
     // Mobile write-type picker: the same WriteTypeViewModel + WriteOperationView content the desktop
     // Window hosts, shown in a FluentAvalonia ContentDialog over the view's TopLevel.
-    private async Task ExecuteWritePCMAndroidWithDialogAsync()
+    private async Task ExecuteWritePCMAndroidWithDialogAsync(OSIDInfo? detected, WriteType requested)
     {
-        var pickerViewModel = new WriteTypeViewModel();
-        pickerViewModel.SelectedPCMType = pickerViewModel.PCMTypes[0];
-        pickerViewModel.SelectedWriteType = pickerViewModel.WriteTypes[0];
+        var pickerViewModel = new WriteTypeViewModel(detected, requested);
 
         var content = new Views.DialogBoxes.WriteOperationView { DataContext = pickerViewModel };
         var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
