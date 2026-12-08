@@ -907,6 +907,7 @@ public partial class MainWindowViewModel : ObservableObject
                 _cancellationTokenSource.Token);
 
             StatusText = success ? "Read Completed Successfully!" : "Read Failed.";
+            if (success) RememberConnectionVerified();
         }
         catch (OperationCanceledException)
         {
@@ -1055,6 +1056,7 @@ public partial class MainWindowViewModel : ObservableObject
                 _cancellationTokenSource.Token);
 
             StatusText = success ? "Comparison Complete!" : "Comparison Found Differences or Failed.";
+            if (success) RememberConnectionVerified();
         }
         catch (OperationCanceledException)
         {
@@ -1311,6 +1313,12 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        if (!await ConfirmBeforeWriteAsync(writeType))
+        {
+            StatusText = "Ready";
+            return;
+        }
+
         try
         {
             IsOperationRunning = true;
@@ -1332,6 +1340,7 @@ public partial class MainWindowViewModel : ObservableObject
                 suppressOSIDWarning: suppressOSIDWarning);
 
             StatusText = success ? "Write Operation Completed." : "Write Operation Failed.";
+            if (success) RememberConnectionVerified();
         }
         catch (OperationCanceledException)
         {
@@ -1357,6 +1366,53 @@ public partial class MainWindowViewModel : ObservableObject
             }
         }
     }
+    // Shown before a write until a read or write has succeeded once. Wording as in the WinForms app.
+    private const string UnverifiedConnectionWarning =
+        "{0}\n\n" +
+        "If this doesn't work, your vehicle will not be driveable.\n\n" +
+        "You should read the contents of your PCM before you try this. " +
+        "A successful read will prove that you have a good connection to your PCM.\n\n" +
+        "A successful read will also give you a file that you can use to replace your current PCM with a new one if something goes wrong.";
+
+    // The last chance to back out before anything is sent to the PCM, as in the WinForms app.
+    private async Task<bool> ConfirmBeforeWriteAsync(WriteType writeType)
+    {
+        bool verified = _settingsService.Settings.ConnectionVerified;
+        string description = OperationOptions.DescribeWrite(writeType);
+        string text = verified ? description : string.Format(UnverifiedConnectionWarning, description);
+        string title = verified ? "Click OK to continue." : "Are you sure you want to do this?";
+
+#if ANDROID
+        var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+        {
+            Title = title,
+            Content = new TextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+            PrimaryButtonText = verified ? "OK" : "Yes",
+            CloseButtonText = verified ? "Cancel" : "No",
+        };
+
+        TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+        var answer = topLevel != null ? await dialog.ShowAsync(topLevel) : await dialog.ShowAsync();
+        bool proceed = answer == FluentAvalonia.UI.Controls.FAContentDialogResult.Primary;
+        bool declined = !proceed && !verified;
+#else
+        MessageBoxResult answer = await MessageBox.ShowAsync(
+            text, title, verified ? MessageBoxButton.OKCancel : MessageBoxButton.YesNo);
+        bool proceed = answer is MessageBoxResult.OK or MessageBoxResult.Yes;
+        bool declined = answer == MessageBoxResult.No;
+#endif
+
+        if (declined) _logger.AddUserMessage("You have made a wise choice. Try a full read first.");
+        return proceed;
+    }
+
+    // A successful read or write proves the connection, so later writes get the short question.
+    private void RememberConnectionVerified()
+    {
+        _settingsService.Settings.ConnectionVerified = true;
+        _settingsService.SaveSettings();
+    }
+
     private async Task ExecuteWritePCMAsyncWithDialog()
     {
 #if ANDROID
