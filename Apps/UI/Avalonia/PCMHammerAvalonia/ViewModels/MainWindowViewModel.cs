@@ -1683,7 +1683,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         // Refresh your service layer with the updated Vehicle instance
         PcmFlasher = new PcmFlasher(Vehicle, _logger);
-        PcmReader = new PcmReader(Vehicle, _logger);
+        PcmReader = new PcmReader(Vehicle, _logger, _fileDialogService);
     }
 
     /// <summary>
