@@ -82,6 +82,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <ic:FluentIcon Icon="Key" VerticalAlignment="Center"/>
                             <TextBlock Text="User Defined Key" VerticalAlignment="Center"/>
+                            <ic:FluentIcon Icon="Checkmark" VerticalAlignment="Center" IsVisible="{Binding IsUserDefinedKeySet}"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>
