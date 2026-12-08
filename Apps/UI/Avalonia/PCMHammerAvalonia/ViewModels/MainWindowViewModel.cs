@@ -749,10 +749,6 @@ public partial class MainWindowViewModel : ObservableObject
         bool retainConfigOnExit = _settingsService.Settings.RetainDeviceConfigurationOnExit;
         string savedType = _settingsService.Settings.SavedDeviceType;
 
-        // Updating and persisting changes:
-        _settingsService.Settings.SavedDeviceType = "AVT_852";
-        _settingsService.SaveSettings();
-
         if (retainConfigOnExit && !string.IsNullOrEmpty(savedType))
             _ = TrySilentDeviceConnectionAsync();
     }
@@ -1235,6 +1231,9 @@ public partial class MainWindowViewModel : ObservableObject
                 DeviceCategory = _settingsService.Settings.SavedDeviceType
             };
 
+            // Load the port and device lists, or there is nothing to match the saved names against.
+            await backgroundViewModel.InitializeAsync();
+
             if (backgroundViewModel.DeviceCategory.Equals("Serial", StringComparison.Ordinal))
             {
                 backgroundViewModel.SerialPort = backgroundViewModel.SerialPorts.FirstOrDefault(p => p.PortName == _settingsService.Settings.SavedSerialPort);
@@ -1256,7 +1255,6 @@ public partial class MainWindowViewModel : ObservableObject
                     backgroundViewModel.Enable4xReadWrite
                 );
                 StatusText = "Ready";
-                backgroundViewModel.AcceptCommand.Execute(null);
                 return true;
             }
         }
