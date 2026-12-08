@@ -15,6 +15,7 @@ public partial class MainWindow : ChromeWindow
 {
     private readonly MainWindowViewModel _viewModel;
     private bool _isCleanedUp = false;
+    private bool _isBusyMessageOpen = false;
 
     public MainWindow()
     {
@@ -29,6 +30,23 @@ public partial class MainWindow : ChromeWindow
     {
         // If cleanup has finished, allow the window to close normally
         if (_isCleanedUp) return;
+
+        // Closing in the middle of an operation can leave the PCM unusable, so refuse, as WinForms does.
+        if (_viewModel is not null && _viewModel.IsOperationRunning)
+        {
+            e.Cancel = true;
+
+            // The taskbar's Close can ask again while the message is up; show only one.
+            if (_isBusyMessageOpen) return;
+            _isBusyMessageOpen = true;
+            await MessageBox.ShowAsync(
+                "There is an operation in progress. End this before exiting the app.",
+                "PCM Hammer",
+                MessageBoxButton.OK,
+                this);
+            _isBusyMessageOpen = false;
+            return;
+        }
 
         // Stop the window from closing immediately
         e.Cancel = true;

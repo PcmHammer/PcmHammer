@@ -26,8 +26,11 @@ public partial class MainWindowViewModel : ObservableObject
     // time (ported from the Linux CLI's 86147d78 "Wait 10 seconds before kernel operations").
     private DateTime _lastKernelOperationUtc = DateTime.MinValue;
     private const int PcmReadySeconds = 10;
-    private bool CanReInitialize() => SelectedDevice is not null;
-    private bool CanExecuteSelectedDevice() => SelectedDevice is not null;
+    // As in WinForms, nothing but Cancel is available while an operation is running.
+    private bool CanExecuteWhenIdle() => !IsOperationRunning;
+    private bool CanReInitialize() => SelectedDevice is not null && !IsOperationRunning;
+    private bool CanExecuteSelectedDevice() => SelectedDevice is not null && !IsOperationRunning;
+    private bool CanCancel() => SelectedDevice is not null;
     private readonly SettingsService _settingsService;
     #endregion
 
@@ -94,6 +97,29 @@ public partial class MainWindowViewModel : ObservableObject
     public partial Vehicle? Vehicle { get; set; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveResultsLogCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveDebugLogCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExitCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SelectDeviceCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReInitializeDeviceCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UserDefinedKeyCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SettingsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestFileChecksumsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReadPCMCommand))]
+    [NotifyCanExecuteChangedFor(nameof(VerifyPCMCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ChangeVINCommand))]
+    [NotifyCanExecuteChangedFor(nameof(WriteParametersCommand))]
+    [NotifyCanExecuteChangedFor(nameof(WriteOSCalibrationBootCommand))]
+    [NotifyCanExecuteChangedFor(nameof(WriteFullFlashCloneCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BruteForceUnlockCommand))]
+    [NotifyCanExecuteChangedFor(nameof(HaltRunningKernelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearTroubleCodesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenBusMonitorCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenDumpRamCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenCrankRelearnCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReadPropertiesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
+    [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
 
     #endregion
@@ -130,13 +156,13 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     #region Commands (File Menu)
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public async Task SaveResultsLog() => await SaveLogFileAsync("UserLog", LogText);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public async Task SaveDebugLog() => await SaveLogFileAsync("DebugLog", DebugLogText);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public static void Exit()
     {
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -171,7 +197,7 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
     public async Task WriteFullFlashClone() => await ExecuteWritePCMAsync(WriteType.Full);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public async Task TestFileChecksums() => await TestFileChecksumsAsync();
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
@@ -421,7 +447,7 @@ public partial class MainWindowViewModel : ObservableObject
     #endregion
 
     #region Commands (Options Menu)
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public async Task UserDefinedKey()
     {
         Window? owner = null;
@@ -435,7 +461,7 @@ public partial class MainWindowViewModel : ObservableObject
         StatusText = result == true ? "User-defined key set." : "Ready";
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public async Task Settings()
     {
         Window? owner = null;
@@ -451,7 +477,7 @@ public partial class MainWindowViewModel : ObservableObject
     #endregion
 
     #region Commands (Device & Operations Sidebar)
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public async Task SelectDevice()
     {
         IsDrawerOpen = false;
@@ -681,7 +707,7 @@ public partial class MainWindowViewModel : ObservableObject
         await ExecuteWritePCMAsync(WriteType.TestWrite);
     }
 
-    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
+    [RelayCommand(CanExecute = nameof(CanCancel))]
     public async Task CancelCurrent()
     {
         if (IsOperationRunning)
@@ -1055,8 +1081,12 @@ public partial class MainWindowViewModel : ObservableObject
     }
     private async Task ExecuteChangeVINAsync()
     {
+        if (IsOperationRunning) return;
+
         try
         {
+            IsOperationRunning = true;
+
             Response<uint> osidResponse = await Vehicle!.QueryOperatingSystemId(CancellationToken.None);
             if (osidResponse.Status != ResponseStatus.Success)
             {
@@ -1121,6 +1151,10 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception exception)
         {
             _logger.AddUserMessage($"VIN change failed with exception: {exception.Message}");
+        }
+        finally
+        {
+            IsOperationRunning = false;
         }
     }
     private async Task TestFileChecksumsAsync()
