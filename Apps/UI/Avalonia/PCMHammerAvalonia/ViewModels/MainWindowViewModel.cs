@@ -468,7 +468,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             owner = desktop.MainWindow;
 
-        var dialog = new SettingsWindow();
+        var dialog = new SettingsWindow(_fileDialogService, _settingsService);
 
         // Pass 'this' (the current parent window) to make it modal
         bool? result = await dialog.ShowDialog<bool?>(owner!);
@@ -743,6 +743,14 @@ public partial class MainWindowViewModel : ObservableObject
         };
         AddInitialLogMessages();
 
+        // As in WinForms, a log folder that is not set, or no longer exists, becomes Documents.
+        string logDirectory = _settingsService.Settings.LogDirectory;
+        if (string.IsNullOrWhiteSpace(logDirectory) || !Directory.Exists(logDirectory))
+        {
+            _settingsService.Settings.LogDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            _settingsService.SaveSettings();
+        }
+
         // As in WinForms, the device chosen last time is used again at every start.
         if (!string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
             _ = TrySilentDeviceConnectionAsync();
@@ -771,10 +779,10 @@ public partial class MainWindowViewModel : ObservableObject
         var tasks = new List<Task>();
 
         if (_settingsService.Settings.SaveResultsLogOnExit && SaveResultsLogCommand.CanExecute(null))
-            tasks.Add(SaveLogFileAsync("UserLog", LogText));
+            tasks.Add(SaveLogFileAsync("UserLog", LogText, silent: true));
 
         if (_settingsService.Settings.SaveDebugLogOnExit && SaveDebugLogCommand.CanExecute(null))
-            tasks.Add(SaveLogFileAsync("DebugLog", DebugLogText));
+            tasks.Add(SaveLogFileAsync("DebugLog", DebugLogText, silent: true));
 
         if (tasks.Count > 0)
         {
@@ -1506,7 +1514,7 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>
     /// Core I/O helper method to write text directly to disk asynchronously.
     /// </summary>
-    private async Task SaveLogFileAsync(string logName, string contents)
+    private async Task SaveLogFileAsync(string logName, string contents, bool silent = false)
     {
         if (string.IsNullOrWhiteSpace(contents))
         {
@@ -1519,7 +1527,8 @@ public partial class MainWindowViewModel : ObservableObject
             string defaultName = GetLogFilename(logName);
             string? destinationPath;
 
-            if (_settingsService.Settings.UseLogSaveAsDialog)
+            // Saving on exit never asks, as in WinForms: it goes to the log directory.
+            if (!silent && _settingsService.Settings.UseLogSaveAsDialog)
             {
                 // FIX: Await the file picker task
                 destinationPath = await _fileDialogService.GetLogSavePath(defaultName);
@@ -1527,9 +1536,13 @@ public partial class MainWindowViewModel : ObservableObject
             else
             {
                 string logDir = _settingsService.Settings.LogDirectory;
+                if (string.IsNullOrWhiteSpace(logDir))
+                {
+                    logDir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                }
 
                 // Guard against missing directory when saving automatically
-                if (!string.IsNullOrWhiteSpace(logDir) && !Directory.Exists(logDir))
+                if (!Directory.Exists(logDir))
                 {
                     Directory.CreateDirectory(logDir);
                 }

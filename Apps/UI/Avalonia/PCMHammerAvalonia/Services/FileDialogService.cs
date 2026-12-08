@@ -22,7 +22,7 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
         return TopLevel.GetTopLevel(MainView.Current)?.StorageProvider;
     }
 
-    public async Task<string?> OpenDirectoryDialog(string? initialDirectory = null)
+    public async Task<string?> OpenDirectoryDialog(string? initialDirectory = null, string title = "Select Folder")
     {
         var storageProvider = GetStorageProvider();
         if (storageProvider == null) return null;
@@ -35,13 +35,23 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
 
         var options = new FolderPickerOpenOptions
         {
-            Title = "Select Bin Directory",
+            Title = title,
             AllowMultiple = false,
             SuggestedStartLocation = suggestedStartLocation
         };
 
         IReadOnlyList<IStorageFolder> folders = await storageProvider.OpenFolderPickerAsync(options);
-        return folders[0].Path.LocalPath;
+        return folders.Count > 0 ? folders[0].Path.LocalPath : null;
+    }
+
+    // Where the .bin dialogs start: the Bin Directory setting, when it names a folder that exists.
+    private async Task<IStorageFolder?> GetBinDirectoryAsync(IStorageProvider storageProvider)
+    {
+        string? savedDir = settingsService.Settings.BinDirectory;
+
+        return !string.IsNullOrWhiteSpace(savedDir) && Directory.Exists(savedDir)
+            ? await storageProvider.TryGetFolderFromPathAsync(savedDir)
+            : null;
     }
 
     public async Task<string?> OpenBinFileDialog()
@@ -49,19 +59,11 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
         var storageProvider = GetStorageProvider();
         if (storageProvider == null) return null;
 
-        IStorageFolder? suggestedStartLocation = null;
-        string? savedDir = settingsService.Settings.BinDirectory;
-
-        if (!string.IsNullOrWhiteSpace(savedDir) && Directory.Exists(savedDir))
-        {
-            suggestedStartLocation = await storageProvider.TryGetFolderFromPathAsync(savedDir);
-        }
-
         var options = new FilePickerOpenOptions
         {
             Title = "Select PCM Binary File",
             AllowMultiple = false,
-            SuggestedStartLocation = suggestedStartLocation,
+            SuggestedStartLocation = await GetBinDirectoryAsync(storageProvider),
             FileTypeFilter = new[]
             {
                 new FilePickerFileType("Binary Files (*.bin)") { Patterns = ["*.bin"] },
@@ -99,6 +101,7 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
             Title = "Save PCM Binary Content",
             DefaultExtension = "bin",
             SuggestedFileName = "PCM_Read.bin",
+            SuggestedStartLocation = await GetBinDirectoryAsync(storageProvider),
             FileTypeChoices = [
                 new FilePickerFileType("Binary Files (*.bin)") { Patterns = ["*.bin"] },
                 FilePickerFileTypes.All
@@ -121,6 +124,7 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
             Title = "Save PCM Binary Content",
             DefaultExtension = "bin",
             SuggestedFileName = suggestedFileName,
+            SuggestedStartLocation = await GetBinDirectoryAsync(storageProvider),
             FileTypeChoices = [
                 new FilePickerFileType("Binary Files (*.bin)") { Patterns = ["*.bin"] },
                 FilePickerFileTypes.All

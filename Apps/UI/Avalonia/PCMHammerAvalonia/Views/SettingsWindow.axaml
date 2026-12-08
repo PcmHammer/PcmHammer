@@ -23,8 +23,7 @@
                         <StackPanel>
                             <TextBlock Text="{TemplateBinding Header}" 
                                        FontWeight="Bold" 
-                                       Margin="0,0,0,8" 
-                                       Foreground="{DynamicResource SystemControlHighlightAccentBrush}"/>
+                                       Margin="0,0,0,8"/>
                             <ContentPresenter Content="{TemplateBinding Content}"/>
                         </StackPanel>
                     </Border>
@@ -56,9 +55,8 @@
                            Opacity="0.5" 
                            Text="Show a dialog to select the log file location when saving logs."/>
                 
-                <!-- Avalonia native boolean negation replaces ConverterParameter=Inverse -->
+                <!-- Always shown: the logs saved on exit go here even with the SaveAs dialog on -->
                 <Grid ColumnDefinitions="Auto, *" 
-                      IsVisible="{Binding !UseLogSaveAsDialog}" 
                       Margin="0,4">
                     <Button Content="Log Directory" 
                             Margin="5,0" 
@@ -68,13 +66,13 @@
                              Text="{Binding LogDirectory}"/>
                 </Grid>
 
-                <CheckBox Content="Save results log on application exit" 
+                <CheckBox Content="Save results log on application exit (always silent)" 
                           IsChecked="{Binding SaveResultsLogOnExit}"/>
                 <TextBlock FontStyle="Oblique" 
                            Opacity="0.5" 
                            Text="Automatically save the results log on application exit."/>
                 
-                <CheckBox Content="Save debug log on application exit" 
+                <CheckBox Content="Save debug log on application exit (always silent)" 
                           IsChecked="{Binding SaveDebugLogOnExit}"/>
                 <TextBlock FontStyle="Oblique" 
                            Opacity="0.5" 

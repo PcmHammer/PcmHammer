@@ -33,9 +33,9 @@ namespace PCMHammerAvalonia.ViewModels
 
         #region Commands
         [RelayCommand]
-        public void SelectBinDirectory()
+        public async Task SelectBinDirectory()
         {
-            string? selectedDirectory = _fileDialogService.OpenDirectoryDialog(BinDirectory).Result;
+            string? selectedDirectory = await _fileDialogService.OpenDirectoryDialog(BinDirectory, "Select Bin Directory");
 
             if (string.IsNullOrWhiteSpace(selectedDirectory))
                 return;
@@ -44,9 +44,9 @@ namespace PCMHammerAvalonia.ViewModels
         }
 
         [RelayCommand]
-        public void SelectLogDirectory()
+        public async Task SelectLogDirectory()
         {
-            string? selectedDirectory = _fileDialogService.OpenDirectoryDialog(LogDirectory).Result;
+            string? selectedDirectory = await _fileDialogService.OpenDirectoryDialog(LogDirectory, "Select Log Directory");
 
             if (string.IsNullOrWhiteSpace(selectedDirectory))
                 return;
@@ -75,6 +75,13 @@ namespace PCMHammerAvalonia.ViewModels
 
         public void InitializeSettings()
         {
+            // As in WinForms, an unset log directory becomes the Documents folder.
+            if (string.IsNullOrWhiteSpace(_settingsService.Settings.LogDirectory))
+            {
+                _settingsService.Settings.LogDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                _settingsService.SaveSettings();
+            }
+
             BinDirectory = _settingsService.Settings.BinDirectory;
             LogDirectory = _settingsService.Settings.LogDirectory;
             UseLogSaveAsDialog = _settingsService.Settings.UseLogSaveAsDialog;
