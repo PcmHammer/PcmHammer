@@ -38,6 +38,10 @@
                     <MenuItem Header="_Test File Checksums..." Command="{Binding TestFileChecksumsCommand}"/>
                     <MenuItem Header="Brute Force _Unlock..." Command="{Binding BruteForceUnlockCommand}" />
                     <Separator Height="2"/>
+                    <MenuItem Header="PC_M Recovery">
+                        <MenuItem Header="_Read..." Command="{Binding RecoveryReadCommand}" />
+                        <MenuItem Header="_Write..." Command="{Binding RecoveryWriteCommand}" />
+                    </MenuItem>
                     <MenuItem Header="_Halt Running Kernel" Command="{Binding HaltRunningKernelCommand}" />
                     <MenuItem Header="Cl_ear Trouble Codes" Command="{Binding ClearTroubleCodesCommand}" />
                     <Separator Height="2"/>

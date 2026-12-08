@@ -61,6 +61,8 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelCurrentCommand))]
     [NotifyCanExecuteChangedFor(nameof(UserDefinedKeyCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RecoveryReadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial Device? SelectedDevice { get; set; }
 
     [ObservableProperty]
@@ -122,6 +124,8 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(ReadPropertiesCommand))]
     [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
     [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RecoveryReadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
 
     #endregion
