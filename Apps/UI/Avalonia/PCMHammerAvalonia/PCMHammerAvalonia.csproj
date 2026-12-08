@@ -15,6 +15,9 @@
 
 	<ItemGroup>
 		<AvaloniaResource Include="Assets\**" />
+		<!-- The same Help and Credits pages as WinForms; Help carries the kernel licence notice. -->
+		<AvaloniaResource Include="..\..\Shared\help.html" Link="help.html" />
+		<AvaloniaResource Include="..\..\Shared\credits.html" Link="credits.html" />
 	</ItemGroup>
 
 	<!-- Shared custom title-bar window (ChromeWindow), used by both PcmHammer and PcmLogger so the two
