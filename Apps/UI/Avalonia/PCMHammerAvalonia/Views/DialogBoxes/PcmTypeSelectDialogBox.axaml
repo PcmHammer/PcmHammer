@@ -20,11 +20,16 @@
           ColumnDefinitions="Auto,Auto" 
           RowDefinitions="Auto,Auto,Auto">
 
-        <Label Content="PCM Type:" 
+        <TextBlock Grid.ColumnSpan="2"
+                   Margin="0,0,0,8"
+                   Text="{Binding Prompt}"
+                   IsVisible="{Binding HasPrompt}"/>
+
+        <Label Grid.Row="1" Content="PCM Type:" 
                VerticalAlignment="Center" 
                Target="{Binding #PCMTypeComboBox}"/>
         
-        <ComboBox x:Name="PCMTypeComboBox" 
+        <ComboBox x:Name="PCMTypeComboBox" Grid.Row="1" 
                   Grid.Column="1" 
                   Margin="10,5" 
                   ItemsSource="{Binding PCMTypes}" 
