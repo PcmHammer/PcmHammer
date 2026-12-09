@@ -18,9 +18,6 @@ namespace PCMHammerAvalonia.ViewModels
         public partial string LogDirectory { get; set; } = string.Empty;
 
         [ObservableProperty]
-        public partial bool RetainDeviceConfigurationOnExit { get; set; }
-
-        [ObservableProperty]
         public partial bool UseLogSaveAsDialog { get; set; }
 
         [ObservableProperty]
@@ -80,7 +77,6 @@ namespace PCMHammerAvalonia.ViewModels
         {
             BinDirectory = _settingsService.Settings.BinDirectory;
             LogDirectory = _settingsService.Settings.LogDirectory;
-            RetainDeviceConfigurationOnExit = _settingsService.Settings.RetainDeviceConfigurationOnExit;
             UseLogSaveAsDialog = _settingsService.Settings.UseLogSaveAsDialog;
             SaveResultsLogOnExit = _settingsService.Settings.SaveResultsLogOnExit;
             SaveDebugLogOnExit = _settingsService.Settings.SaveDebugLogOnExit;
@@ -90,7 +86,6 @@ namespace PCMHammerAvalonia.ViewModels
         {
             _settingsService.Settings.BinDirectory = BinDirectory; 
             _settingsService.Settings.LogDirectory = LogDirectory;
-            _settingsService.Settings.RetainDeviceConfigurationOnExit = RetainDeviceConfigurationOnExit;
             _settingsService.Settings.UseLogSaveAsDialog = UseLogSaveAsDialog;
             _settingsService.Settings.SaveResultsLogOnExit = SaveResultsLogOnExit;
             _settingsService.Settings.SaveDebugLogOnExit = SaveDebugLogOnExit;

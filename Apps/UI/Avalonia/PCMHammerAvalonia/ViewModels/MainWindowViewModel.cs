@@ -743,13 +743,8 @@ public partial class MainWindowViewModel : ObservableObject
         };
         AddInitialLogMessages();
 
-        // Load up saved device and vehicle information from the settings file if configured to do so
-
-        // Read properties exactly as before:
-        bool retainConfigOnExit = _settingsService.Settings.RetainDeviceConfigurationOnExit;
-        string savedType = _settingsService.Settings.SavedDeviceType;
-
-        if (retainConfigOnExit && !string.IsNullOrEmpty(savedType))
+        // As in WinForms, the device chosen last time is used again at every start.
+        if (!string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
             _ = TrySilentDeviceConnectionAsync();
     }
 
@@ -1216,8 +1211,7 @@ public partial class MainWindowViewModel : ObservableObject
     private async Task<bool> TrySilentDeviceConnectionAsync()
     {
         // Double check safety guards
-        if (!_settingsService.Settings.RetainDeviceConfigurationOnExit ||
-            string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
+        if (string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
         {
             return false;
         }

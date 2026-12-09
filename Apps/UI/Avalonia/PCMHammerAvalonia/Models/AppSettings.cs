@@ -2,7 +2,6 @@
 
 public class AppSettings
 {
-    public bool RetainDeviceConfigurationOnExit { get; set; } = false;
     public string SavedDeviceType { get; set; } = string.Empty;
     public bool SaveResultsLogOnExit { get; set; } = false;
     public bool SaveDebugLogOnExit { get; set; } = false;
