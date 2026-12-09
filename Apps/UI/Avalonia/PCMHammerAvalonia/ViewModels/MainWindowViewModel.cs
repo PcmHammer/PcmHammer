@@ -1266,35 +1266,8 @@ public partial class MainWindowViewModel : ObservableObject
         if (Vehicle == null || PcmFlasher == null || IsOperationRunning)
             return;
 
-#if ANDROID
-        // Single-view: no Window to own the "powered 10s?" DelayDialog, so show the same warning as a
-        // ContentDialog confirm on the view's TopLevel instead.
-        bool proceed = await ConfirmFlashDelayAndroidAsync();
-        if (!proceed)
-        {
-            _logger.AddUserMessage("Flash operation canceled by user.");
-            StatusText = "Ready";
-            return;
-        }
-#else
-        Window? owner = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
-        if (owner == null)
-        {
-            _logger.AddUserMessage("Write error: Unable to locate main window host.");
-            return;
-        }
-
-        var dialog = new DelayDialogBox();
-        bool? result = await dialog.ShowDialog<bool?>(owner);
-
-        if (result != true)
-        {
-            _logger.AddUserMessage("Flash operation canceled by user.");
-            StatusText = "Ready";
-            return;
-        }
-#endif
-
+        // As in WinForms, there is no "powered for 10 seconds?" question before a write: it goes straight to
+        // choosing the file. (The automatic wait for the PCM to be ready, below, is separate.)
         // FIX 1: Await the file dialog picker
         string? selectedFilePath = await _fileDialogService.OpenBinFileDialog();
 
@@ -1467,30 +1440,6 @@ public partial class MainWindowViewModel : ObservableObject
                 pickerViewModel.SelectedPCMType,
                 pickerViewModel.SuppressOSIDWarning);
         }
-    }
-
-    // The "has the PCM been powered on for 10 seconds?" safety confirm, shown as a ContentDialog on
-    // single-view (Android) where the DelayDialog Window cannot be owned. Returns true to proceed.
-    private static async Task<bool> ConfirmFlashDelayAndroidAsync()
-    {
-        var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
-        {
-            Title = "Ready to flash?",
-            Content =
-                "Has the PCM been powered on for at least 10 seconds?\n\n" +
-                "If not, please wait for it to initialize before continuing. If you skip this step, the " +
-                "write process may be interrupted, and there's a good chance you will need to temporarily " +
-                "remove the PCM's fuse to get it working properly again.",
-            PrimaryButtonText = "Continue",
-            CloseButtonText = "Cancel",
-        };
-
-        TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
-        FluentAvalonia.UI.Controls.FAContentDialogResult result = topLevel != null
-            ? await dialog.ShowAsync(topLevel)
-            : await dialog.ShowAsync();
-
-        return result == FluentAvalonia.UI.Controls.FAContentDialogResult.Primary;
     }
 #endif
     #endregion
