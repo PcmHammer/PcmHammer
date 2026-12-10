@@ -141,8 +141,19 @@ public class MainWindowLogger : ILogger, IDisposable
 
     public void StatusUpdateKbps(string Kbps)
     {
-        if (double.TryParse(Kbps.Replace(" Kb/s", "").Replace("kbps", ""), out double result))
-            Dispatcher.UIThread.Post(() => _viewModel.TransferRate = result);
+        // The library sends the rate as text like "12.34 Kbps", or an empty string when there is no rate
+        // yet. Take the number before the unit, and show 0 for an empty one, as WinForms clears its label.
+        double result = 0;
+        if (!string.IsNullOrWhiteSpace(Kbps))
+        {
+            string number = Kbps.Trim().Split(' ')[0];
+            if (!double.TryParse(number, out result))
+            {
+                return;
+            }
+        }
+
+        Dispatcher.UIThread.Post(() => _viewModel.TransferRate = result);
     }
 
     public void StatusUpdateReset()
