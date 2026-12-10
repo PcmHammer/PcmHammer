@@ -36,13 +36,19 @@ public class MainWindowLogger : ILogger, IDisposable
     // Fast, non-blocking enqueue
     public void AddUserMessage(string message)
     {
-        _userMessageQueue.Enqueue($"[{DateTime.Now:HH:mm:ss}] {message}");
+        // As in WinForms: a multi-line message logs as one tidy line, both logs stamp milliseconds, and
+        // user messages go to the debug log too, so the debug log has everything.
+        message = message.Replace("\r\n", " ").Replace("\r", " ").Replace("\n", " ");
+
+        string line = $"[{DateTime.Now:HH:mm:ss.fff}]  {message}";
+        _userMessageQueue.Enqueue(line);
+        _debugMessageQueue.Enqueue(line);
         ScheduleFlush();
     }
 
     public void AddDebugMessage(string message)
     {
-        _debugMessageQueue.Enqueue($"[{DateTime.Now:HH:mm:ss.fff}] {message}");
+        _debugMessageQueue.Enqueue($"[{DateTime.Now:HH:mm:ss.fff}]  {message}");
         ScheduleFlush();
     }
 
