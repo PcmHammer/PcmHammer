@@ -16,10 +16,7 @@ namespace PCMHammerAvalonia.Services
         // Message first, then title: the order PcmLibrary passes them in (and the WinForms app's prompt takes them).
         public static async Task<bool> PromptForYesNo(string message, string title)
         {
-            bool userResult = false;
-            var result = await MessageBox.ShowAsync(message, title, MessageBoxButton.YesNo);
-            userResult = (result == MessageBoxResult.Yes);
-            return userResult;
+            return await AlertPopup.AskYesNoAsync(message, title);
         }
 
         // Asked when the finished read could not be saved. Null (cancelled) gives the file up.
