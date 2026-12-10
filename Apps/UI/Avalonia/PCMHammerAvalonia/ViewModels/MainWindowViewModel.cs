@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PcmHacking;
 using PCMHammerAvalonia.Helpers;
+using PCMHammerAvalonia.Models;
 using PCMHammerAvalonia.Services;
 using PCMHammerAvalonia.Views;
 using PCMHammerAvalonia.Views.DialogBoxes;
@@ -535,6 +536,16 @@ public partial class MainWindowViewModel : ObservableObject
     public async Task SelectDevice()
     {
         IsDrawerOpen = false;
+
+        // Releasing the interface in the middle of an operation would cut it off.
+        if (IsOperationRunning)
+            return;
+
+        // As in WinForms, free the port before the picker so that its Test and OK can open it.
+        bool hadDevice = Vehicle != null;
+        bool enable4x = Vehicle?.Enable4xReadWrite ?? false;
+        ReleaseVehicle();
+
         try
         {
 #if ANDROID
@@ -580,6 +591,14 @@ public partial class MainWindowViewModel : ObservableObject
         {
             _logger.AddDebugMessage($"SelectDevice failed: {ex}");
             StatusText = $"Error selecting device: {ex.Message}";
+        }
+        finally
+        {
+            // Closing the picker without choosing must not leave the user disconnected.
+            if (hadDevice && Vehicle == null)
+            {
+                await ReconnectSavedDeviceAsync(enable4x);
+            }
         }
     }
 
@@ -630,9 +649,12 @@ public partial class MainWindowViewModel : ObservableObject
 #endif
 
     [RelayCommand(CanExecute = nameof(CanReInitialize))]
-    public void ReInitializeDevice()
+    public async Task ReInitializeDevice()
     {
-        if (SelectedDevice == null)
+        if (IsOperationRunning)
+            return;
+
+        if (SelectedDevice == null || Vehicle == null)
         {
             _logger.AddUserMessage("Cannot re-initialize: No device has been selected yet.");
             return;
@@ -641,8 +663,7 @@ public partial class MainWindowViewModel : ObservableObject
         StatusText = "Re-initializing device communication...";
         _logger.AddDebugMessage(message: $"Re-initializing link to: {SelectedDevice.GetDeviceType()}");
 
-        // Reuse the exact same connection architecture silently
-        InitializeDeviceAndVehicle(SelectedDevice, Vehicle!.Enable4xReadWrite);
+        await ConnectCurrentDeviceAsync();
 
         StatusText = "Ready";
     }
@@ -1507,6 +1528,94 @@ public partial class MainWindowViewModel : ObservableObject
     #endregion
 
     #region Private Helpers
+    /// <summary>
+    /// Disconnect and free the serial or J2534 port. Vehicle.Dispose only disposes the device once
+    /// ShutdownSignalSource has been cancelled, as WinForms does.
+    /// </summary>
+    private void ReleaseVehicle()
+    {
+        if (Vehicle == null) return;
+
+        try
+        {
+            Vehicle.ShutdownSignalSource.Cancel();
+            Vehicle.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.AddDebugMessage($"Error while releasing the device: {ex}");
+        }
+
+        Vehicle = null;
+        PcmFlasher = null;
+        PcmReader = null;
+        SelectedDevice = null;
+        OnPropertyChanged(nameof(IsUserDefinedKeySet));
+    }
+
+    // Open the current device again. A device that cannot be opened is released, as in WinForms.
+    private async Task ConnectCurrentDeviceAsync()
+    {
+        if (Vehicle == null) return;
+
+        string description = Vehicle.DeviceDescription;
+        bool connected = false;
+        IsOperationRunning = true;
+        try
+        {
+            Task<bool> reset = Vehicle.ResetConnection();
+            if (!await reset.AwaitWithTimeout(TimeSpan.FromSeconds(5)))
+            {
+                _logger.AddUserMessage($"Unable to connect to {description}: the device did not answer.");
+            }
+            else if (!(connected = await reset))
+            {
+                _logger.AddUserMessage($"Unable to initialize {description}");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.AddUserMessage($"Unable to connect to {description}: {ex.Message}");
+            _logger.AddDebugMessage(ex.ToString());
+        }
+        finally
+        {
+            IsOperationRunning = false;
+        }
+
+        if (!connected)
+        {
+            ReleaseVehicle();
+        }
+    }
+
+    // The device in use is the one the picker saved, so it can be created again from the settings.
+    private async Task ReconnectSavedDeviceAsync(bool enable4x)
+    {
+        AppSettings saved = _settingsService.Settings;
+        Device? device = null;
+
+        if (saved.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategorySerial)
+        {
+            device = DeviceFactory.CreateSerialDevice(saved.SavedSerialPort, saved.SavedSerialDevice, _logger);
+        }
+#if !LINUX_CLI && !ANDROID
+        else if (saved.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategoryJ2534)
+        {
+            device = DeviceFactory.CreateJ2534Device(saved.SavedJ2534Device, _logger);
+        }
+#endif
+
+        if (device == null)
+        {
+            _logger.AddUserMessage("The previous device could not be reconnected. Use Select Device.");
+            return;
+        }
+
+        InitializeDeviceAndVehicle(device, enable4x);
+        await ConnectCurrentDeviceAsync();
+    }
+
     /// <summary>
     /// The core factory mechanism for establishing the bus topology.
     /// </summary>
