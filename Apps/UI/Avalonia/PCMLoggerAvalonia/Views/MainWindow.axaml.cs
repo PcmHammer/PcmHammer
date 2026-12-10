@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using PCMLoggerAvalonia.ViewModels;
 using Button = Avalonia.Controls.Button;
@@ -30,6 +33,12 @@ public partial class MainWindow : Window
     // recording, the data is still there. Offer it back at start-up; nothing is deleted without being asked.
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
+        // Alt-key shortcuts are ignored while no control in the window has the keyboard focus, which is how a
+        // window starts, so give the first tab header the focus once the window is laid out.
+        Dispatcher.UIThread.Post(
+            () => this.GetVisualDescendants().OfType<TabItem>().FirstOrDefault()?.Focus(),
+            DispatcherPriority.Loaded);
+
         if (this.DataContext is not MainWindowViewModel vm)
         {
             return;

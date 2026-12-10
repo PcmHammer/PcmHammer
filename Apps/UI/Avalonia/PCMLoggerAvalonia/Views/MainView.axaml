@@ -9,6 +9,18 @@
              x:DataType="vm:MainWindowViewModel">
 
     <UserControl.Styles>
+        <!-- The access-key underscores in button and check box text must not reach screen readers ("_Connect") -->
+        <Style Selector="Button">
+            <Setter Property="AutomationProperties.Name" Value="{Binding $self.Content, Converter={x:Static ctrl:AccessKey.Plain}}"/>
+        </Style>
+        <!-- A CheckBox's text does not read "_" as an access key unless its presenter is told to -->
+        <Style Selector="CheckBox /template/ ContentPresenter">
+            <Setter Property="RecognizesAccessKey" Value="True"/>
+        </Style>
+        <Style Selector="CheckBox">
+            <Setter Property="AutomationProperties.Name" Value="{Binding $self.Content, Converter={x:Static ctrl:AccessKey.Plain}}"/>
+        </Style>
+
         <!-- Alternate-row shading for the live-value tables: a translucent gray reads in light and dark -->
         <Style Selector="Border.readingRow.alt">
             <Setter Property="Background" Value="#1F808080"/>
@@ -28,11 +40,11 @@
         <!-- Session toolbar (always visible, like the WinForms top strip). A WrapPanel, not a horizontal StackPanel:
              in a narrow window four buttons are wider than the window and a StackPanel clips the last one. -->
         <WrapPanel Grid.Row="0" Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
-            <Button Content="{Binding ConnectButtonText}" Command="{Binding ToggleConnectionCommand}" MinWidth="90"/>
-            <Button Content="{Binding StartStopButtonText}" Command="{Binding ToggleLoggingCommand}" MinWidth="110"/>
-            <Button Content="{Binding RecordButtonText}" Command="{Binding ToggleRecordingCommand}"
+            <Button Content="{Binding ConnectButtonText, Converter={x:Static ctrl:AccessKey.Converter}, ConverterParameter=c}" Command="{Binding ToggleConnectionCommand}" MinWidth="90"/>
+            <Button Content="{Binding StartStopButtonText, Converter={x:Static ctrl:AccessKey.Converter}, ConverterParameter=l}" Command="{Binding ToggleLoggingCommand}" MinWidth="110"/>
+            <Button Content="{Binding RecordButtonText, Converter={x:Static ctrl:AccessKey.Converter}, ConverterParameter=r}" Command="{Binding ToggleRecordingCommand}"
                     IsEnabled="{Binding CanRecordManually}" MinWidth="110"/>
-            <Button Content="Save Log" Command="{Binding SaveLogCommand}"
+            <Button Content="Sa_ve Log" Command="{Binding SaveLogCommand}"
                     IsEnabled="{Binding HasUnsavedRecording}" MinWidth="90"
                     ToolTip.Tip="Keep the last recording: choose where to save it" ToolTip.ShowOnDisabled="True"/>
         </WrapPanel>
@@ -62,7 +74,7 @@
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Devices" FontWeight="SemiBold"/>
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <Button Content="Select OBD2 Device…" Click="SelectDevice_Click" MinWidth="170"/>
+                                    <Button Content="_Select OBD2 Device…" Click="SelectDevice_Click" MinWidth="170"/>
                                     <TextBlock Text="{Binding DeviceSummary}" VerticalAlignment="Center"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                 </StackPanel>
@@ -71,7 +83,7 @@
                                      Shown while "Auxiliary bus" is ticked under View; desktop only. -->
                                 <StackPanel Spacing="6" Margin="0,6,0,0" IsVisible="{Binding ShowAuxiliaryBus}">
                                     <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <Button Content="Select Auxiliary Device…" Click="SelectAuxiliaryDevice_Click" MinWidth="170"/>
+                                        <Button Content="Select _Auxiliary Device…" Click="SelectAuxiliaryDevice_Click" MinWidth="170"/>
                                         <TextBlock Text="{Binding AuxiliarySummary}" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                     </StackPanel>
@@ -87,12 +99,12 @@
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Paths" FontWeight="SemiBold"/>
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <Button Content="Set Log Folder…" Command="{Binding SetLogFolderCommand}" MinWidth="130"/>
+                                    <Button Content="Set Log _Folder…" Command="{Binding SetLogFolderCommand}" MinWidth="130"/>
                                     <TextBlock Text="{Binding LogFolder}" VerticalAlignment="Center"
                                                TextTrimming="CharacterEllipsis"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                 </StackPanel>
-                                <Button Content="Open Log Folder" Command="{Binding OpenLogFolderCommand}"
+                                <Button Content="_Open Log Folder" Command="{Binding OpenLogFolderCommand}"
                                         MinWidth="130" HorizontalAlignment="Left"/>
                             </StackPanel>
                         </Border>
@@ -103,18 +115,18 @@
                             <StackPanel Spacing="8">
                                 <TextBlock Text="View" FontWeight="SemiBold"/>
                                 <WrapPanel>
-                                    <CheckBox Content="Debug" IsChecked="{Binding ShowDebug}" Margin="0,0,18,0"/>
-                                    <CheckBox Content="Dashboard" IsChecked="{Binding ShowDashboard}" Margin="0,0,18,0"/>
-                                    <CheckBox Content="Monitors" IsChecked="{Binding ShowMonitors}" Margin="0,0,18,0"/>
-                                    <CheckBox Content="PIDs" IsChecked="{Binding ShowPids}" Margin="0,0,18,0"/>
-                                    <CheckBox Content="Zoom" IsChecked="{Binding ShowZoom}" Margin="0,0,18,0"
+                                    <CheckBox Content="_Debug" IsChecked="{Binding ShowDebug}" Margin="0,0,18,0"/>
+                                    <CheckBox Content="Dash_board" IsChecked="{Binding ShowDashboard}" Margin="0,0,18,0"/>
+                                    <CheckBox Content="_Monitors" IsChecked="{Binding ShowMonitors}" Margin="0,0,18,0"/>
+                                    <CheckBox Content="_PIDs" IsChecked="{Binding ShowPids}" Margin="0,0,18,0"/>
+                                    <CheckBox Content="_Zoom" IsChecked="{Binding ShowZoom}" Margin="0,0,18,0"
                                               ToolTip.Tip="Big readout of the parameters flagged Zoom on the Parameters tab"/>
                                 </WrapPanel>
                                 <!-- Off by default: almost nobody has an auxiliary bus. Ticking it also turns the bus on. -->
                                 <CheckBox IsChecked="{Binding AuxiliaryBusEnabled}"
                                           IsVisible="{Binding AuxiliaryBusSupported}"
                                           AutomationProperties.Name="Auxiliary bus (CAN sensors on a separate interface)">
-                                    <TextBlock Text="Auxiliary bus (CAN sensors on a separate interface)" TextWrapping="Wrap"/>
+                                    <AccessText Text="A_uxiliary bus (CAN sensors on a separate interface)" TextWrapping="Wrap"/>
                                 </CheckBox>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock Text="Theme" VerticalAlignment="Center"/>
@@ -129,7 +141,7 @@
                                 BorderThickness="1" CornerRadius="6" Padding="10">
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Options" FontWeight="SemiBold"/>
-                                <CheckBox Content="Auto start logging" IsChecked="{Binding AutoStartLogging}"/>
+                                <CheckBox Content="Auto s_tart logging" IsChecked="{Binding AutoStartLogging}"/>
 
                                 <!-- Record by itself while a condition holds (the Uno logger's auto-save). -->
                                 <TextBlock Text="Auto-save: record only while" Margin="0,6,0,0"
@@ -157,12 +169,12 @@
             <TabItem Header="Parameters">
                 <Grid RowDefinitions="Auto,Auto,*">
                     <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*" Margin="0,0,0,6">
-                        <Button Grid.Column="0" Content="New Profile" Command="{Binding NewProfileCommand}" Margin="0,0,6,0"/>
-                        <Button Grid.Column="1" Content="Open Profile" Command="{Binding OpenProfileCommand}" Margin="0,0,6,0"/>
-                        <Button Grid.Column="2" Content="Save Profile" Command="{Binding SaveProfileCommand}" Margin="0,0,6,0"/>
-                        <Button Grid.Column="3" Content="Save As…" Command="{Binding SaveProfileAsCommand}" Margin="0,0,6,0"/>
+                        <Button Grid.Column="0" Content="_New Profile" Command="{Binding NewProfileCommand}" Margin="0,0,6,0"/>
+                        <Button Grid.Column="1" Content="_Open Profile" Command="{Binding OpenProfileCommand}" Margin="0,0,6,0"/>
+                        <Button Grid.Column="2" Content="_Save Profile" Command="{Binding SaveProfileCommand}" Margin="0,0,6,0"/>
+                        <Button Grid.Column="3" Content="Save _As…" Command="{Binding SaveProfileAsCommand}" Margin="0,0,6,0"/>
                         <!-- Recently opened or saved profiles, newest first. -->
-                        <DropDownButton Grid.Column="4" x:Name="RecentProfilesButton" Content="Recent" Margin="0,0,10,0">
+                        <DropDownButton Grid.Column="4" x:Name="RecentProfilesButton" Content="R_ecent" Margin="0,0,10,0">
                             <DropDownButton.Flyout>
                                 <Flyout Placement="BottomEdgeAlignedLeft">
                                     <ListBox x:Name="RecentProfilesList" ItemsSource="{Binding RecentProfiles}"
@@ -317,7 +329,7 @@
             <TabItem Header="Dashboard" IsVisible="{Binding ShowDashboard}">
                 <Grid RowDefinitions="Auto,Auto,*">
                     <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
-                        <Button Content="Add Gauge…" Click="AddGauge_Click"/>
+                        <Button Content="Add _Gauge…" Click="AddGauge_Click"/>
                         <!-- The saved dashboards, one click away; "Load from file…" still opens the file picker -->
                         <DropDownButton x:Name="DashboardButton" Content="{Binding DashboardButtonText}">
                             <DropDownButton.Flyout>
@@ -334,7 +346,7 @@
                                 </Flyout>
                             </DropDownButton.Flyout>
                         </DropDownButton>
-                        <Button Content="Save…" Command="{Binding SaveDashboardCommand}"
+                        <Button Content="_Save…" Command="{Binding SaveDashboardCommand}"
                                 ToolTip.Tip="Save this dashboard under a name"/>
                         <TextBlock Text="Double-click to edit · drag to move · right-click to remove"
                                    VerticalAlignment="Center" FontSize="11" Opacity="0.6" Margin="6,0,0,0"/>
@@ -396,10 +408,10 @@
                          hid the Traces button, the only touch way to bring a hidden trace back. -->
                     <WrapPanel Grid.Row="0" Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" Margin="0,0,0,6">
                         <ComboBox ItemsSource="{Binding Monitors}" SelectedItem="{Binding SelectedMonitor}" MinWidth="140"/>
-                        <Button Content="Clear Log" Command="{Binding ClearLogCommand}"/>
-                        <Button Content="Load Log…" Command="{Binding LoadLogCommand}"/>
+                        <Button Content="Cl_ear Log" Command="{Binding ClearLogCommand}"/>
+                        <Button Content="Lo_ad Log…" Command="{Binding LoadLogCommand}"/>
                         <Button Content="{Binding PauseButtonText}" Command="{Binding ToggleMonitorPauseCommand}" MinWidth="78"/>
-                        <Button Content="Traces ▾">
+                        <Button Content="_Traces ▾">
                             <Button.Flyout>
                                 <Flyout>
                                     <ItemsControl ItemsSource="{Binding SelectedMonitor.Series}">
@@ -492,9 +504,9 @@
             <TabItem Header="Trouble Codes">
                 <Grid RowDefinitions="Auto,Auto,*">
                     <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
-                        <Button Content="Read Codes" Command="{Binding ReadCodesCommand}"
+                        <Button Content="Rea_d Codes" Command="{Binding ReadCodesCommand}"
                                 IsEnabled="{Binding CanReadCodes}" MinWidth="100"/>
-                        <Button Content="Clear Codes…" Click="ClearCodes_Click"
+                        <Button Content="Cl_ear Codes…" Click="ClearCodes_Click"
                                 IsEnabled="{Binding CanClearCodes}" MinWidth="100"/>
                         <TextBlock Text="{Binding TroubleCodeStatus}" VerticalAlignment="Center" Margin="8,0,0,0"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
