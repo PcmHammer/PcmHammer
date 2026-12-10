@@ -10,6 +10,8 @@ namespace PCMHammerAvalonia.ViewModels
     {
         public ObservableCollection<WriteType> WriteTypes { get; }
         public ObservableCollection<PcmType> PCMTypes { get; }
+        public string DetectionMessage { get; }
+        public bool CanWrite { get; }
 
         #region Properties
         [ObservableProperty]
@@ -34,11 +36,20 @@ namespace PCMHammerAvalonia.ViewModels
         public void AcceptAndCloseCommand() => RequestAcceptandClose?.Invoke();
 
         // Constructor
-        public WriteTypeViewModel()
+        public WriteTypeViewModel(OSIDInfo? detected = null, WriteType requested = WriteType.Calibration)
         {
-            WriteTypes = [WriteType.Full, WriteType.OsPlusCalibrationPlusBoot, WriteType.Parameters];
+            // What to offer and preselect comes from the shared rules the WinForms dialog uses.
+            OperationOptions options = OperationOptions.For(detected);
+            WriteTypes = [.. options.WriteTypes];
+            DetectionMessage = options.DetectionMessage;
+            CanWrite = options.CanWrite;
+            SelectedWriteType = options.PreferredWriteType(requested);
 
-            PCMTypes = [.. Enum.GetValues<PcmType>()];
+            // Undefined is shown as "Auto (Query OSID)".
+            PCMTypes = [PcmType.Undefined, .. OperationOptions.SelectablePcmTypes()];
+            SelectedPCMType = detected is { IsSupported: true } && PCMTypes.Contains(detected.HardwareType)
+                ? detected.HardwareType
+                : PcmType.Undefined;
         }
     }
 }
