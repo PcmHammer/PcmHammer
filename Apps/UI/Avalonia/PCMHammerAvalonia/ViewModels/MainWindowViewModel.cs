@@ -985,12 +985,15 @@ public partial class MainWindowViewModel : ObservableObject
 
             StatusText = "Reading PCM Contents...";
 
-            // Await the async reader directly without wrapping in Task.Run
-            success = await PcmReader!.ReadPcmAsync(
+            // On a worker thread: J2534 reads block, and on the UI thread they froze the window for
+            // the whole read. The reader's prompts come back to the UI thread themselves.
+            PcmReader reader = PcmReader!;
+            CancellationToken token = _cancellationTokenSource.Token;
+            success = await Task.Run(() => reader.ReadPcmAsync(
                 path,
                 useAutoPcmType,
                 selectedPcmType,
-                _cancellationTokenSource.Token);
+                token));
 
             StatusText = success ? "Read Completed Successfully!" : "Read Failed.";
             if (success) RememberConnectionVerified();
@@ -1133,13 +1136,16 @@ public partial class MainWindowViewModel : ObservableObject
 
             PcmType forcedPcmType = useAutoPcmType ? PcmType.Undefined : selectedPcmType;
 
-            bool success = await PcmFlasher.WritePcmAsync(
+            // On a worker thread, as for a read: the device calls block.
+            PcmFlasher flasher = PcmFlasher;
+            CancellationToken token = _cancellationTokenSource.Token;
+            bool success = await Task.Run(() => flasher.WritePcmAsync(
                 WriteType.Compare,
                 selectedFilePath,
                 useAutoPcmType,
                 forcedPcmType,
                 suppressOSIDWarning: false,
-                _cancellationTokenSource.Token);
+                token));
 
             StatusText = success ? "Comparison Complete!" : "Comparison Found Differences or Failed.";
             if (success) RememberConnectionVerified();
@@ -1395,14 +1401,17 @@ public partial class MainWindowViewModel : ObservableObject
 
             bool useAuto = pcmType == PcmType.Undefined;
 
-            // FIX 2: Await WritePcmAsync directly without Task.Run wrapping
-            bool success = await PcmFlasher.WritePcmAsync(
+            // On a worker thread, as for a read: the device calls block. The write's questions come
+            // back to the UI thread themselves.
+            PcmFlasher flasher = PcmFlasher;
+            CancellationToken token = _cancellationTokenSource.Token;
+            bool success = await Task.Run(() => flasher.WritePcmAsync(
                 writeType,
                 selectedFilePath,
                 useAutoPcmType: useAuto,
                 selectedPcmType: pcmType,
-                cancellationToken: _cancellationTokenSource.Token,
-                suppressOSIDWarning: suppressOSIDWarning);
+                cancellationToken: token,
+                suppressOSIDWarning: suppressOSIDWarning));
 
             StatusText = success ? "Write Operation Completed." : "Write Operation Failed.";
             if (success) RememberConnectionVerified();
