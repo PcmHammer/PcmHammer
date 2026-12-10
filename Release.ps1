@@ -66,6 +66,15 @@ Write-Host "Assembly version : $Version   (file properties, w.x.y.z)"
 Write-Host "Display version  : $Tag        (shown in the UI / installer)"
 Write-Host "Git tag          : $Tag"
 
+# The Help page all the apps show. Checked before anything is changed, so a moved or renamed file
+# stops the release instead of being skipped.
+$helpFile = "Apps\UI\Shared\help.html"
+if (-not (Test-Path $helpFile) -or ((Get-Content $helpFile -Raw) -notmatch '<h1>PCM Hammer[^<]*</h1>'))
+{
+    Write-Host "Cannot stamp the version into $helpFile : file or <h1>PCM Hammer ...</h1> heading not found."
+    exit 1
+}
+
 # AssemblyVersion / AssemblyFileVersion follow the Microsoft w.x.y.z convention and
 # always use the padded 4-part $Version (so right-click > Properties shows 2.0.0.0).
 # AssemblyInformationalVersion is the user-visible string and matches the git tag
@@ -133,14 +142,11 @@ if (Test-Path $unoProj)
 }
 
 Write-Host "Updating help.html..."
-$helpFile = "Apps\UI\WindowsForms\PcmHammer\help.html"
-if (Test-Path $helpFile)
-{
-    $c = Get-Content $helpFile -Raw
-    $c = $c -replace '<h1>PCM Hammer[^<]*</h1>', "<h1>PCM Hammer $Tag</h1>"
-    Set-Content $helpFile $c -NoNewline
-    git add $helpFile
-}
+Write-Host "  $helpFile"
+$c = Get-Content $helpFile -Raw
+$c = $c -replace '<h1>PCM Hammer[^<]*</h1>', "<h1>PCM Hammer $Tag</h1>"
+Set-Content $helpFile $c -NoNewline
+git add $helpFile
 
 git commit -m "Release $Version"
 git tag $Tag
