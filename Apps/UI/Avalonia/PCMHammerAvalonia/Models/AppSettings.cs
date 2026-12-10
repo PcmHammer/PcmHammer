@@ -13,4 +13,5 @@ public class AppSettings
     public bool UseLogSaveAsDialog { get; set; } = false;
     public string LogDirectory { get; set; } = string.Empty;
     public string BinDirectory { get; set; } = string.Empty;
+    public bool ConnectionVerified { get; set; } = false;
 }
