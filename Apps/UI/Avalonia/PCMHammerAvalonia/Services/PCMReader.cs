@@ -125,5 +125,62 @@ namespace PCMHammerAvalonia.Services
                 }
             }
         }
+
+        // PCM Recovery read. The user names the type, because a PCM in its boot loader cannot report it.
+        public async Task<bool> RecoveryReadAsync(
+            string path,
+            PcmType pcmType,
+            Func<Task<string?>> promptForFilePath,
+            CancellationToken cancellationToken)
+        {
+            using (new AwayMode())
+            {
+                try
+                {
+                    ReadManager reader = new(
+                        logger,
+                        vehicle,
+                        // Wait for any question the action asks, not just for it to start.
+                        async (action) => await Dispatcher.UIThread.InvokeAsync(() => AsyncVoidWaiter.RunAsync(action)),
+                        promptForFilePath,
+                        () => Task.FromResult(PcmType.Undefined),
+                        Alert,
+                        PromptForYesNo,
+                        cancellationToken);
+
+                    PcmPackage? package = await reader.RecoveryRead(pcmType);
+                    if (package == null)
+                    {
+                        return false;
+                    }
+
+                    string? target = path;
+                    while (target != null)
+                    {
+                        try
+                        {
+                            logger.AddUserMessage("Saving contents to " + target);
+                            PackageStore.Save(target, package);
+                            return true;
+                        }
+                        catch (PackageException exception)
+                        {
+                            logger.AddUserMessage("Unable to save file: " + exception.Message);
+                            logger.AddDebugMessage(exception.ToString());
+                            target = await promptForFilePath();
+                        }
+                    }
+
+                    // The read worked; the user just chose not to keep the file.
+                    logger.AddUserMessage("Save canceled.");
+                    return true;
+                }
+                catch (Exception exception)
+                {
+                    logger.AddUserMessage($"Recovery read failed: {exception.Message}");
+                    return false;
+                }
+            }
+        }
     }
 }

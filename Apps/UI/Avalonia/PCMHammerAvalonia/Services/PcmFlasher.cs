@@ -71,5 +71,34 @@ namespace PCMHammerAvalonia.Services
                 }
             }
         }
+
+        // PCM Recovery write: a full write with detection skipped, as in the WinForms app.
+        public async Task<bool> RecoveryWriteAsync(
+            PcmPackage package,
+            PcmType pcmType,
+            CancellationToken cancellationToken)
+        {
+            using (new AwayMode())
+            {
+                try
+                {
+                    WriteManager writer = new(
+                        logger,
+                        vehicle,
+                        WriteType.Full,
+                        Alert,
+                        PromptForYesNo,
+                        cancellationToken
+                    );
+
+                    return await writer.RecoveryWrite(package, pcmType);
+                }
+                catch (IOException exception)
+                {
+                    logger.AddUserMessage(exception.ToString());
+                    return false;
+                }
+            }
+        }
     }
 }
