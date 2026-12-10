@@ -9,8 +9,9 @@ public interface IFileDialogService
     /// Opens a directory selection dialog.
     /// </summary>
     /// <param name="initialDirectory">The initial directory to open in the dialog.</param>
+    /// <param name="title">The title of the dialog.</param>
     /// <returns>The selected directory path, or null if canceled.</returns>
-    Task<string?> OpenDirectoryDialog(string? initialDirectory = null);
+    Task<string?> OpenDirectoryDialog(string? initialDirectory = null, string title = "Select Folder");
 
     /// <summary>
     /// Prompts the user to select a .bin file.

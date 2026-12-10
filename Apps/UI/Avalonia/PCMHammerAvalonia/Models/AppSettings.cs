@@ -9,7 +9,7 @@ public class AppSettings
     public string SavedSerialDevice { get; set; } = string.Empty;
     public string SavedJ2534Device { get; set; } = string.Empty;
     public bool SavedDevice4xCommunicationEnabled { get; set; } = false;
-    public bool UseLogSaveAsDialog { get; set; } = false;
+    public bool UseLogSaveAsDialog { get; set; } = true;
     public string LogDirectory { get; set; } = string.Empty;
     public string BinDirectory { get; set; } = string.Empty;
     public bool ConnectionVerified { get; set; } = false;
