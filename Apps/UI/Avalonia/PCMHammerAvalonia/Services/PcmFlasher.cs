@@ -1,4 +1,5 @@
 ﻿using PcmHacking;
+using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.Views;
 using System.IO;
 
@@ -12,15 +13,10 @@ namespace PCMHammerAvalonia.Services
         public Task Alert(string message, string title) => AlertPopup.ShowAsync(message, title);
 
         // Message first, then title: the order PcmLibrary passes them in (and the WinForms app's prompt takes them).
-        public static async Task<bool> PromptForYesNo(string message, string title)
-        {
-            var result = await MessageBox.ShowAsync(
-                message, 
-                title, 
-                MessageBoxButton.YesNo
-            );
-            return result == MessageBoxResult.Yes;
-        }
+        // The write runs on a worker thread, so the question opens its window on the UI thread.
+        public static Task<bool> PromptForYesNo(string message, string title) =>
+            UiThread.RunAsync(async () =>
+                await MessageBox.ShowAsync(message, title, MessageBoxButton.YesNo) == MessageBoxResult.Yes);
 
         public async Task<bool> WritePcmAsync(
             WriteType writeType,
