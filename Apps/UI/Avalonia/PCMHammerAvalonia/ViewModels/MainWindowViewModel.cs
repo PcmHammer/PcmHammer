@@ -743,17 +743,8 @@ public partial class MainWindowViewModel : ObservableObject
         };
         AddInitialLogMessages();
 
-        // Load up saved device and vehicle information from the settings file if configured to do so
-
-        // Read properties exactly as before:
-        bool retainConfigOnExit = _settingsService.Settings.RetainDeviceConfigurationOnExit;
-        string savedType = _settingsService.Settings.SavedDeviceType;
-
-        // Updating and persisting changes:
-        _settingsService.Settings.SavedDeviceType = "AVT_852";
-        _settingsService.SaveSettings();
-
-        if (retainConfigOnExit && !string.IsNullOrEmpty(savedType))
+        // As in WinForms, the device chosen last time is used again at every start.
+        if (!string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
             _ = TrySilentDeviceConnectionAsync();
     }
 
@@ -1220,8 +1211,7 @@ public partial class MainWindowViewModel : ObservableObject
     private async Task<bool> TrySilentDeviceConnectionAsync()
     {
         // Double check safety guards
-        if (!_settingsService.Settings.RetainDeviceConfigurationOnExit ||
-            string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
+        if (string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
         {
             return false;
         }
@@ -1234,6 +1224,9 @@ public partial class MainWindowViewModel : ObservableObject
             {
                 DeviceCategory = _settingsService.Settings.SavedDeviceType
             };
+
+            // Load the port and device lists, or there is nothing to match the saved names against.
+            await backgroundViewModel.InitializeAsync();
 
             if (backgroundViewModel.DeviceCategory.Equals("Serial", StringComparison.Ordinal))
             {
@@ -1256,7 +1249,6 @@ public partial class MainWindowViewModel : ObservableObject
                     backgroundViewModel.Enable4xReadWrite
                 );
                 StatusText = "Ready";
-                backgroundViewModel.AcceptCommand.Execute(null);
                 return true;
             }
         }

@@ -34,18 +34,6 @@
     </Window.Styles>
 
     <StackPanel Margin="16">
-        <!-- Device Section -->
-        <HeaderedContentControl Header="Device">
-            <StackPanel Spacing="4">
-                <CheckBox Content="Retain device configuration" 
-                          IsChecked="{Binding RetainDeviceConfigurationOnExit}"/>
-                <TextBlock FontStyle="Oblique" 
-                           Opacity="0.5" 
-                           Text="This will retain the current device configuration (serial, port, and device or J2534) on exit." 
-                           TextWrapping="Wrap"/>
-            </StackPanel>
-        </HeaderedContentControl>
-
         <!-- Bin Files Section -->
         <HeaderedContentControl Header="Bin Files">
             <Grid ColumnDefinitions="Auto, *">
