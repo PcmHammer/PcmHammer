@@ -352,7 +352,7 @@ public partial class MainWindowViewModel : ObservableObject
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
                 owner = desktop.MainWindow;
 
-            var dialog = new BusMonitorDialogBox(Vehicle, _logger);
+            var dialog = new BusMonitorDialogBox(Vehicle, _logger, (name, text) => SaveLogFileAsync(name, text));
             await dialog.ShowDialog<bool?>(owner!);
 #endif
         }
