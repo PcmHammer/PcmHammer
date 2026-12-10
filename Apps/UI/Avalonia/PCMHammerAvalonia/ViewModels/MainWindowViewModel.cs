@@ -688,7 +688,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             string warningMessage = "Canceling now could leave your PCM in an unbootable state (bricked)." + Environment.NewLine +
                                 "Are you absolutely sure you want to take that risk?";
-            bool proceedWithCancel = await PcmFlasher.PromptForYesNo("PCM Hammer", warningMessage);
+            bool proceedWithCancel = await PcmFlasher.PromptForYesNo(warningMessage, "PCM Hammer");
 
             if (!proceedWithCancel)
             {
