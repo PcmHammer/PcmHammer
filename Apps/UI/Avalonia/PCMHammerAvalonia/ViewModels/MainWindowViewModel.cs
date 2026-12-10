@@ -534,7 +534,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             owner = desktop.MainWindow;
 
-        var dialog = new SettingsWindow(_fileDialogService, _settingsService);
+        var dialog = new SettingsWindow(_fileDialogService, _settingsService, _logger);
 
         // Pass 'this' (the current parent window) to make it modal
         bool? result = await dialog.ShowDialog<bool?>(owner!);

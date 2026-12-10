@@ -34,14 +34,14 @@ public partial class MessageBoxWindow : Window
         InitializeComponent();
     }
 
-    public MessageBoxWindow(string text, string title, MessageBoxButton buttons) : this()
+    public MessageBoxWindow(string text, string title, MessageBoxButton buttons, bool defaultToNo = false) : this()
     {
         Title = title;
         MessageText.Text = text;
-        AddButtons(buttons);
+        AddButtons(buttons, defaultToNo);
     }
 
-    private void AddButtons(MessageBoxButton buttons)
+    private void AddButtons(MessageBoxButton buttons, bool defaultToNo)
     {
         switch (buttons)
         {
@@ -53,8 +53,9 @@ public partial class MessageBoxWindow : Window
                 AddButton("Cancel", MessageBoxResult.Cancel, isCancel: true);
                 break;
             case MessageBoxButton.YesNo:
-                AddButton("Yes", MessageBoxResult.Yes, isDefault: true);
-                AddButton("No", MessageBoxResult.No, isCancel: true);
+                // A risk warning makes No the default, so Enter does not accept it.
+                AddButton("Yes", MessageBoxResult.Yes, isDefault: !defaultToNo);
+                AddButton("No", MessageBoxResult.No, isDefault: defaultToNo, isCancel: true);
                 break;
             case MessageBoxButton.YesNoCancel:
                 AddButton("Yes", MessageBoxResult.Yes, isDefault: true);
@@ -91,9 +92,10 @@ public static class MessageBox
         string messageBoxText,
         string caption = "",
         MessageBoxButton button = MessageBoxButton.OK,
-        Window? owner = null)
+        Window? owner = null,
+        bool defaultToNo = false)
     {
-        var msgBox = new MessageBoxWindow(messageBoxText, caption, button);
+        var msgBox = new MessageBoxWindow(messageBoxText, caption, button, defaultToNo);
 
         // Resolve active window owner if not supplied
         owner ??= GetActiveWindow();
