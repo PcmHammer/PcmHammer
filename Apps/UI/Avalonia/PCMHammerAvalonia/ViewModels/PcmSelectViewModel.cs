@@ -10,6 +10,8 @@ namespace PCMHammerAvalonia.ViewModels
     public partial class PcmSelectViewModel : ObservableObject
     {
         public ObservableCollection<PcmType> PCMTypes { get; }
+        public string? Prompt { get; }
+        public bool HasPrompt => Prompt != null;
 
         // Properties
         [ObservableProperty]
@@ -26,6 +28,15 @@ namespace PCMHammerAvalonia.ViewModels
         public void AcceptAndClose() => RequestAcceptandClose?.Invoke();
 
         // Constructor
-        public PcmSelectViewModel() => PCMTypes = [.. Enum.GetValues<PcmType>()];
+        public PcmSelectViewModel() : this(null) { }
+
+        // With a prompt the question is "which PCM is this?", so only real, supported types are listed.
+        public PcmSelectViewModel(string? prompt)
+        {
+            Prompt = prompt;
+            PCMTypes = prompt == null
+                ? [.. Enum.GetValues<PcmType>()]
+                : [.. OperationOptions.SelectablePcmTypes()];
+        }
     }
 }

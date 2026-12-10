@@ -11,12 +11,18 @@ public partial class PcmTypeSelectDialogBox : Window
 
     public PcmType SelectedPCMType { get; set; }
 
-    public PcmTypeSelectDialogBox()
+    public PcmTypeSelectDialogBox() : this(null)
+    {
+    }
+
+    public PcmTypeSelectDialogBox(string? prompt)
     {
         InitializeComponent();
 
-        _viewModel = new PcmSelectViewModel();
+        _viewModel = new PcmSelectViewModel(prompt);
         DataContext = _viewModel;
+        if (prompt != null)
+            Title = "Select PCM Type";
 
         PCMTypeComboBox.SelectedIndex = 0;
 
