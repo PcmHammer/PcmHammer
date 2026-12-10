@@ -59,6 +59,7 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
     [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelCurrentCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UserDefinedKeyCommand))]
     public partial Device? SelectedDevice { get; set; }
 
     [ObservableProperty]
@@ -447,18 +448,71 @@ public partial class MainWindowViewModel : ObservableObject
     #endregion
 
     #region Commands (Options Menu)
-    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
+    // A toggle, as in WinForms: choosing it asks for a key, choosing it again removes the key.
+    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
     public async Task UserDefinedKey()
     {
+        IsDrawerOpen = false;
+        if (Vehicle == null) return;
+
+        if (IsUserDefinedKeySet)
+        {
+            Vehicle.UserDefinedKey = -1;
+            StatusText = "Ready";
+        }
+        else
+        {
+            UInt16? key = await PromptForUserDefinedKeyAsync();
+            if (key.HasValue)
+            {
+                Vehicle.UserDefinedKey = key.Value;
+            }
+
+            StatusText = key.HasValue ? "User-defined key set." : "Ready";
+        }
+
+        // Raised even when nothing changed: the menu item has already toggled its own check mark.
+        OnPropertyChanged(nameof(IsUserDefinedKeySet));
+    }
+
+    public bool IsUserDefinedKeySet => Vehicle is { UserDefinedKey: >= 0 };
+
+    private static async Task<UInt16?> PromptForUserDefinedKeyAsync()
+    {
+        var viewModel = new UserDefinedKeyViewModel();
+#if ANDROID
+        var content = new Views.DialogBoxes.UserDefinedKeyView { DataContext = viewModel };
+        var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+        {
+            Title = "User Defined Key",
+            Content = content,
+        };
+
+        bool accepted = false;
+        viewModel.RequestClose += success =>
+        {
+            accepted = success;
+            dialog.Hide();
+        };
+
+        TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+        if (topLevel != null)
+        {
+            await dialog.ShowAsync(topLevel);
+        }
+        else
+        {
+            await dialog.ShowAsync();
+        }
+#else
         Window? owner = null;
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             owner = desktop.MainWindow;
 
-        var dialog = new UserDefinedKeyDialogBox();
-
-        // Pass 'this' (the current parent window) to make it modal
-        bool? result = await dialog.ShowDialog<bool?>(owner!);
-        StatusText = result == true ? "User-defined key set." : "Ready";
+        var dialog = new UserDefinedKeyDialogBox(viewModel);
+        bool accepted = await dialog.ShowDialog<bool?>(owner!) == true;
+#endif
+        return accepted ? viewModel.Key : null;
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
@@ -1458,6 +1512,9 @@ public partial class MainWindowViewModel : ObservableObject
     /// </summary>
     private void InitializeDeviceAndVehicle(Device workingDevice, bool Enable4xCom)
     {
+        // The key belongs to the selected device: Re-Initialize keeps it, selecting a device drops it.
+        int userDefinedKey = workingDevice == SelectedDevice && Vehicle != null ? Vehicle.UserDefinedKey : -1;
+
         SelectedDevice = workingDevice;
         Protocol protocolEngine = new();
 
@@ -1474,8 +1531,10 @@ public partial class MainWindowViewModel : ObservableObject
         string kernelBasePath = PlatformPaths.KernelDirectory ?? string.Empty;
         Vehicle = new Vehicle(workingDevice, protocolEngine, _logger, notifier, kernelBasePath)
         {
-            Enable4xReadWrite = Enable4xCom
+            Enable4xReadWrite = Enable4xCom,
+            UserDefinedKey = userDefinedKey
         };
+        OnPropertyChanged(nameof(IsUserDefinedKeySet));
 
         _logger.AddDebugMessage($"Vehicle pipeline established for: {workingDevice.GetDeviceType()}");
 

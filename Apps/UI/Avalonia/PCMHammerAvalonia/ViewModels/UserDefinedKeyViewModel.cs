@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Globalization;
-using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -9,7 +8,11 @@ namespace PCMHammerAvalonia.ViewModels;
 public partial class UserDefinedKeyViewModel : ObservableObject
 {
     [ObservableProperty]
-    private string _userDefinedKey = "0000";
+    [NotifyCanExecuteChangedFor(nameof(AcceptCommand))]
+    private string _userDefinedKey = string.Empty;
+
+    /// <summary>The key that was entered, once OK has accepted it.</summary>
+    public UInt16 Key { get; private set; }
 
     public event Action<bool>? RequestClose;
 
@@ -23,31 +26,16 @@ public partial class UserDefinedKeyViewModel : ObservableObject
     [RelayCommand]
     private void Cancel() => RequestClose?.Invoke(false);
 
-    [RelayCommand]
-    private async Task AcceptAsync()
-    {
-        if (string.IsNullOrWhiteSpace(UserDefinedKey))
-        {
-            RequestClose?.Invoke(false);
-            return;
-        }
+    // As in WinForms: OK needs some text, and does nothing unless that text is a hex number.
+    private bool CanAccept() => !string.IsNullOrEmpty(UserDefinedKey);
 
-        if (ValidateUserDefinedKey(UserDefinedKey))
+    [RelayCommand(CanExecute = nameof(CanAccept))]
+    private void Accept()
+    {
+        if (UInt16.TryParse(UserDefinedKey, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out UInt16 key))
         {
+            Key = key;
             RequestClose?.Invoke(true);
         }
-        else
-        {
-            // Clear or handle invalid state
-            UserDefinedKey = "0000";
-        }
-    }
-
-    public static bool ValidateUserDefinedKey(string key)
-    {
-        if (string.IsNullOrWhiteSpace(key)) return false;
-
-        return int.TryParse(key, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int val)
-               && val is >= 0 and <= 0xFFFF;
     }
 }
