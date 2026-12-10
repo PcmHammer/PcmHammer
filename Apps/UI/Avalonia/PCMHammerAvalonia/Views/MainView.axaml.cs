@@ -172,16 +172,22 @@ public partial class MainView : UserControl
     {
         try
         {
-            Uri resourceUri = new($"avares://PCMHammerAvaloniaUI/{resourceName}", UriKind.Absolute);
+            Uri resourceUri = new($"avares://PCMHammerAvalonia/{resourceName}", UriKind.Absolute);
 
             if (AssetLoader.Exists(resourceUri))
             {
                 using Stream stream = AssetLoader.Open(resourceUri);
                 using StreamReader reader = new(stream);
                 string htmlContent = reader.ReadToEnd();
+                // The pages set no colours and the web view is transparent, so follow the system theme here.
+                // Added after the page's own styles so that these win; link colours are PcmLogger's.
+                htmlContent = htmlContent.Replace("</head>", "<style>"
+                    + ":root { color-scheme: light dark; } html { background: #fff; color: #000; } a { color: #0B66C3; }"
+                    + "@media (prefers-color-scheme: dark) { html { background: #000; color: #fff; } a { color: #6CB0FF; } .status { color: #aaa; } }"
+                    + "</style></head>");
 
-                // Pass HTML string using proper UTF-8 data URI encoding
-                browser.Source = new Uri($"data:text/html;charset=utf-8,{Uri.EscapeDataString(htmlContent)}");
+                // Not a data: URI, which leaves the in-page contents links dead.
+                browser.NavigateToString(htmlContent);
             }
             else
             {
