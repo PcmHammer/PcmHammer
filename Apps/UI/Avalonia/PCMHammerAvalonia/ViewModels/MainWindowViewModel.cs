@@ -1696,6 +1696,15 @@ public partial class MainWindowViewModel : ObservableObject
         };
         OnPropertyChanged(nameof(IsUserDefinedKeySet));
 
+        // As in WinForms: a device without 4x cannot use the setting, so the stored choice goes back to
+        // its default, and a later device that has 4x starts with it on.
+        if (!Vehicle.Supports4X)
+        {
+            _settingsService.Settings.SavedDevice4xCommunicationEnabled = true;
+            _settingsService.SaveSettings();
+            Vehicle.Enable4xReadWrite = true;
+        }
+
         _logger.AddDebugMessage($"Vehicle pipeline established for: {workingDevice.GetDeviceType()}");
 
         // Refresh your service layer with the updated Vehicle instance
