@@ -915,9 +915,40 @@ public partial class MainWindowViewModel : ObservableObject
             if (success && File.Exists(tempPath))
             {
                 StatusText = "Saving file...";
-                await using var source = File.OpenRead(tempPath);
-                await using var target = await destination.OpenWriteAsync();
-                await source.CopyToAsync(target);
+
+                // The read took minutes and cannot be repeated cheaply, so when the copy fails keep the
+                // temp file and ask for another place, as WinForms asks again when a read cannot be saved.
+                while (true)
+                {
+                    try
+                    {
+                        await using var source = File.OpenRead(tempPath);
+                        await using var target = await destination.OpenWriteAsync();
+                        await source.CopyToAsync(target);
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.AddUserMessage($"Failed to save read file: {ex.Message}");
+                        bool again = await PcmFlasher.PromptForYesNo(
+                            "The read could not be saved: " + ex.Message + Environment.NewLine +
+                            "Do you want to choose another place to save it?",
+                            "PCM Hammer");
+                        if (!again)
+                        {
+                            throw;
+                        }
+
+                        var other = await _fileDialogService.PickBinSaveFileAsync($"PCM_Read_{DateTime.Now:yyyyMMdd_HHmmss}");
+                        if (other == null)
+                        {
+                            throw;
+                        }
+
+                        destination = other;
+                    }
+                }
+
                 _logger.AddUserMessage($"Saved read to: {destination.Name}");
                 StatusText = "Read Completed Successfully!";
                 await Task.Delay(2000);
