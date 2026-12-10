@@ -29,6 +29,7 @@ public partial class MainWindowViewModel : ObservableObject
     private const int PcmReadySeconds = 10;
     // As in WinForms, nothing but Cancel is available while an operation is running.
     private bool CanExecuteWhenIdle() => !IsOperationRunning;
+    private bool CanSelectDevice() => !IsOperationRunning && !IsRestoringDevice;
     private bool CanReInitialize() => SelectedDevice is not null && !IsOperationRunning;
     private bool CanExecuteSelectedDevice() => SelectedDevice is not null && !IsOperationRunning;
     private bool CanCancel() => SelectedDevice is not null;
@@ -127,6 +128,12 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RecoveryReadCommand))]
     [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
+
+    // Set while the saved device is reconnected at start-up. Select Device waits for it, or the picker
+    // would open the same port while the reconnect still holds it.
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SelectDeviceCommand))]
+    public partial bool IsRestoringDevice { get; set; }
 
     #endregion
 
@@ -536,13 +543,14 @@ public partial class MainWindowViewModel : ObservableObject
     #endregion
 
     #region Commands (Device & Operations Sidebar)
-    [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
+    [RelayCommand(CanExecute = nameof(CanSelectDevice))]
     public async Task SelectDevice()
     {
         IsDrawerOpen = false;
 
-        // Releasing the interface in the middle of an operation would cut it off.
-        if (IsOperationRunning)
+        // Releasing the interface in the middle of an operation would cut it off, and the start-up
+        // reconnect still holds the port.
+        if (IsOperationRunning || IsRestoringDevice)
             return;
 
         // As in WinForms, free the port before the picker so that its Test and OK can open it.
@@ -1303,6 +1311,7 @@ public partial class MainWindowViewModel : ObservableObject
             return false;
         }
 
+        IsRestoringDevice = true;
         try
         {
             StatusText = "Restoring saved device configuration...";
@@ -1342,6 +1351,10 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception ex)
         {
             _logger.AddDebugMessage($"Silent hardware restore failed: {ex.Message}");
+        }
+        finally
+        {
+            IsRestoringDevice = false;
         }
 
         StatusText = "Ready";
