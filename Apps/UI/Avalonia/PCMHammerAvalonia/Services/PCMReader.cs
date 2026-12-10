@@ -9,7 +9,7 @@ using Application = Avalonia.Application;
 
 namespace PCMHammerAvalonia.Services
 {
-    public class PcmReader(Vehicle vehicle, ILogger logger)
+    public class PcmReader(Vehicle vehicle, ILogger logger, FileDialogService fileDialogService)
     {
         public Task Alert(string message, string title) => AlertPopup.ShowAsync(message, title);
 
@@ -22,8 +22,17 @@ namespace PCMHammerAvalonia.Services
             return userResult;
         }
 
-        // These fallbacks map to ReadManager expectations if it encounters complex/deep OS query scenarios
-        private Task<string> DummyPromptForFile() => Task.FromResult(string.Empty);
+        // Asked when the finished read could not be saved. Null (cancelled) gives the file up.
+        private async Task<string?> PromptForFilePath()
+        {
+            string? path = await fileDialogService.SaveBinFileDialog();
+            if (path != null)
+            {
+                logger.AddUserMessage("Will save to " + path);
+            }
+
+            return path;
+        }
 
         // The question WinForms asks when the PCM will not report its operating system ID.
         private static async Task<PcmType> PromptForPcmType()
@@ -100,7 +109,7 @@ namespace PCMHammerAvalonia.Services
                                 await Dispatcher.UIThread.InvokeAsync(() => AsyncVoidWaiter.RunAsync(action));
                             }
                         },
-                        DummyPromptForFile!,
+                        PromptForFilePath,
                         PromptForPcmType,
                         Alert,
                         PromptForYesNo,
