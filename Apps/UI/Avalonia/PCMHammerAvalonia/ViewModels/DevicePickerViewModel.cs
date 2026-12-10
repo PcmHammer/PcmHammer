@@ -20,6 +20,19 @@ namespace PCMHammerAvalonia.ViewModels
         [ObservableProperty]
         public partial string? DeviceCategory { get; set; }
 
+        // The radio buttons decide what OK tests, so they must follow a restored category.
+        partial void OnDeviceCategoryChanged(string? value)
+        {
+            if (value == DeviceConfiguration.Constants.DeviceCategorySerial)
+            {
+                IsSerialDeviceSelected = true;
+            }
+            else if (value == DeviceConfiguration.Constants.DeviceCategoryJ2534)
+            {
+                IsJ2534DeviceSelected = true;
+            }
+        }
+
         /// <summary>
         /// J2534 pass-thru devices require Windows-only vendor drivers and are not usable on Linux.
         /// </summary>
@@ -96,7 +109,7 @@ namespace PCMHammerAvalonia.ViewModels
         // Collections for UI drop-downs
         public ObservableCollection<SerialPortInfo> SerialPorts { get; } = [];
         public ObservableCollection<string> SerialDevices { get; } = [];
-        public ObservableCollection<object> J2534Devices { get; } = [];
+        public ObservableCollection<string> J2534Devices { get; } = [];
 
         // Notification States
         [ObservableProperty]
@@ -346,7 +359,7 @@ namespace PCMHammerAvalonia.ViewModels
             {
                 DeviceCategory = "Serial";
             }
-            else if (J2534Devices.Count > 1)
+            else if (J2534Devices.Count > 0)
             {
                 DeviceCategory = "J2534";
             }
@@ -361,7 +374,7 @@ namespace PCMHammerAvalonia.ViewModels
             {
                 DeviceCategory = "Serial";
             }
-            else if (_settingsService.Settings.SavedDeviceType.Equals("J2534") && J2534Devices.Count > 1)
+            else if (_settingsService.Settings.SavedDeviceType.Equals("J2534") && J2534Devices.Count > 0)
             {
                 DeviceCategory = "J2534";
             }
@@ -415,7 +428,7 @@ namespace PCMHammerAvalonia.ViewModels
                 {
                     J2534Devices.Clear();
                     foreach (var device in devicesTask.Result)
-                        J2534Devices.Add(device);
+                        J2534Devices.Add(device.Name);
                 }
                 else
                 {
@@ -508,21 +521,21 @@ namespace PCMHammerAvalonia.ViewModels
             string target;
             string onPort = string.Empty;
 
-            if (SerialPort == null)
-            {
-                StatusText = "Choose a serial port first.";
-                return false;
-            }
-
-            var match = SerialPortRegex().Match(SerialPort!.PortName!);
-            if (match.Success && SerialPort.PortName!.Length > 4)
-            {
-                string cleanedName = match.Groups[0].Value;
-                SerialPort = SerialPorts.FirstOrDefault(p => p.PortName == cleanedName);
-            }
-
             if (IsSerialDeviceSelected)
             {
+                if (SerialPort == null)
+                {
+                    StatusText = "Choose a serial port first.";
+                    return false;
+                }
+
+                var match = SerialPortRegex().Match(SerialPort!.PortName!);
+                if (match.Success && SerialPort.PortName!.Length > 4)
+                {
+                    string cleanedName = match.Groups[0].Value;
+                    SerialPort = SerialPorts.FirstOrDefault(p => p.PortName == cleanedName);
+                }
+
                 device = DeviceFactory.CreateSerialDevice(SerialPort!.PortName!, SerialPortDeviceType, logger);
                 onPort = " on " + (SerialPort!.PortName! ?? "(no port)");
                 target = (SerialPortDeviceType ?? "serial device") + onPort;
