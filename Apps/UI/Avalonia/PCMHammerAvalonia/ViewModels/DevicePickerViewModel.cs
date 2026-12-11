@@ -186,21 +186,19 @@ namespace PCMHammerAvalonia.ViewModels
             else
             {
                 StatusText = "No device specified.";
-                await MessageBox.ShowAsync(
+                await AlertPopup.ShowAsync(
                     "Choose a device to test first.",
-                    "Test Device",
-                    MessageBoxButton.OK);
+                    "Test Device");
                 return;
             }
 
             if (device == null)
             {
                 StatusText = "Could not create " + target + ".";
-                await MessageBox.ShowAsync(
+                await AlertPopup.ShowAsync(
                     "FAIL" + Environment.NewLine + Environment.NewLine +
                         "Could not create " + target + ".",
-                    "Test Device",
-                    MessageBoxButton.OK);
+                    "Test Device");
                 return;
             }
 
@@ -220,40 +218,36 @@ namespace PCMHammerAvalonia.ViewModels
                 if (!completed)
                 {
                     StatusText = "Timed out testing " + description + ".";
-                    await MessageBox.ShowAsync(
+                    await AlertPopup.ShowAsync(
                         "FAIL" + Environment.NewLine + Environment.NewLine +
                             "Timed out trying to use " + description + "." + Environment.NewLine + Environment.NewLine +
                             "The port may be in use, or the device may not be responding.",
-                        "Test Device",
-                        MessageBoxButton.OK);
+                        "Test Device");
                 }
                 else if (initializeTask.Result)
                 {
                     StatusText = description + " test OK.";
-                    await MessageBox.ShowAsync(
+                    await AlertPopup.ShowAsync(
                         "OK" + Environment.NewLine + Environment.NewLine +
                             description + " initialized successfully.",
-                        "Test Device",
-                        MessageBoxButton.OK);
+                        "Test Device");
                 }
                 else
                 {
                     StatusText = description + " test FAILED.";
-                    await MessageBox.ShowAsync(
+                    await AlertPopup.ShowAsync(
                         "FAIL" + Environment.NewLine + Environment.NewLine +
                             "Unable to initialize " + description + ".",
-                        "Test Device",
-                        MessageBoxButton.OK);
+                        "Test Device");
                 }
             }
             catch (Exception exception)
             {
                 StatusText = description + " test FAILED: " + exception.Message;
-                await MessageBox.ShowAsync(
+                await AlertPopup.ShowAsync(
                     "FAIL" + Environment.NewLine + Environment.NewLine +
                         "Unable to use " + description + ":" + Environment.NewLine + Environment.NewLine + exception.Message,
-                    "Test Device",
-                    MessageBoxButton.OK);
+                    "Test Device");
             }
             finally
             {
@@ -267,13 +261,13 @@ namespace PCMHammerAvalonia.ViewModels
         {
             if (SerialPort == null)
             {
-                await MessageBox.ShowAsync(
+                await AlertPopup.ShowAsync(
                     "Choose a serial port first, then click Auto Detect to scan it.",
-                    "Auto Detect",
-                    MessageBoxButton.OK);
+                    "Auto Detect");
                 return;
             }
 
+            IsBusy = true;
             StatusText = "Scanning " + SerialPort?.PortName + " for a compatible device...";
             Device? device = null;
             try
@@ -285,23 +279,10 @@ namespace PCMHammerAvalonia.ViewModels
                 if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
                 {
                     StatusText = "Auto detect timed out on " + SerialPort?.PortName + ".";
-                    await MessageBox.ShowAsync(
+                    await AlertPopup.ShowAsync(
                         "Auto detect timed out on " + SerialPort?.PortName + "." + Environment.NewLine + Environment.NewLine +
                             "The port may be in use, or a connected device may not be responding.",
-                        "Auto Detect",
-                        MessageBoxButton.OK);
-                    return;
-                }
-
-                device = detectTask.Result;
-                if (device == null)
-                {
-                    StatusText = "Auto detect timed out on " + SerialPort?.PortName + ".";
-                    await MessageBox.ShowAsync(
-                        "Auto detect timed out on " + SerialPort?.PortName + "." + Environment.NewLine + Environment.NewLine +
-                            "The port may be in use, or a connected device may not be responding.",
-                        "Auto Detect",
-                        MessageBoxButton.OK);
+                        "Auto Detect");
                     return;
                 }
 
@@ -309,35 +290,40 @@ namespace PCMHammerAvalonia.ViewModels
                 if (device == null)
                 {
                     StatusText = "No compatible device found on " + SerialPort?.PortName + ".";
-                    await MessageBox.ShowAsync(
+                    await AlertPopup.ShowAsync(
                         "No compatible devices found on " + SerialPort?.PortName + ".",
-                        "Auto Detect",
-                        MessageBoxButton.OK);
+                        "Auto Detect");
                     return;
                 }
 
                 string deviceType = device.GetDeviceType();
 
+                // Reflect the detected device back into the dialog's selections so the user can just
+                // click OK to keep it, as WinForms does. The port is the one that was scanned.
+                IsSerialDeviceSelected = true;
+                SerialPortDeviceType = deviceType;
+
                 StatusText = "Found " + deviceType + " on " + SerialPort?.PortName + ".";
-                await MessageBox.ShowAsync(
+                await AlertPopup.ShowAsync(
                     "Found a " + deviceType + " device on " + SerialPort?.PortName + ".",
-                    "Auto Detect",
-                    MessageBoxButton.OK);
+                    "Auto Detect");
             }
             catch (Exception exception)
             {
                 logger.AddDebugMessage("Auto detect failed: " + exception.ToString());
                 StatusText = "Auto detect failed: " + exception.Message;
-                await MessageBox.ShowAsync(
+                await AlertPopup.ShowAsync(
                     "Auto detect failed on " + SerialPort?.PortName + ":" + Environment.NewLine + Environment.NewLine + exception.Message,
-                    "Auto Detect",
-                    MessageBoxButton.OK);
+                    "Auto Detect");
             }
             finally
             {
                 // AutoDetectSerialDevice opens the port; dispose the device (and its port) so the
                 // OK / Test path can reopen it. Dispose is non-blocking for serial ports.
-                device?.Dispose();
+                try { device?.Dispose(); }
+                catch (Exception exception) { logger.AddDebugMessage("Dispose after auto detect: " + exception.Message); }
+
+                IsBusy = false;
             }
         }
 
