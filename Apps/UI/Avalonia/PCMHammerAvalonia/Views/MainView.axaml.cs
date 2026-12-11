@@ -55,6 +55,60 @@ public partial class MainView : UserControl
         Content = content,
     };
 
+    private TopLevel? _backTopLevel;
+    private bool _isBusyMessageOpen;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _backTopLevel = TopLevel.GetTopLevel(this);
+        if (_backTopLevel is not null)
+        {
+            _backTopLevel.BackRequested += OnBackRequested;
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_backTopLevel is not null)
+        {
+            _backTopLevel.BackRequested -= OnBackRequested;
+            _backTopLevel = null;
+        }
+
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    // Closing in the middle of an operation can leave the PCM unusable, so the Android back button is
+    // refused while one is running, with the same message as the desktop window (and WinForms).
+    private async void OnBackRequested(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_viewModel is null || !_viewModel.IsOperationRunning)
+        {
+            return;
+        }
+
+        e.Handled = true;
+
+        // A second press while the message is up must not stack another.
+        if (_isBusyMessageOpen)
+        {
+            return;
+        }
+
+        _isBusyMessageOpen = true;
+        try
+        {
+            await Services.AlertPopup.ShowAsync(
+                "There is an operation in progress. End this before exiting the app.",
+                "PCM Hammer");
+        }
+        finally
+        {
+            _isBusyMessageOpen = false;
+        }
+    }
+
     private void OnDataContextChanged(object? sender, System.EventArgs e)
     {
         if (_viewModel is not null)
