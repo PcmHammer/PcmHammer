@@ -24,6 +24,27 @@ public partial class MainWindow : ChromeWindow
         DataContext = _viewModel;
 
         InitializeWebViews();
+
+        // Both log tabs follow the newest lines while they are at the bottom, as the WinForms log does.
+        ResultsScrollViewer.ScrollChanged += OnLogScrollChanged;
+        DebugScrollViewer.ScrollChanged += OnLogScrollChanged;
+    }
+
+    // When a log grows and was parked at (or within a few lines of) the bottom, stay at the bottom. If the
+    // user has scrolled up to read, leave their position alone.
+    private static void OnLogScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer scroll || e.ExtentDelta.Y <= 0)
+        {
+            return;
+        }
+
+        double oldBottom = (scroll.Offset.Y - e.OffsetDelta.Y) + (scroll.Viewport.Height - e.ViewportDelta.Y);
+        double oldExtent = scroll.Extent.Height - e.ExtentDelta.Y;
+        if (oldBottom >= oldExtent - 40)
+        {
+            scroll.ScrollToEnd();
+        }
     }
 
     private async void Window_Closing(object? sender, WindowClosingEventArgs e)
