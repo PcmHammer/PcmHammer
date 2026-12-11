@@ -884,6 +884,7 @@ public partial class MainWindowViewModel : ObservableObject
             ProgressPercent = percent * 100;
         };
         AddInitialLogMessages();
+        ApplyCommandLine(CommandLineOptions.Current);
 
         // As in WinForms, a log folder that is not set, or no longer exists, becomes Documents.
         string logDirectory = _settingsService.Settings.LogDirectory;
@@ -896,6 +897,35 @@ public partial class MainWindowViewModel : ObservableObject
         // As in WinForms, the device chosen last time is used again at every start.
         if (!string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
             _ = TrySilentDeviceConnectionAsync();
+    }
+
+    // The command-line options, as in WinForms: --version writes the name and version to the standard output (which is
+    // seen when it is redirected, since this is a windowed program) and the program carries on, and -r forgets the saved
+    // device before the start-up reconnect looks at it. This runs before that reconnect, so it takes effect.
+    private void ApplyCommandLine(CommandLineOptions options)
+    {
+        if (options.ShowVersion)
+        {
+            Console.WriteLine(AppInfo.GetNameAndVersion("PCM Hammer", Generated.BuildTime));
+        }
+
+        if (options.ResetDeviceConfiguration)
+        {
+            AppSettings settings = _settingsService.Settings;
+            settings.SavedDeviceType = string.Empty;
+            settings.SavedSerialPort = string.Empty;
+            settings.SavedSerialDevice = string.Empty;
+            settings.SavedJ2534Device = string.Empty;
+            _settingsService.SaveSettings();
+            _logger.AddUserMessage("Device configuration reset (-r).");
+        }
+
+        if (options.WriteCalibrationRequested)
+        {
+            // WinForms starts a calibration write straight away. That is not done here yet, and the user is told, so
+            // the option is not silently ignored.
+            _logger.AddUserMessage("--writecalibration is not supported in this version. Nothing was written.");
+        }
     }
 
     /// <summary>
