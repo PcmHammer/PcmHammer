@@ -213,7 +213,16 @@ public partial class MainWindowViewModel : ObservableObject
     public async Task ReadPCM()
     {
         IsDrawerOpen = false;
-        await ExecuteReadPCMAsync(true, PcmType.Undefined);
+
+        // As in WinForms, ask first which PCM type to read: Auto uses the OSID query, anything else forces that type.
+        PcmType? choice = await Services.PcmReader.ChoosePcmTypeAsync(
+            "Auto uses the OSID query. Choose a type to force it.", includeAuto: true);
+        if (choice == null)
+        {
+            return;
+        }
+
+        await ExecuteReadPCMAsync(choice == PcmType.Undefined, choice.Value);
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]

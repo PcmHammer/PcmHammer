@@ -38,8 +38,15 @@ namespace PCMHammerAvalonia.Services
         {
             string prompt = "The PCM could not be identified automatically." + Environment.NewLine +
                 "Select the PCM type to continue:";
+            return await ChoosePcmTypeAsync(prompt, includeAuto: false) ?? PcmType.Undefined;
+        }
+
+        // Asks which PCM type to use. Null means the question was cancelled. With includeAuto the first choice is
+        // "Auto (Query OSID)", which comes back as PcmType.Undefined, so a cancelled question and Auto stay apart.
+        public static async Task<PcmType?> ChoosePcmTypeAsync(string prompt, bool includeAuto)
+        {
 #if ANDROID
-            var picker = new PcmSelectViewModel(prompt);
+            var picker = new PcmSelectViewModel(prompt, includeAuto);
             picker.SelectedPCMType = picker.PCMTypes[0];
             var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
             {
@@ -61,14 +68,14 @@ namespace PCMHammerAvalonia.Services
             else
                 await dialog.ShowAsync();
 
-            return accepted ? picker.SelectedPCMType : PcmType.Undefined;
+            return accepted ? picker.SelectedPCMType : null;
 #else
             Window? owner = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
             if (owner == null)
-                return PcmType.Undefined;
+                return null;
 
-            var dialog = new PcmTypeSelectDialogBox(prompt);
-            return await dialog.ShowDialog<bool?>(owner) == true ? dialog.SelectedPCMType : PcmType.Undefined;
+            var dialog = new PcmTypeSelectDialogBox(prompt, includeAuto);
+            return await dialog.ShowDialog<bool?>(owner) == true ? dialog.SelectedPCMType : null;
 #endif
         }
 
