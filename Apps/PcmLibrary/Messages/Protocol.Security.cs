@@ -67,10 +67,42 @@ namespace PcmHacking
         }
 
         /// <summary>
+        /// Indicates whether a message is the PCM's reply to a send-key request: addressed to the
+        /// tool, from the PCM, and either a sendKey reply (67 02) or a negative response to mode 27
+        /// (7F 27). Anything else, such as a module's 68 00 reply to the broadcast "disable normal
+        /// communication", is unrelated traffic and says nothing about the unlock. The priority byte
+        /// is not checked, because modules do not all use the same one.
+        /// </summary>
+        public bool IsUnlockReply(byte[] response)
+        {
+            if (response == null || response.Length < 5)
+            {
+                return false;
+            }
+
+            if (response[1] != ToolId || response[2] != TargetVPWId)
+            {
+                return false;
+            }
+
+            bool sendKeyReply = response[3] == Mode.Seed + Mode.Response && response[4] == Submode.SendKey;
+            bool negativeReply = response[3] == Mode.NegativeResponse && response[4] == Mode.Seed;
+            return sendKeyReply || negativeReply;
+        }
+
+        /// <summary>
         /// Determine whether we were able to unlock the PCM.
         /// </summary>
         public Response<bool> ParseUnlockResponse(byte[] unlockResponse, out string errorMessage)
         {
+            // Check what the message is before how long it is: a short message from another module
+            // is not a truncated unlock reply.
+            if (!IsUnlockReply(unlockResponse))
+            {
+                errorMessage = $"Not a reply to the unlock request: {unlockResponse.ToHex()}";
+                return Response.Create(ResponseStatus.UnexpectedResponse, false);
+            }
+
             if (unlockResponse.Length < 6)
             {
                 errorMessage = $"Unlock response truncated, expected 6 bytes, got {unlockResponse.Length} bytes.";

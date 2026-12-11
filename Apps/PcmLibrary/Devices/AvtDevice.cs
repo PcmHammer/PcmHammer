@@ -269,7 +269,7 @@ namespace PcmHacking
                 }
                 else
                 {
-                    this.Logger.AddDebugMessage("Waited 2seconds.. no data present");
+                    this.Logger.AddDebugMessage($"AVT: no data after {this.receiveTimeoutMs} ms.");
                     return Response.Create(ResponseStatus.Timeout, (Message)null!);
                 }
             }
@@ -489,16 +489,31 @@ namespace PcmHacking
                 }
             }
 
-            Response<Message> response = await ReadAVTPacket();
-            if (response.Status == ResponseStatus.Success)
+            // VPW: one packet per read. When the inbound filter drops it (another module's traffic),
+            // read again rather than returning with nothing queued, which the caller would take for
+            // silence and count against its attempts - the same as the CAN path above. Bounded so a
+            // bus that never stops talking still returns.
+            for (int frame = 0; frame < MaxFilteredFramesPerReceive; frame++)
             {
-                this.Logger.AddDebugMessage("RX: " + response.Value.GetBytes().ToHex());
-                this.Enqueue(response.Value);
-                return;
-            }
+                Response<Message> response = await ReadAVTPacket();
+                if (response.Status != ResponseStatus.Success)
+                {
+                    this.Logger.AddDebugMessage("AVT: no message waiting.");
+                    return;
+                }
 
-            this.Logger.AddDebugMessage("AVT: no message waiting.");
+                this.Logger.AddDebugMessage("RX: " + response.Value.GetBytes().ToHex());
+                if (this.Enqueue(response.Value))
+                {
+                    return;
+                }
+            }
         }
+
+        /// <summary>
+        /// How many filtered-out VPW frames one receive reads past before it gives up.
+        /// </summary>
+        private const int MaxFilteredFramesPerReceive = 50;
         
         /// <summary>
         /// Set the interface to low (false) or high (true) speed

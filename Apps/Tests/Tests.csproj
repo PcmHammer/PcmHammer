@@ -76,6 +76,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AvtTests.cs" />
+    <Compile Include="VpwUnlockTests.cs" />
     <Compile Include="BootLoaderWriteTests.cs" />
     <Compile Include="BootLoaderWritePlanTests.cs" />
     <Compile Include="BusMonitorFilterTests.cs" />

@@ -28,20 +28,28 @@ namespace PcmHacking
             await this.device.SendMessage(suppressChatter);
             await this.notifier.ForceNotify();
 
+            // The request is a broadcast, so every module that supports it answers (68 00). Read
+            // them all, until the bus goes quiet or a second has passed, so none is left queued for
+            // the next exchange to mistake for its own reply.
             Stopwatch stopwatch = new Stopwatch();
             stopwatch.Start();
+            int replies = 0;
             while (stopwatch.ElapsedMilliseconds < 1000)
             {
                 Message received = await this.device.ReceiveMessage();
                 if (received != null)
                 {
+                    replies++;
                     logger.AddDebugMessage("Ignoring chatter: " + received.ToString());
+                    continue;
+                }
+
+                if (replies > 0)
+                {
                     break;
                 }
-                else
-                {
-                    await Task.Delay(100);
-                }
+
+                await Task.Delay(100);
             }
         }
 

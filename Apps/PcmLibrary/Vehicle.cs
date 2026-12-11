@@ -415,8 +415,10 @@ namespace PcmHacking
             // start over so a permanently locked PCM still reports failure.
             const int MaxUnlockAttempts = 3;
 
-            // Disambiguates the 67 01 37 seed response below; must persist across unlock attempts.
-            bool keyAttempted = false;
+            // Disambiguates the 67 01 37 seed response below: true only when the PCM answered our
+            // last key with "too many attempts" or "time delay not expired". Must persist across
+            // unlock attempts.
+            bool lastKeyRejected = false;
 
             for (int unlockAttempt = 1; unlockAttempt <= MaxUnlockAttempts; unlockAttempt++)
             {
@@ -502,14 +504,16 @@ namespace PcmHacking
                         byte[] seedBytes = seedResponse.GetBytes();
 
                         // 67 01 37 means both "already unlocked" and "seed refused, delay still
-                        // active" - same bytes, only context tells them apart. A delay can only exist
-                        // after a rejected key, so before any key this is "already unlocked". A truly
-                        // locked first request is still caught later when upload permission is refused.
-			// TODO: This works, but does not sound right. Investigate more deeply and update
-			// comment and/or logic.
+                        // active" - same bytes, only context tells them apart. A delay follows a
+                        // rejected key, so unless the PCM rejected our last key this is "already
+                        // unlocked". That includes a key whose reply was lost: a non-stream interface
+                        // (ScanTool's STPX R:1) can capture another message instead, and Bluetooth can
+                        // mangle it, and a PCM that accepted the key then answers the fresh seed
+                        // request with 67 01 37. A truly locked PCM is still caught later, when upload
+                        // permission is refused.
                         if (this.protocol.IsSecurityDelayActive(seedBytes))
                         {
-                            if (!keyAttempted)
+                            if (!lastKeyRejected)
                             {
                                 logger.AddUserMessage("PCM is already unlocked.");
                                 return true;
@@ -600,7 +604,7 @@ namespace PcmHacking
                 }
 
                 logger.AddDebugMessage("Sending unlock request (" + seedValue.ToString("X4") + ", " + key.ToString("X4") + ")");
-                keyAttempted = true;
+                lastKeyRejected = false;
                 Message unlockRequest = this.protocol.CreateUnlockRequest(key);
                 if (!await this.TrySendMessage(unlockRequest, "unlock request"))
                 {
@@ -610,6 +614,14 @@ namespace PcmHacking
 
                 bool retryAfterDelay = false;
                 bool gotMalformed = false;
+                bool keyAnswered = false;
+
+                // Messages that are not a reply to the key (e.g. a late 68 00 from the PCM's answer
+                // to the broadcast "disable normal communication") are skipped without spending an
+                // attempt, so they can neither hide the real reply nor trigger a fresh seed. Skipping
+                // is bounded so a module that never stops talking still ends the wait.
+                const int MaxUnrelatedMessages = 20;
+                int unrelatedMessages = 0;
                 for (int attempt = 1; attempt < MaxReceiveAttempts; attempt++)
                 {
                     if (cancellationToken.IsCancellationRequested)
@@ -631,13 +643,31 @@ namespace PcmHacking
                     }
 
                     byte[] unlockBytes = unlockResponse.GetBytes();
+                    if (!this.protocol.IsUnlockReply(unlockBytes) && unrelatedMessages < MaxUnrelatedMessages)
+                    {
+                        unrelatedMessages++;
+                        logger.AddDebugMessage("Ignoring message that is not an unlock reply: " + unlockBytes.ToHex());
+                        attempt--;
+                        continue;
+                    }
+
+                    bool isUnlockReply = this.protocol.IsUnlockReply(unlockBytes);
+                    keyAnswered = true;
                     Response<bool> result = this.protocol.ParseUnlockResponse(unlockBytes, out string errorMessage);
                     if (errorMessage == null)
                     {
                         return result.Value;
                     }
 
-                    logger.AddUserMessage(errorMessage);
+                    // Other traffic, past the skip limit, is still chatter: keep it off the user's log.
+                    if (isUnlockReply)
+                    {
+                        logger.AddUserMessage(errorMessage);
+                    }
+                    else
+                    {
+                        logger.AddDebugMessage(errorMessage);
+                    }
 
                     // Classify the response, but only when it is a well-formed sendKey reply (so a short
                     // or unrelated message can neither be misread nor index past the end of the array).
@@ -658,24 +688,29 @@ namespace PcmHacking
                     // evaluated. Wait the forced delay and start the exchange over with a fresh seed.
                     if (unlockCode == 0x36 || unlockCode == 0x37)
                     {
+                        lastKeyRejected = true;
                         retryAfterDelay = true;
                         break;
                     }
 
-                    // Anything else (a truncated/garbled frame - e.g. a reply fragmented over
-                    // Bluetooth - or an unrelated message): keep listening for the real reply this
+                    // Anything else (a truncated/garbled reply - e.g. one fragmented over Bluetooth -
+                    // or more unrelated messages than we skip): keep listening for the real reply this
                     // round, but remember we saw a non-answer so we can start over from a fresh seed
                     // if no clean reply arrives.
                     gotMalformed = true;
                 }
 
-                // A malformed/truncated reply is a transient comms glitch, not a security decision
-                // (the PCM already answered; the link just mangled it). Re-run the whole exchange with
-                // a fresh seed and key immediately - no forced security delay - rather than giving up.
-                // This is what makes the re-unlock recover a flaky unlock over Bluetooth.
-                if (gotMalformed && !retryAfterDelay && unlockAttempt < MaxUnlockAttempts)
+                // A malformed/truncated reply, or none at all, is a comms problem, not a security
+                // decision: the PCM may well have accepted the key. Re-run the exchange with a fresh
+                // seed immediately - no forced security delay. If the key was accepted, the PCM answers
+                // the seed request with 67 01 37 and the unlock succeeds there. This is what recovers an
+                // unlock whose reply was mangled over Bluetooth, or not captured by a non-stream
+                // interface (ScanTool's STPX R:1 stops listening after the first reply it gets).
+                if (!retryAfterDelay && (gotMalformed || !keyAnswered) && unlockAttempt < MaxUnlockAttempts)
                 {
-                    logger.AddUserMessage("Unlock reply was incomplete; retrying with a fresh seed.");
+                    logger.AddUserMessage(gotMalformed
+                        ? "Unlock reply was incomplete; retrying with a fresh seed."
+                        : "No reply to the unlock key; retrying with a fresh seed.");
                     continue;
                 }
 

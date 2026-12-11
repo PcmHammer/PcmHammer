@@ -812,8 +812,26 @@ namespace PcmHacking
                 }
             }
 
-            await ReadDVIPacket();
+            // VPW: one packet per read. When the inbound filter drops it (another module's traffic,
+            // e.g. a 68 00 answer to the broadcast "disable normal communication"), read again rather
+            // than returning with nothing queued, which the caller would take for silence and count
+            // against its attempts - the same as the CAN path above. Bounded so a bus that never stops
+            // talking still returns.
+            for (int frame = 0; frame < MaxFilteredFramesPerReceive; frame++)
+            {
+                long dropped = this.DroppedMessageCount;
+                await ReadDVIPacket();
+                if (this.DroppedMessageCount == dropped)
+                {
+                    return;
+                }
+            }
         }
+
+        /// <summary>
+        /// How many filtered-out VPW frames one receive reads past before it gives up.
+        /// </summary>
+        private const int MaxFilteredFramesPerReceive = 50;
 
         /// <summary>Send one raw CAN frame: DVI 0x10 with the 4-byte CAN id then the frame bytes.
         /// With write auto-format off the device transmits these bytes verbatim as the CAN payload.</summary>
