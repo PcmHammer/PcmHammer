@@ -145,10 +145,9 @@ public class MainWindowLogger : ILogger, IDisposable
             Dispatcher.UIThread.Post(() => _viewModel.RetryCount = result);
     }
 
-    public void StatusUpdateKbps(string Kbps)
+    public void StatusUpdateTransferRate(double? kbps)
     {
-        if (double.TryParse(Kbps.Replace(" Kb/s", "").Replace("kbps", ""), out double result))
-            Dispatcher.UIThread.Post(() => _viewModel.TransferRate = result);
+        Dispatcher.UIThread.Post(() => _viewModel.TransferRate = kbps);
     }
 
     public void StatusUpdateReset()
@@ -159,7 +158,7 @@ public class MainWindowLogger : ILogger, IDisposable
             _viewModel.StatusText = "Ready";
             _viewModel.ProgressPercent = 0;
             _viewModel.RetryCount = 0;
-            _viewModel.TransferRate = 0;
+            _viewModel.TransferRate = null;
             _viewModel.TimeRemaining = string.Empty;
         });
     }

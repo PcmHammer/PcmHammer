@@ -20,11 +20,6 @@ namespace PcmHacking
 
         private OSIDInfo pcmInfo = null!;
 
-        // Reported write throughput is the block round-trip rate: bytes moved / time in block
-        // transfers only, so erase, verify, and idle time don't distort the figure.
-        private readonly System.Diagnostics.Stopwatch blockTransferTimer = new System.Diagnostics.Stopwatch();
-        private long blockTransferBytes;
-
         public CanKernelSession(Vehicle vehicle, CanCommands commands, ILogger logger)
         {
             this.vehicle = vehicle;
@@ -200,12 +195,6 @@ namespace PcmHacking
 
         public int MaxWriteBlockSize => this.commands.MaxFlashWriteBlockSize;
 
-        public void BeginWritePass()
-        {
-            this.blockTransferTimer.Reset();
-            this.blockTransferBytes = 0;
-        }
-
         /// <summary>
         /// Compare each in-scope range's on-device CRC32 against the image's, recording both on the
         /// range. The desired CRC is computed locally the same way the kernel computes the actual one.
@@ -293,7 +282,7 @@ namespace PcmHacking
 
         public async Task<Response<bool>> WriteRange(
             MemoryRange range, byte[] image, uint baseAddress, bool justTestWrite,
-            DateTime startTime, uint totalSize, uint bytesRemaining, CancellationToken cancellationToken)
+            TransferRateMeter meter, uint totalSize, uint bytesRemaining, CancellationToken cancellationToken)
         {
             int retryCount = 0;
             int devicePayloadSize = this.commands.MaxFlashWriteBlockSize;
@@ -311,41 +300,27 @@ namespace PcmHacking
                 this.logger.AddDebugMessage(string.Format(
                     "Sending payload with offset 0x{0:X6}, length 0x{1:X4}.", imageOffset, thisPayloadSize));
 
-                TimeSpan elapsed = DateTime.Now - startTime;
                 uint totalWritten = totalSize - bytesRemaining;
-                uint bytesPerSecond = elapsed.TotalSeconds > 0 ? (uint)(totalWritten / elapsed.TotalSeconds) : 0;
-                string timeRemaining = string.Empty;
-                if (bytesPerSecond > 0)
-                {
-                    uint secondsRemaining = bytesRemaining / bytesPerSecond;
-                    timeRemaining = TimeSpan.FromSeconds(secondsRemaining).ToString("mm\\:ss");
-                }
-
-                // Throughput is the block round-trip rate (see blockTransferTimer), not wall-clock time.
-                double transferSeconds = this.blockTransferTimer.Elapsed.TotalSeconds;
-                double blockBytesPerSecond = transferSeconds > 0 ? this.blockTransferBytes / transferSeconds : 0;
 
                 this.logger.StatusUpdateActivity($"Writing {thisPayloadSize} bytes to 0x{flashAddress:X6}");
                 this.logger.StatusUpdatePercentDone((totalSize > 0 && totalWritten * 100 / totalSize > 0) ? $"{totalWritten * 100 / totalSize}%" : string.Empty);
-                this.logger.StatusUpdateTimeRemaining($"T-{timeRemaining}");
-                this.logger.StatusUpdateKbps((blockBytesPerSecond > 0) ? $"{blockBytesPerSecond * 8.00 / 1000.00:0.00} Kbps" : string.Empty);
+                this.logger.StatusUpdateTimeRemaining(meter.FormatRemaining(bytesRemaining));
+                this.logger.StatusUpdateTransferRate(meter.Kbps);
                 if (totalSize > 0)
                 {
                     this.logger.StatusUpdateProgressBar((double)(totalWritten + (uint)thisPayloadSize) / totalSize, true);
                 }
 
-                // WriteFlashBlock owns its retry loop. Time only the block round trip.
-                this.blockTransferTimer.Start();
+                // WriteFlashBlock owns its retry loop.
                 Response<bool> response = await this.commands.WriteFlashBlock(image, imageOffset, thisPayloadSize, flashAddress, justTestWrite, cancellationToken);
-                this.blockTransferTimer.Stop();
                 if (response.Status != ResponseStatus.Success)
                 {
                     return Response.Create(ResponseStatus.Error, false, retryCount + response.RetryCount);
                 }
 
-                this.blockTransferBytes += thisPayloadSize;
                 bytesRemaining -= (uint)thisPayloadSize;
                 retryCount += response.RetryCount;
+                meter.Record(totalSize - bytesRemaining);
             }
 
             return Response.Create(ResponseStatus.Success, true, retryCount);

@@ -90,17 +90,10 @@ public class MainWindowLogger : ILogger, IDisposable
             Application.Current.Dispatcher.BeginInvoke(() => _viewModel.RetryCount = 0);
     }
 
-    public void StatusUpdateKbps(string Kbps)
+    public void StatusUpdateTransferRate(double? kbps)
     {
-        // The library sends the rate as e.g. "45.23 Kbps" (capital K), or an empty string to clear it.
-        // Take the leading numeric token so the unit's text/case can't defeat the parse - a plain
-        // Replace("kbps", ...) misses the capital-K form, so nothing parses and the rate stays at zero
-        // (invisible in the status bar).
-        string number = (Kbps ?? string.Empty).Trim().Split(' ')[0];
-        if (double.TryParse(number, out double result))
-            Application.Current.Dispatcher.BeginInvoke(() => _viewModel.TransferRate = result);
-        else if (string.IsNullOrWhiteSpace(Kbps))
-            Application.Current.Dispatcher.BeginInvoke(() => _viewModel.TransferRate = 0);
+        // Null clears the rate; zero hides it in the status bar.
+        Application.Current.Dispatcher.BeginInvoke(() => _viewModel.TransferRate = kbps ?? 0);
     }
 
     public void StatusUpdateReset()

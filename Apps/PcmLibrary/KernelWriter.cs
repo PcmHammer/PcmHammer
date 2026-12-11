@@ -226,8 +226,8 @@ namespace PcmHacking
             byte[] image, FlashChip flashChip, BlockType relevantBlocks, uint baseAddress,
             CancellationToken cancellationToken)
         {
-            DateTime startTime = DateTime.Now;
-            this.session.BeginWritePass();
+            // One meter for the whole pass, so the erase before each range counts against the speed.
+            TransferRateMeter meter = new TransferRateMeter();
             uint totalSize = this.GetTotalSize(flashChip, relevantBlocks);
             uint bytesRemaining = totalSize;
 
@@ -260,7 +260,7 @@ namespace PcmHacking
 
                 Response<bool> writeResponse = await this.session.WriteRange(
                     range, image, baseAddress, this.writeType == WriteType.TestWrite,
-                    startTime, totalSize, bytesRemaining, cancellationToken);
+                    meter, totalSize, bytesRemaining, cancellationToken);
 
                 if (writeResponse.RetryCount > 0)
                 {

@@ -184,12 +184,12 @@ namespace PcmHacking
                 });
         }
 
-        public override void StatusUpdateKbps(string Kbps)
+        public override void StatusUpdateTransferRate(double? kbps)
         {
             this.statusStatusStrip.Invoke(
                 (MethodInvoker)delegate ()
                 {
-                    this.kbpsToolStripStatusLabel.Text = Kbps;
+                    this.kbpsToolStripStatusLabel.Text = kbps.HasValue ? $"{kbps.Value:0.00} Kbps" : string.Empty;
                 });
         }
 
@@ -200,7 +200,7 @@ namespace PcmHacking
             this.StatusUpdatePercentDone(string.Empty);
             this.StatusUpdateRetryCount(string.Empty);
             this.StatusUpdateProgressBar(0, false);
-            this.StatusUpdateKbps(string.Empty);
+            this.StatusUpdateTransferRate(null);
         }
 
         /// <summary>

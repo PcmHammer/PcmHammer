@@ -97,6 +97,7 @@
     <Compile Include="LoggingTests.cs" />
     <Compile Include="MockLogger.cs" />
     <Compile Include="TestLogger.cs" />
+    <Compile Include="TransferRateMeterTests.cs" />
     <Compile Include="TestPort.cs" />
     <Compile Include="TestScenarios.cs" />
     <Compile Include="ScanToolTests.cs" />

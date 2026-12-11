@@ -220,11 +220,6 @@ namespace PcmHacking
 
         public int MaxWriteBlockSize => this.vehicle.DeviceMaxFlashWriteSendSize - 12;
 
-        /// <summary>VPW reports throughput from wall-clock time, so there is no per-pass timer to reset.</summary>
-        public void BeginWritePass()
-        {
-        }
-
         public async Task<CrcVerificationResult> CompareRanges(
             byte[] image, BlockType relevantBlocks, uint effectiveImageSize, uint baseAddress, CancellationToken cancellationToken)
         {
@@ -281,7 +276,7 @@ namespace PcmHacking
         /// <summary>Copy a single memory range to the PCM. baseAddress is unused on VPW.</summary>
         public async Task<Response<bool>> WriteRange(
             MemoryRange range, byte[] image, uint baseAddress, bool justTestWrite,
-            DateTime startTime, uint totalSize, uint bytesRemaining, CancellationToken cancellationToken)
+            TransferRateMeter meter, uint totalSize, uint bytesRemaining, CancellationToken cancellationToken)
         {
             int retryCount = 0;
             int devicePayloadSize = this.MaxWriteBlockSize; // headers use 10 bytes, sum uses 2 bytes.
@@ -305,20 +300,12 @@ namespace PcmHacking
                     image, startAddress, (int)thisPayloadSize, startAddress,
                     justTestWrite ? BlockCopyType.TestWrite : BlockCopyType.Copy);
 
-                string timeRemaining = string.Empty;
-                TimeSpan elapsed = DateTime.Now - startTime;
                 UInt32 totalWritten = totalSize - bytesRemaining;
-                UInt32 bytesPerSecond = (UInt32)(totalWritten / elapsed.TotalSeconds);
-                if (bytesPerSecond > 0)
-                {
-                    UInt32 secondsRemaining = (UInt32)(bytesRemaining / bytesPerSecond);
-                    timeRemaining = TimeSpan.FromSeconds(secondsRemaining).ToString("mm\\:ss");
-                }
 
                 this.logger.StatusUpdateActivity($"Writing {thisPayloadSize} bytes to 0x{startAddress:X6}");
                 this.logger.StatusUpdatePercentDone((totalWritten * 100 / totalSize > 0) ? $"{totalWritten * 100 / totalSize}%" : string.Empty);
-                this.logger.StatusUpdateTimeRemaining($"T-{timeRemaining}");
-                this.logger.StatusUpdateKbps((bytesPerSecond > 0) ? $"{(double)bytesPerSecond * 8.00 / 1000.00:0.00} Kbps" : string.Empty);
+                this.logger.StatusUpdateTimeRemaining(meter.FormatRemaining(bytesRemaining));
+                this.logger.StatusUpdateTransferRate(meter.Kbps);
                 this.logger.StatusUpdateProgressBar((double)(totalWritten + thisPayloadSize) / totalSize, true);
 
                 await this.vehicle.SetDeviceTimeout(TimeoutScenario.WriteMemoryBlock);
@@ -332,6 +319,7 @@ namespace PcmHacking
 
                 bytesRemaining -= thisPayloadSize;
                 retryCount += response.RetryCount;
+                meter.Record(totalSize - bytesRemaining);
             }
 
             return Response.Create(ResponseStatus.Success, true, retryCount);

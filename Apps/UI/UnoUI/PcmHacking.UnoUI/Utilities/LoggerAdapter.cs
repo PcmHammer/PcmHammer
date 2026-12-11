@@ -179,15 +179,17 @@ namespace PcmHacking.UnoUI.Utilities
             }
         }
 
-        public void StatusUpdateKbps(string Kbps)
+        public void StatusUpdateTransferRate(double? kbps)
         {
+            // The Uno pages show the rate as text, so it is formatted here.
+            string text = kbps.HasValue ? $"{kbps.Value:0.00} Kbps" : string.Empty;
             if (this.Logger != null)
             {
-                this.Logger.StatusUpdateKbps(Kbps);
+                this.Logger.StatusUpdateKbps(text);
             }
             else
             {
-                Debug.WriteLine($"Kbps: {Kbps}");
+                Debug.WriteLine($"Kbps: {text}");
             }
         }
 

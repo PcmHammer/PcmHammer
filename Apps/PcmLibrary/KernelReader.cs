@@ -17,11 +17,6 @@ namespace PcmHacking
         private readonly OSIDInfo pcmInfo;
         private readonly ILogger logger;
 
-        // Reported throughput is the block round-trip rate: bytes moved / time spent in block
-        // transfers only, so re-sync delays and idle time don't distort the figure.
-        private readonly System.Diagnostics.Stopwatch blockTransferTimer = new System.Diagnostics.Stopwatch();
-        private long blockTransferBytes;
-
         public KernelReader(IKernelSession session, OSIDInfo pcmInfo, ILogger logger)
         {
             this.session = session;
@@ -93,8 +88,7 @@ namespace PcmHacking
                 image[i] = 0xFF;
             }
 
-            this.blockTransferTimer.Reset();
-            this.blockTransferBytes = 0;
+            TransferRateMeter meter = new TransferRateMeter();
 
             for (int offset = readStart; offset < imageSize; offset += blockSize)
             {
@@ -126,8 +120,8 @@ namespace PcmHacking
                 }
 
                 Buffer.BlockCopy(block.Value, 0, image, offset, thisBlock);
-                this.blockTransferBytes += thisBlock;
-                this.ReportProgress(progress, offset + thisBlock, imageSize, address);
+                meter.Record(offset + thisBlock - readStart);
+                this.ReportProgress(progress, meter, offset + thisBlock, imageSize, address);
                 // The bare running total, which each UI captions for itself. Zero is reported too:
                 // a blank field looks like the count is missing, where "Retries: 0" says the
                 // transfer is clean.
@@ -156,8 +150,6 @@ namespace PcmHacking
                     return Response.Create(ResponseStatus.Cancelled, Array.Empty<byte>(), attempt - 1);
                 }
 
-                // Time only the block round trip, not the re-sync delay between failed attempts.
-                this.blockTransferTimer.Start();
                 try
                 {
                     response = await this.session.ReadMemoryBlock(address, length, cancellationToken);
@@ -173,10 +165,6 @@ namespace PcmHacking
                     this.logger.AddDebugMessage(string.Format(
                         "Block 0x{0:X6} attempt {1}/{2} threw: {3}",
                         address, attempt, maxAttempts, exception.ToString()));
-                }
-                finally
-                {
-                    this.blockTransferTimer.Stop();
                 }
 
                 if (response.Status == ResponseStatus.Success)
@@ -234,26 +222,16 @@ namespace PcmHacking
         /// Percentage is the 0..1 fraction the UI expects (ReadModel multiplies it by 100), not a
         /// 0..100 number.
         /// </remarks>
-        private void ReportProgress(IProgress<ProgressUpdate>? progress, int bytesRead, int imageSize, uint address)
+        private void ReportProgress(IProgress<ProgressUpdate>? progress, TransferRateMeter meter, int bytesRead, int imageSize, uint address)
         {
             double fraction = imageSize > 0 ? (double)bytesRead / imageSize : 0;
-
-            // Throughput is the block round-trip rate (see blockTransferTimer), not wall-clock time.
-            double transferSeconds = this.blockTransferTimer.Elapsed.TotalSeconds;
-            double rate = transferSeconds > 0 ? this.blockTransferBytes / transferSeconds : 0;
-
-            string timeRemaining = string.Empty;
-            if (rate > 0)
-            {
-                double secondsRemaining = (imageSize - bytesRead) / rate;
-                timeRemaining = TimeSpan.FromSeconds(secondsRemaining).ToString("mm\\:ss");
-            }
+            TimeSpan? remaining = meter.EstimateRemaining(imageSize - bytesRead);
 
             this.logger.StatusUpdateActivity($"Reading 0x{address:X6}");
             this.logger.StatusUpdatePercentDone($"{fraction * 100.0:0}%");
             this.logger.StatusUpdateProgressBar(fraction, true);
-            this.logger.StatusUpdateTimeRemaining($"T-{timeRemaining}");
-            this.logger.StatusUpdateKbps(rate > 0 ? $"{rate * 8.0 / 1000.0:0.00} Kbps" : string.Empty);
+            this.logger.StatusUpdateTimeRemaining(meter.FormatRemaining(imageSize - bytesRead));
+            this.logger.StatusUpdateTransferRate(meter.Kbps);
 
             progress?.Report(new ProgressUpdate
             {
@@ -261,8 +239,8 @@ namespace PcmHacking
                 TotalLength = imageSize,
                 Address = $"0x{address:X6}",
                 Percentage = fraction,
-                Rate = rate,
-                TimeRemaining = timeRemaining,
+                Rate = meter.BytesPerSecond,
+                TimeRemaining = remaining.HasValue ? remaining.Value.ToString("mm\\:ss") : string.Empty,
             });
         }
     }

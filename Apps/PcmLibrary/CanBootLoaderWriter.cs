@@ -118,7 +118,7 @@ namespace PcmHacking
             }
 
             long bytesSent = 0;
-            DateTime startTime = DateTime.Now;
+            TransferRateMeter meter = new TransferRateMeter();
 
             foreach (DownloadPhase phase in phases)
             {
@@ -162,7 +162,12 @@ namespace PcmHacking
                     }
 
                     bytesSent += DataByteCount(request);
-                    this.ReportProgress(bytesSent, totalBytes, startTime);
+                    if (DataByteCount(request) > 0)
+                    {
+                        meter.Record(bytesSent);
+                    }
+
+                    this.ReportProgress(bytesSent, totalBytes, meter);
 
                     // Control messages are logged individually; data messages are covered by the
                     // progress bar.
@@ -222,22 +227,16 @@ namespace PcmHacking
             return true;
         }
 
-        private void ReportProgress(long bytesSent, long totalBytes, DateTime startTime)
+        private void ReportProgress(long bytesSent, long totalBytes, TransferRateMeter meter)
         {
             if (totalBytes <= 0)
             {
                 return;
             }
 
-            TimeSpan elapsed = DateTime.Now - startTime;
-            double bytesPerSecond = elapsed.TotalSeconds > 0 ? bytesSent / elapsed.TotalSeconds : 0;
-            string timeRemaining = bytesPerSecond > 0
-                ? TimeSpan.FromSeconds((totalBytes - bytesSent) / bytesPerSecond).ToString("mm\\:ss")
-                : string.Empty;
-
             this.logger.StatusUpdatePercentDone(string.Format("{0}%", bytesSent * 100 / totalBytes));
-            this.logger.StatusUpdateTimeRemaining("T-" + timeRemaining);
-            this.logger.StatusUpdateKbps(bytesPerSecond > 0 ? string.Format("{0:0.00} Kbps", bytesPerSecond * 8.00 / 1000.00) : string.Empty);
+            this.logger.StatusUpdateTimeRemaining(meter.FormatRemaining(totalBytes - bytesSent));
+            this.logger.StatusUpdateTransferRate(meter.Kbps);
             this.logger.StatusUpdateProgressBar((double)bytesSent / totalBytes, true);
         }
 
