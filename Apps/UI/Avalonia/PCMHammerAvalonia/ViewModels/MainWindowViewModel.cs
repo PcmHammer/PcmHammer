@@ -20,6 +20,8 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly FileDialogService _fileDialogService;
     private readonly Window _parentWindow;
     private CancellationTokenSource? _cancellationTokenSource;
+    // As WinForms' currentWriteType: what a write or verify is doing, so Cancel asks only when it matters.
+    private WriteType _currentWriteType = WriteType.None;
 
     // A kernel operation's exit reboots the PCM; an unlock within ~10s of that reboot lands in the PCM's
     // power-on security window and the kernel upload is refused (7F 34), or the unlock reply is odd/short.
@@ -797,10 +799,11 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanCancel))]
     public async Task CancelCurrent()
     {
-        if (IsOperationRunning)
+        // As in WinForms, only a real write or a verify gets the warning; a read or a test write does not.
+        if (_currentWriteType != WriteType.None && _currentWriteType != WriteType.TestWrite)
         {
-            string warningMessage = "Canceling now could leave your PCM in an unbootable state (bricked)." + Environment.NewLine +
-                                "Are you absolutely sure you want to take that risk?";
+            string warningMessage = "Canceling now could make your PCM unusable." + Environment.NewLine +
+                                "Are you sure you want to take that risk?";
             bool proceedWithCancel = await PcmFlasher.PromptForYesNo(warningMessage, "PCM Hammer");
 
             if (!proceedWithCancel)
@@ -1133,6 +1136,7 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = true;
             StatusText = "Comparing PCM Blocks...";
             _cancellationTokenSource = new CancellationTokenSource();
+            _currentWriteType = WriteType.Compare;
 
             PcmType forcedPcmType = useAutoPcmType ? PcmType.Undefined : selectedPcmType;
 
@@ -1162,6 +1166,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
+            _currentWriteType = WriteType.None;
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
@@ -1394,6 +1399,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             IsOperationRunning = true;
             _cancellationTokenSource = new CancellationTokenSource();
+            _currentWriteType = writeType;
 
             await WaitForPcmReadyAsync();
 
@@ -1429,6 +1435,7 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             _lastKernelOperationUtc = DateTime.UtcNow;
+            _currentWriteType = WriteType.None;
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
