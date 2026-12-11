@@ -2,6 +2,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PcmHacking;
+using PCMHammerAvalonia.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -152,7 +153,8 @@ public partial class BusMonitorViewModel : ObservableObject
                     break;
 
                 case VPWMonitorReadiness.FourXDisabled:
-                    StatusText = readiness.Replace(Environment.NewLine + Environment.NewLine, " ");
+                    // A pop-up, as in WinForms: a status line is easy to miss and the monitor just does not start.
+                    await AlertPopup.ShowAsync(readiness, "Bus Monitor");
                     return;
             }
         }
