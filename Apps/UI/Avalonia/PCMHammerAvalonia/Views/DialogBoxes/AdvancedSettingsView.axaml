@@ -1,0 +1,38 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PCMHammerAvalonia.ViewModels"
+             x:Class="PCMHammerAvalonia.Views.DialogBoxes.AdvancedSettingsView"
+             x:DataType="vm:SettingsViewModel">
+
+    <!-- The phone's Settings: only the options that apply there. They are for this session only, take effect at
+         once and are never saved (as in WinForms). The folders and the save-on-exit options are desktop settings:
+         on the phone the logs and files go through the system file picker. -->
+    <StackPanel Spacing="4" Margin="16">
+        <TextBlock Text="Advanced (this session only)" FontWeight="Bold" Margin="0,0,0,4"/>
+
+        <CheckBox Content="Force write all flash sectors"
+                  IsChecked="{Binding ForceWriteAllSectors}"/>
+        <TextBlock FontStyle="Oblique" Opacity="0.5" TextWrapping="Wrap"
+                   Text="Erase and rewrite every in-scope sector even when its CRC already matches. Slower and adds flash wear; useful for recovery."/>
+
+        <CheckBox x:Name="CrossFlashBox" IsChecked="{Binding AllowCrossFlashing}">
+            <TextBlock Text="Allow cross flashing" Foreground="Red"/>
+        </CheckBox>
+        <TextBlock FontStyle="Oblique" Opacity="0.5" TextWrapping="Wrap"
+                   Text="Relax the file-versus-PCM compatibility checks so an incompatible file can be written. Advanced recovery only; this can brick a PCM."/>
+
+        <!-- The brick-risk question sits inside this dialog, because only one dialog can be open at a time on the phone. -->
+        <Border x:Name="BrickPrompt" IsVisible="False" Margin="0,8,0,0" Padding="10" CornerRadius="4"
+                BorderThickness="1" BorderBrush="Red">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Brick Risk" FontWeight="Bold" Foreground="Red"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="This setting disables cross flash protection. It allows you to brick your pcm with an incompatible file. For advanced recovery and developer use only. Continue?"/>
+                <Grid ColumnDefinitions="*,*">
+                    <Button x:Name="BrickNo" Content="No" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,5,0"/>
+                    <Button x:Name="BrickYes" Content="Yes" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="5,0,0,0"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>
