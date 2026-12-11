@@ -15,10 +15,9 @@ namespace PCMHammerAvalonia.Services
         public Task Alert(string message, string title) => AlertPopup.ShowAsync(message, title);
 
         // Message first, then title: the order PcmLibrary passes them in (and the WinForms app's prompt takes them).
-        // The read runs on a worker thread, so each prompt opens its window on the UI thread.
+        // The read runs on a worker thread; AskYesNoAsync opens the question on the UI thread.
         public static Task<bool> PromptForYesNo(string message, string title) =>
-            UiThread.RunAsync(async () =>
-                await MessageBox.ShowAsync(message, title, MessageBoxButton.YesNo) == MessageBoxResult.Yes);
+            AlertPopup.AskYesNoAsync(message, title);
 
         // Asked when the finished read could not be saved. Null (cancelled) gives the file up.
         private async Task<string?> PromptForFilePath()
