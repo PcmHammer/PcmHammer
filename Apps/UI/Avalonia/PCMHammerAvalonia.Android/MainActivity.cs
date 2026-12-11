@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using Android.App;
 using Android.Content.PM;
 using Android.OS;
+using Android.Views;
 using Avalonia;
 using Avalonia.Android;
+using PCMHammerAvalonia.Services;
 
 namespace PCMHammerAvalonia.Android;
 
@@ -20,6 +22,25 @@ public class MainActivity : AvaloniaMainActivity
     {
         base.OnCreate(savedInstanceState);
         this.RequestBluetoothPermissions();
+    }
+
+    // While an operation runs, keep the screen on: Android dims and locks the phone, which can drop the
+    // Bluetooth adapter and abort a read or write part-way (the Windows app does the equivalent with
+    // AwayMode).
+    protected override void OnResume()
+    {
+        base.OnResume();
+        KeepAwake.Handler = keepAwake => RunOnUiThread(() =>
+        {
+            if (keepAwake)
+            {
+                Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+            }
+            else
+            {
+                Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
+            }
+        });
     }
 
     // Bluetooth needs runtime permission: SCAN/CONNECT on API 31+, otherwise location (required to
