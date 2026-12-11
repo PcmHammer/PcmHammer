@@ -1758,18 +1758,12 @@ public partial class MainWindowViewModel : ObservableObject
         // "Build: <date>" unless the exe carries a release file version (see Apps/RELEASE.md).
         string versionLine = AppInfo.GetVersionOrBuildLine(Generated.BuildTime);
 
-        // Add user messages to the log
+        // User messages go to the debug log as well, so these are not added there a second time.
         _logger.AddUserMessage("PCM Hammer");
         _logger.AddUserMessage(AppInfo.CopyrightNotice);
         _logger.AddUserMessage(versionLine);
         _logger.AddUserMessage(AppInfo.GetRunningAtMessage());
         _logger.AddUserMessage("Thanks for using PCM Hammer.");
-        // Add debug messages to the debug log
-        _logger.AddDebugMessage("PCM Hammer");
-        _logger.AddDebugMessage(AppInfo.CopyrightNotice);
-        _logger.AddDebugMessage(versionLine);
-        _logger.AddDebugMessage(AppInfo.GetRunningAtMessage());
-        _logger.AddDebugMessage("Thanks for using PCM Hammer.");
     }
 
     /// <summary>
