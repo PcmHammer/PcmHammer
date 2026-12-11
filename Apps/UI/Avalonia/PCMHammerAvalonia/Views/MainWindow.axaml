@@ -66,6 +66,8 @@
                 <StackPanel Spacing="8">
                     <GroupBox Header="Device">
                         <StackPanel Spacing="5">
+                            <TextBlock Text="{Binding DeviceDescription}" TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding DeviceDescription}"/>
                             <Button Content="_Select Device"    
                                     Command="{Binding SelectDeviceCommand}"
                                     CommandParameter="{Binding RelativeSource={RelativeSource AncestorType=Window}}"

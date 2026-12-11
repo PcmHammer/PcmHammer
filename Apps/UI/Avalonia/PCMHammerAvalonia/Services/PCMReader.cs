@@ -2,6 +2,7 @@
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using PcmHacking;
+using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.ViewModels;
 using PCMHammerAvalonia.Views;
 using PCMHammerAvalonia.Views.DialogBoxes;
@@ -14,15 +15,14 @@ namespace PCMHammerAvalonia.Services
         public Task Alert(string message, string title) => AlertPopup.ShowAsync(message, title);
 
         // Message first, then title: the order PcmLibrary passes them in (and the WinForms app's prompt takes them).
-        public static async Task<bool> PromptForYesNo(string message, string title)
-        {
-            return await AlertPopup.AskYesNoAsync(message, title);
-        }
+        // The read runs on a worker thread; AskYesNoAsync opens the question on the UI thread.
+        public static Task<bool> PromptForYesNo(string message, string title) =>
+            AlertPopup.AskYesNoAsync(message, title);
 
         // Asked when the finished read could not be saved. Null (cancelled) gives the file up.
         private async Task<string?> PromptForFilePath()
         {
-            string? path = await fileDialogService.SaveBinFileDialog();
+            string? path = await UiThread.RunAsync(fileDialogService.SaveBinFileDialog);
             if (path != null)
             {
                 logger.AddUserMessage("Will save to " + path);
@@ -32,7 +32,9 @@ namespace PCMHammerAvalonia.Services
         }
 
         // The question WinForms asks when the PCM will not report its operating system ID.
-        private static async Task<PcmType> PromptForPcmType()
+        private static Task<PcmType> PromptForPcmType() => UiThread.RunAsync(ShowPcmTypePrompt);
+
+        private static async Task<PcmType> ShowPcmTypePrompt()
         {
             string prompt = "The PCM could not be identified automatically." + Environment.NewLine +
                 "Select the PCM type to continue:";
@@ -139,7 +141,7 @@ namespace PCMHammerAvalonia.Services
                         vehicle,
                         // Wait for any question the action asks, not just for it to start.
                         async (action) => await Dispatcher.UIThread.InvokeAsync(() => AsyncVoidWaiter.RunAsync(action)),
-                        promptForFilePath,
+                        () => UiThread.RunAsync(promptForFilePath),
                         () => Task.FromResult(PcmType.Undefined),
                         Alert,
                         PromptForYesNo,

@@ -32,6 +32,8 @@ The PCMs that can be logged are listed in the Supported PCMs table in the PCM Ha
 
 ### The window, tab by tab
 
+On the desktop, hold **Alt** to see a letter underlined on each button and tick box on the screen; Alt and that letter press it (for example Alt+C connects and Alt+L starts or stops logging).
+
 #### Top row
 
 **Connect / Disconnect**, **Start Logging / Stop Logging**, **Record / Stop Recording** and **Save Log**, which keeps the last recording once it has stopped. The title bar shows the current profile, what the logger is doing (Logging, Recording or Playback) and a `*` when the profile has unsaved changes. The line along the bottom shows status messages.

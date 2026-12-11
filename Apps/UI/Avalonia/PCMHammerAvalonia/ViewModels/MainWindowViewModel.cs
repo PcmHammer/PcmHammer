@@ -20,6 +20,8 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly FileDialogService _fileDialogService;
     private readonly Window _parentWindow;
     private CancellationTokenSource? _cancellationTokenSource;
+    // As WinForms' currentWriteType: what a write or verify is doing, so Cancel asks only when it matters.
+    private WriteType _currentWriteType = WriteType.None;
 
     // A kernel operation's exit reboots the PCM; an unlock within ~10s of that reboot lands in the PCM's
     // power-on security window and the kernel upload is refused (7F 34), or the unlock reply is odd/short.
@@ -99,7 +101,25 @@ public partial class MainWindowViewModel : ObservableObject
     public partial string TimeRemaining { get; set; } = "00:00 Remaining";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeviceDescription))]
     public partial Vehicle? Vehicle { get; set; }
+
+    // What the Device box shows, as in WinForms: the device once it is connected, "Connecting, please
+    // wait..." while the saved device is reconnected, "Select another device." after a failure, else
+    // "No interface selected".
+    public string DeviceDescription =>
+        IsRestoringDevice ? "Connecting, please wait..." :
+        Vehicle != null ? Vehicle.DeviceDescription :
+        _deviceFailed ? "Select another device." :
+        "No interface selected";
+
+    private bool _deviceFailed;
+
+    private void SetDeviceFailed(bool failed)
+    {
+        _deviceFailed = failed;
+        OnPropertyChanged(nameof(DeviceDescription));
+    }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveResultsLogCommand))]
@@ -133,6 +153,7 @@ public partial class MainWindowViewModel : ObservableObject
     // would open the same port while the reconnect still holds it.
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SelectDeviceCommand))]
+    [NotifyPropertyChangedFor(nameof(DeviceDescription))]
     public partial bool IsRestoringDevice { get; set; }
 
     #endregion
@@ -220,6 +241,34 @@ public partial class MainWindowViewModel : ObservableObject
 
         StatusText = "Brute Force Unlocking...";
 
+        bool? result;
+#if ANDROID
+        // Android has no Window to open, so the dialog is an overlay on the main view.
+        IsDrawerOpen = false;
+        var viewModel = new BruteForceViewModel(Vehicle, _logger);
+        var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+        {
+            Title = "Brute Force Unlock",
+            Content = new Views.DialogBoxes.BruteForceView { DataContext = viewModel },
+        };
+        viewModel.RequestClose += () => dialog.Hide();
+
+        // Same as the desktop window: closing while it runs stops the search first.
+        dialog.Closing += (_, e) =>
+        {
+            if (viewModel.BruteForceRunning)
+            {
+                e.Cancel = true;
+                viewModel.StopBruteForceCommand.Execute(null);
+                viewModel.StatusText = "Stopping...";
+            }
+        };
+
+        TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+        if (topLevel != null) await dialog.ShowAsync(topLevel);
+        else await dialog.ShowAsync();
+        result = true;
+#else
         Window? owner = null;
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             owner = desktop.MainWindow;
@@ -227,7 +276,8 @@ public partial class MainWindowViewModel : ObservableObject
         var dialog = new BruteForceDialogBox(vehicle: Vehicle, logger: _logger);
 
         // Pass 'this' (the current parent window) to make it modal
-        bool? result = await dialog.ShowDialog<bool?>(owner!);
+        result = await dialog.ShowDialog<bool?>(owner!);
+#endif
         StatusText = result == true ? "Brute Force Unlock Completed." : "Ready";
     }
 
@@ -352,7 +402,7 @@ public partial class MainWindowViewModel : ObservableObject
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
                 owner = desktop.MainWindow;
 
-            var dialog = new BusMonitorDialogBox(Vehicle, _logger);
+            var dialog = new BusMonitorDialogBox(Vehicle, _logger, (name, text) => SaveLogFileAsync(name, text));
             await dialog.ShowDialog<bool?>(owner!);
 #endif
         }
@@ -534,7 +584,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             owner = desktop.MainWindow;
 
-        var dialog = new SettingsWindow(_fileDialogService, _settingsService);
+        var dialog = new SettingsWindow(_fileDialogService, _settingsService, _logger);
 
         // Pass 'this' (the current parent window) to make it modal
         bool? result = await dialog.ShowDialog<bool?>(owner!);
@@ -797,10 +847,11 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanCancel))]
     public async Task CancelCurrent()
     {
-        if (IsOperationRunning)
+        // As in WinForms, only a real write or a verify gets the warning; a read or a test write does not.
+        if (_currentWriteType != WriteType.None && _currentWriteType != WriteType.TestWrite)
         {
-            string warningMessage = "Canceling now could leave your PCM in an unbootable state (bricked)." + Environment.NewLine +
-                                "Are you absolutely sure you want to take that risk?";
+            string warningMessage = "Canceling now could make your PCM unusable." + Environment.NewLine +
+                                "Are you sure you want to take that risk?";
             bool proceedWithCancel = await PcmFlasher.PromptForYesNo(warningMessage, "PCM Hammer");
 
             if (!proceedWithCancel)
@@ -1016,12 +1067,15 @@ public partial class MainWindowViewModel : ObservableObject
 
             StatusText = "Reading PCM Contents...";
 
-            // Await the async reader directly without wrapping in Task.Run
-            success = await PcmReader!.ReadPcmAsync(
+            // On a worker thread: J2534 reads block, and on the UI thread they froze the window for
+            // the whole read. The reader's prompts come back to the UI thread themselves.
+            PcmReader reader = PcmReader!;
+            CancellationToken token = _cancellationTokenSource.Token;
+            success = await Task.Run(() => reader.ReadPcmAsync(
                 path,
                 useAutoPcmType,
                 selectedPcmType,
-                _cancellationTokenSource.Token);
+                token));
 
             StatusText = success ? "Read Completed Successfully!" : "Read Failed.";
             if (success) RememberConnectionVerified();
@@ -1161,16 +1215,20 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = true;
             StatusText = "Comparing PCM Blocks...";
             _cancellationTokenSource = new CancellationTokenSource();
+            _currentWriteType = WriteType.Compare;
 
             PcmType forcedPcmType = useAutoPcmType ? PcmType.Undefined : selectedPcmType;
 
-            bool success = await PcmFlasher.WritePcmAsync(
+            // On a worker thread, as for a read: the device calls block.
+            PcmFlasher flasher = PcmFlasher;
+            CancellationToken token = _cancellationTokenSource.Token;
+            bool success = await Task.Run(() => flasher.WritePcmAsync(
                 WriteType.Compare,
                 selectedFilePath,
                 useAutoPcmType,
                 forcedPcmType,
                 suppressOSIDWarning: false,
-                _cancellationTokenSource.Token);
+                token));
 
             StatusText = success ? "Comparison Complete!" : "Comparison Found Differences or Failed.";
             if (success) RememberConnectionVerified();
@@ -1187,6 +1245,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
+            _currentWriteType = WriteType.None;
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
@@ -1389,6 +1448,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
 
         StatusText = "Ready";
+        SetDeviceFailed(true);
 
         return false; // Failed or timed out; needs UI fallback
     }
@@ -1419,6 +1479,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             IsOperationRunning = true;
             _cancellationTokenSource = new CancellationTokenSource();
+            _currentWriteType = writeType;
 
             await WaitForPcmReadyAsync();
 
@@ -1426,14 +1487,17 @@ public partial class MainWindowViewModel : ObservableObject
 
             bool useAuto = pcmType == PcmType.Undefined;
 
-            // FIX 2: Await WritePcmAsync directly without Task.Run wrapping
-            bool success = await PcmFlasher.WritePcmAsync(
+            // On a worker thread, as for a read: the device calls block. The write's questions come
+            // back to the UI thread themselves.
+            PcmFlasher flasher = PcmFlasher;
+            CancellationToken token = _cancellationTokenSource.Token;
+            bool success = await Task.Run(() => flasher.WritePcmAsync(
                 writeType,
                 selectedFilePath,
                 useAutoPcmType: useAuto,
                 selectedPcmType: pcmType,
-                cancellationToken: _cancellationTokenSource.Token,
-                suppressOSIDWarning: suppressOSIDWarning);
+                cancellationToken: token,
+                suppressOSIDWarning: suppressOSIDWarning));
 
             StatusText = success ? "Write Operation Completed." : "Write Operation Failed.";
             if (success) RememberConnectionVerified();
@@ -1451,6 +1515,7 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             _lastKernelOperationUtc = DateTime.UtcNow;
+            _currentWriteType = WriteType.None;
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
@@ -1668,6 +1733,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (!connected)
         {
             ReleaseVehicle();
+            SetDeviceFailed(true);
         }
     }
 
@@ -1726,6 +1792,16 @@ public partial class MainWindowViewModel : ObservableObject
             UserDefinedKey = userDefinedKey
         };
         OnPropertyChanged(nameof(IsUserDefinedKeySet));
+        SetDeviceFailed(false);
+
+        // As in WinForms: a device without 4x cannot use the setting, so the stored choice goes back to
+        // its default, and a later device that has 4x starts with it on.
+        if (!Vehicle.Supports4X)
+        {
+            _settingsService.Settings.SavedDevice4xCommunicationEnabled = true;
+            _settingsService.SaveSettings();
+            Vehicle.Enable4xReadWrite = true;
+        }
 
         _logger.AddDebugMessage($"Vehicle pipeline established for: {workingDevice.GetDeviceType()}");
 
@@ -1742,18 +1818,12 @@ public partial class MainWindowViewModel : ObservableObject
         // "Build: <date>" unless the exe carries a release file version (see Apps/RELEASE.md).
         string versionLine = AppInfo.GetVersionOrBuildLine(Generated.BuildTime);
 
-        // Add user messages to the log
+        // User messages go to the debug log as well, so these are not added there a second time.
         _logger.AddUserMessage("PCM Hammer");
         _logger.AddUserMessage(AppInfo.CopyrightNotice);
         _logger.AddUserMessage(versionLine);
         _logger.AddUserMessage(AppInfo.GetRunningAtMessage());
         _logger.AddUserMessage("Thanks for using PCM Hammer.");
-        // Add debug messages to the debug log
-        _logger.AddDebugMessage("PCM Hammer");
-        _logger.AddDebugMessage(AppInfo.CopyrightNotice);
-        _logger.AddDebugMessage(versionLine);
-        _logger.AddDebugMessage(AppInfo.GetRunningAtMessage());
-        _logger.AddDebugMessage("Thanks for using PCM Hammer.");
     }
 
     /// <summary>

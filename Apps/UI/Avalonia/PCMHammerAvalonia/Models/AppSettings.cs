@@ -8,7 +8,8 @@ public class AppSettings
     public string SavedSerialPort { get; set; } = string.Empty;
     public string SavedSerialDevice { get; set; } = string.Empty;
     public string SavedJ2534Device { get; set; } = string.Empty;
-    public bool SavedDevice4xCommunicationEnabled { get; set; } = false;
+    // On unless the user turns it off, as in WinForms (Enable4xReadWrite defaults to True).
+    public bool SavedDevice4xCommunicationEnabled { get; set; } = true;
     public bool UseLogSaveAsDialog { get; set; } = true;
     public string LogDirectory { get; set; } = string.Empty;
     public string BinDirectory { get; set; } = string.Empty;

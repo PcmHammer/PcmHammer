@@ -46,6 +46,26 @@
             </Grid>
         </HeaderedContentControl>
 
+        <!-- Advanced options: this session only, applied at once, never saved (as in WinForms) -->
+        <HeaderedContentControl Header="Advanced (this session only)">
+            <StackPanel Spacing="4">
+                <CheckBox Content="Force write all flash sectors"
+                          IsChecked="{Binding ForceWriteAllSectors}"/>
+                <TextBlock FontStyle="Oblique"
+                           Opacity="0.5"
+                           TextWrapping="Wrap"
+                           Text="Erase and rewrite every in-scope sector even when its CRC already matches. Slower and adds flash wear; useful for recovery."/>
+
+                <CheckBox IsChecked="{Binding AllowCrossFlashing}">
+                    <TextBlock Text="Allow cross flashing" Foreground="Red"/>
+                </CheckBox>
+                <TextBlock FontStyle="Oblique"
+                           Opacity="0.5"
+                           TextWrapping="Wrap"
+                           Text="Relax the file-versus-PCM compatibility checks so an incompatible file can be written. Advanced recovery only; this can brick a PCM."/>
+            </StackPanel>
+        </HeaderedContentControl>
+
         <!-- Logging Section -->
         <HeaderedContentControl Header="Logging">
             <StackPanel Spacing="4">

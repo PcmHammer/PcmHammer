@@ -114,7 +114,9 @@ public partial class MainWindowViewModel
             _cancellationTokenSource.Token.ThrowIfCancellationRequested();
 
             StatusText = name + "...";
-            bool success = await operation(_cancellationTokenSource.Token);
+            // On a worker thread, as for a normal read or write: the device calls block.
+            CancellationToken token = _cancellationTokenSource.Token;
+            bool success = await Task.Run(() => operation(token));
             outcome = name + (success ? " completed." : " failed.");
             if (success) RememberConnectionVerified();
         }
