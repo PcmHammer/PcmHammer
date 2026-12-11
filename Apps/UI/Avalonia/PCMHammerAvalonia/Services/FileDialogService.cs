@@ -142,8 +142,11 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
         var storageProvider = GetStorageProvider();
         if (storageProvider == null) return null;
 
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        IStorageFolder? startLocation = await storageProvider.TryGetFolderFromPathAsync(baseDir);
+        // Start in the Log Directory setting, as WinForms does, when it names a folder that exists.
+        string? logDir = settingsService.Settings.LogDirectory;
+        IStorageFolder? startLocation = !string.IsNullOrWhiteSpace(logDir) && Directory.Exists(logDir)
+            ? await storageProvider.TryGetFolderFromPathAsync(logDir)
+            : null;
 
         var options = new FilePickerSaveOptions
         {
