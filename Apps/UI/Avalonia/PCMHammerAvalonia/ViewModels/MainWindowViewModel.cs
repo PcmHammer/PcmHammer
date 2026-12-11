@@ -101,7 +101,25 @@ public partial class MainWindowViewModel : ObservableObject
     public partial string TimeRemaining { get; set; } = "00:00 Remaining";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeviceDescription))]
     public partial Vehicle? Vehicle { get; set; }
+
+    // What the Device box shows, as in WinForms: the device once it is connected, "Connecting, please
+    // wait..." while the saved device is reconnected, "Select another device." after a failure, else
+    // "No interface selected".
+    public string DeviceDescription =>
+        IsRestoringDevice ? "Connecting, please wait..." :
+        Vehicle != null ? Vehicle.DeviceDescription :
+        _deviceFailed ? "Select another device." :
+        "No interface selected";
+
+    private bool _deviceFailed;
+
+    private void SetDeviceFailed(bool failed)
+    {
+        _deviceFailed = failed;
+        OnPropertyChanged(nameof(DeviceDescription));
+    }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveResultsLogCommand))]
@@ -135,6 +153,7 @@ public partial class MainWindowViewModel : ObservableObject
     // would open the same port while the reconnect still holds it.
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SelectDeviceCommand))]
+    [NotifyPropertyChangedFor(nameof(DeviceDescription))]
     public partial bool IsRestoringDevice { get; set; }
 
     #endregion
@@ -1369,6 +1388,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
 
         StatusText = "Ready";
+        SetDeviceFailed(true);
 
         return false; // Failed or timed out; needs UI fallback
     }
@@ -1653,6 +1673,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (!connected)
         {
             ReleaseVehicle();
+            SetDeviceFailed(true);
         }
     }
 
@@ -1711,6 +1732,7 @@ public partial class MainWindowViewModel : ObservableObject
             UserDefinedKey = userDefinedKey
         };
         OnPropertyChanged(nameof(IsUserDefinedKeySet));
+        SetDeviceFailed(false);
 
         // As in WinForms: a device without 4x cannot use the setting, so the stored choice goes back to
         // its default, and a later device that has 4x starts with it on.

@@ -11,6 +11,7 @@
             VerticalAlignment="Stretch">
             <Grid RowDefinitions="auto,*,auto" Margin="8" >
                 <StackPanel Spacing="8">
+                    <TextBlock Text="{Binding DeviceDescription}" TextTrimming="CharacterEllipsis" Margin="4,0"/>
                     <Button Padding="8" HorizontalAlignment="Stretch" Command="{Binding SelectDeviceCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <ic:FluentIcon Icon="PlugConnectedAdd" VerticalAlignment="Center"/>
