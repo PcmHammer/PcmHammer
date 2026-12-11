@@ -241,6 +241,34 @@ public partial class MainWindowViewModel : ObservableObject
 
         StatusText = "Brute Force Unlocking...";
 
+        bool? result;
+#if ANDROID
+        // Android has no Window to open, so the dialog is an overlay on the main view.
+        IsDrawerOpen = false;
+        var viewModel = new BruteForceViewModel(Vehicle, _logger);
+        var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+        {
+            Title = "Brute Force Unlock",
+            Content = new Views.DialogBoxes.BruteForceView { DataContext = viewModel },
+        };
+        viewModel.RequestClose += () => dialog.Hide();
+
+        // Same as the desktop window: closing while it runs stops the search first.
+        dialog.Closing += (_, e) =>
+        {
+            if (viewModel.BruteForceRunning)
+            {
+                e.Cancel = true;
+                viewModel.StopBruteForceCommand.Execute(null);
+                viewModel.StatusText = "Stopping...";
+            }
+        };
+
+        TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+        if (topLevel != null) await dialog.ShowAsync(topLevel);
+        else await dialog.ShowAsync();
+        result = true;
+#else
         Window? owner = null;
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             owner = desktop.MainWindow;
@@ -248,7 +276,8 @@ public partial class MainWindowViewModel : ObservableObject
         var dialog = new BruteForceDialogBox(vehicle: Vehicle, logger: _logger);
 
         // Pass 'this' (the current parent window) to make it modal
-        bool? result = await dialog.ShowDialog<bool?>(owner!);
+        result = await dialog.ShowDialog<bool?>(owner!);
+#endif
         StatusText = result == true ? "Brute Force Unlock Completed." : "Ready";
     }
 
