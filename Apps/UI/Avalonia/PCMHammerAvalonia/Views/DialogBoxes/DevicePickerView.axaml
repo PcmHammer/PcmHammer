@@ -54,7 +54,9 @@
                     <ComboBox x:Name="SerialDeviceTypeComboBox"
                               HorizontalAlignment="Stretch"
                               ItemsSource="{Binding SerialDevices}"
-                              SelectedItem="{Binding SerialPortDeviceType}"/>
+                              DisplayMemberBinding="{Binding Display}"
+                              SelectedValueBinding="{Binding Key}"
+                              SelectedValue="{Binding SerialPortDeviceType}"/>
                 </StackPanel>
             </HeaderedContentControl>
 

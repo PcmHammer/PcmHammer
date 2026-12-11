@@ -9,6 +9,12 @@ using System.Text.RegularExpressions;
 
 namespace PCMHammerAvalonia.ViewModels
 {
+    /// <summary>One entry in the serial device list: what is shown, and the key that is used and saved.</summary>
+    public sealed record SerialDeviceChoice(string Key, string Display)
+    {
+        public override string ToString() => Display;
+    }
+
     public partial class DevicePickerViewModel(ILogger logger, SettingsService _settingsService) : ObservableObject
     {
         private const string _prompt = "Select...";
@@ -108,7 +114,9 @@ namespace PCMHammerAvalonia.ViewModels
 
         // Collections for UI drop-downs
         public ObservableCollection<SerialPortInfo> SerialPorts { get; } = [];
-        public ObservableCollection<string> SerialDevices { get; } = [];
+        // Each item shows its catalog name with its buses, e.g. "OBDX Pro (VPW, CAN)", and carries the key
+        // that the device factory and the saved settings use.
+        public ObservableCollection<SerialDeviceChoice> SerialDevices { get; } = [];
         public ObservableCollection<string> J2534Devices { get; } = [];
 
         // Notification States
@@ -388,10 +396,13 @@ namespace PCMHammerAvalonia.ViewModels
 
         private void FillSerialDeviceList()
         {
-            SerialDevices.Add(_prompt);
-            SerialDevices.Add(ElmDevice.DeviceType);
-            SerialDevices.Add(AvtDevice.DeviceType);
-            SerialDevices.Add(OBDXProDevice.DeviceType);
+            SerialDevices.Add(new SerialDeviceChoice(_prompt, _prompt));
+
+            // From the shared catalog, as in WinForms, so the list and its labels are the same in both apps.
+            foreach (DeviceDescriptor descriptor in DeviceCatalog.OfferedDevices)
+            {
+                SerialDevices.Add(new SerialDeviceChoice(descriptor.Key, descriptor.DisplayName));
+            }
         }
 
         private async Task AddDiscoveredPortsAsync()
