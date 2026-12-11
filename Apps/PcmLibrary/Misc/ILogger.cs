@@ -37,7 +37,13 @@ namespace PcmHacking
         void StatusUpdatePercentDone(string percent);
         void StatusUpdateRetryCount(string retries);
         void StatusUpdateProgressBar(double completed, bool visible);
-        void StatusUpdateKbps(string Kbps);
+
+        /// <summary>
+        /// The transfer speed in kilobits per second (see <see cref="TransferRateMeter"/>), or null to
+        /// clear it. Each UI formats the number for itself.
+        /// </summary>
+        void StatusUpdateTransferRate(double? kbps);
+
         void StatusUpdateReset();
     }
 }

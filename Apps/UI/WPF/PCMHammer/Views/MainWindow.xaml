@@ -173,7 +173,7 @@
                                Visibility="{Binding RetryCount, Converter={StaticResource GreaterThanZeroToVisibility}}"/>
                     <Separator Margin="10,0"/>
 
-                    <TextBlock x:Name="KbpsTextBlock" Text="{Binding TransferRate, StringFormat={}{0} kbps}" VerticalAlignment="Center"
+                    <TextBlock x:Name="KbpsTextBlock" Text="{Binding TransferRate, StringFormat={}{0:0.00} Kbps}" VerticalAlignment="Center"
                                Visibility="{Binding TransferRate, Converter={StaticResource GreaterThanZeroToVisibility}}"/>
                     <Separator Margin="10,0"/>
 

@@ -77,18 +77,16 @@ namespace PcmHacking
         Task<bool> EraseRange(MemoryRange range, uint baseAddress, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Write one range in device-sized blocks, reporting progress. Returns Success with the retry
-        /// count on the response; a non-Success status aborts the write.
+        /// Write one range in device-sized blocks, reporting progress. The meter runs across the whole
+        /// write pass: record the pass's running byte total on it as each block completes. Returns
+        /// Success with the retry count on the response; a non-Success status aborts the write.
         /// </summary>
         Task<Response<bool>> WriteRange(
             MemoryRange range, byte[] image, uint baseAddress, bool justTestWrite,
-            System.DateTime startTime, uint totalSize, uint bytesRemaining, CancellationToken cancellationToken);
+            TransferRateMeter meter, uint totalSize, uint bytesRemaining, CancellationToken cancellationToken);
 
         /// <summary>Largest payload this session writes in one block.</summary>
         int MaxWriteBlockSize { get; }
-
-        /// <summary>Called at the start of each erase/write pass, so a session can reset its throughput timer.</summary>
-        void BeginWritePass();
 
         /// <summary>
         /// A recovery aid a bus may run after a failed write - the VPW writer erases calibration to

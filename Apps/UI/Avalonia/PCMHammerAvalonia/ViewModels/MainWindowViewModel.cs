@@ -89,8 +89,9 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     public partial int RetryCount { get; set; } = 0;
 
+    // Kilobits per second from PcmLibrary's TransferRateMeter; null when there is no transfer to show.
     [ObservableProperty]
-    public partial double TransferRate { get; set; } = 0.0;
+    public partial double? TransferRate { get; set; }
 
     [ObservableProperty]
     public partial double ProgressPercent { get; set; } = 0.0;

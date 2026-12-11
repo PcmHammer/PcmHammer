@@ -50,7 +50,7 @@ namespace Tests
         {
         }
 
-        public void StatusUpdateKbps(string Kbps)
+        public void StatusUpdateTransferRate(double? kbps)
         {
         }
 

@@ -36,7 +36,7 @@ namespace PcmHacking
         public virtual void StatusUpdatePercentDone(string percent) { }
         public virtual void StatusUpdateRetryCount(string retries) { }
         public virtual void StatusUpdateProgressBar(double completed, bool visible) { }
-        public virtual void StatusUpdateKbps(string Kbps) { }
+        public virtual void StatusUpdateTransferRate(double? kbps) { }
         public virtual void StatusUpdateReset() { }
         public virtual void ResetLogs() { }
 
