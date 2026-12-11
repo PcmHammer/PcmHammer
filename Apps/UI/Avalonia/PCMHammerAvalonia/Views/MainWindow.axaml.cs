@@ -1,11 +1,13 @@
 ﻿using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PcmHacking.UI;
+using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.ViewModels;
 using System;
 
@@ -28,6 +30,123 @@ public partial class MainWindow : ChromeWindow
         // Both log tabs follow the newest lines while they are at the bottom, as the WinForms log does.
         ResultsScrollViewer.ScrollChanged += OnLogScrollChanged;
         DebugScrollViewer.ScrollChanged += OnLogScrollChanged;
+
+        // Ctrl+F opens the find bar and Esc closes it, wherever the focus is (tunnelled, so a control that has
+        // the focus cannot swallow the key first).
+        AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+        SearchBox.KeyDown += OnSearchBoxKeyDown;
+        SearchBox.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBox.TextProperty)
+            {
+                RunSearch();
+            }
+        };
+        MainTabControl.SelectionChanged += (_, e) =>
+        {
+            // The tab control's own selection events also arrive from the controls inside it.
+            if (e.Source == MainTabControl && SearchBar.IsVisible)
+            {
+                RunSearch();
+            }
+        };
+    }
+
+    // The log on the active tab (Debug, else Results) is the one the find bar searches, as in WinForms.
+    private SelectableTextBlock ActiveLogText => MainTabControl.SelectedItem == DebugTab ? DebugLogTextBox : ResultsLogTextBox;
+    private ScrollViewer ActiveLogScroll => MainTabControl.SelectedItem == DebugTab ? DebugScrollViewer : ResultsScrollViewer;
+
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)
+        {
+            ShowSearchBar();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && SearchBar.IsVisible)
+        {
+            HideSearchBar();
+            e.Handled = true;
+        }
+    }
+
+    private void OnSearchBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            StepSearch(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : +1);
+            e.Handled = true;
+        }
+    }
+
+    private void SearchNext_Click(object? sender, RoutedEventArgs e) => StepSearch(+1);
+    private void SearchPrevious_Click(object? sender, RoutedEventArgs e) => StepSearch(-1);
+    private void SearchClose_Click(object? sender, RoutedEventArgs e) => HideSearchBar();
+
+    private void ShowSearchBar()
+    {
+        SearchBar.IsVisible = true;
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+        RunSearch();
+    }
+
+    private void HideSearchBar()
+    {
+        SearchBar.IsVisible = false;
+        ResultsLogTextBox.ClearSelection();
+        DebugLogTextBox.ClearSelection();
+        ActiveLogText.Focus();
+    }
+
+    // Run the current query against the active log and jump to the first match.
+    private void RunSearch()
+    {
+        ResultsLogTextBox.ClearSelection();
+        DebugLogTextBox.ClearSelection();
+        StepSearch(+1, fromStart: true);
+    }
+
+    // Select the next (+1) or previous (-1) match and bring it into view. Wraps around. The log keeps growing while
+    // the bar is open, so the matches are found again each time instead of being remembered by position.
+    private void StepSearch(int direction, bool fromStart = false)
+    {
+        SelectableTextBlock log = ActiveLogText;
+        string? query = SearchBox.Text;
+        var matches = LogSearch.FindLines(log.Text, query);
+        if (matches.Count == 0)
+        {
+            log.ClearSelection();
+            SearchStatus.Text = string.IsNullOrEmpty(query) ? string.Empty : "0/0";
+            return;
+        }
+
+        int current = fromStart ? -1 : Math.Min(log.SelectionStart, log.SelectionEnd);
+        int index;
+        if (direction >= 0)
+        {
+            index = matches.FindIndex(m => m.Start > current);
+            if (index < 0) index = 0;
+        }
+        else
+        {
+            index = matches.FindLastIndex(m => m.Start < current);
+            if (index < 0) index = matches.Count - 1;
+        }
+
+        Helpers.LogSearch.Match match = matches[index];
+        log.SelectionStart = match.Start;
+        log.SelectionEnd = match.Start + match.Length;
+        SearchStatus.Text = $"{index + 1}/{matches.Count}";
+        ScrollToCharacter(log, ActiveLogScroll, match.Start);
+    }
+
+    // Put the line holding this character in the middle of the visible part of the log.
+    private static void ScrollToCharacter(SelectableTextBlock log, ScrollViewer scroll, int index)
+    {
+        Rect rect = log.TextLayout.HitTestTextPosition(index);
+        double y = Math.Max(0, rect.Y - scroll.Viewport.Height / 2);
+        scroll.Offset = new Vector(0, y);
     }
 
     // When a log grows and was parked at (or within a few lines of) the bottom, stay at the bottom. If the
