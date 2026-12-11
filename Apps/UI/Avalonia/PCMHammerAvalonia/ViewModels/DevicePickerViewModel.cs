@@ -377,7 +377,9 @@ namespace PCMHammerAvalonia.ViewModels
             SerialPortDeviceType = _settingsService.Settings.SavedSerialDevice;
             J2534DeviceType = _settingsService.Settings.SavedJ2534Device;
             Enable4xReadWrite = _settingsService.Settings.SavedDevice4xCommunicationEnabled;
-            StatusText = "Ready.";
+
+            // The status already starts as "Ready.". Setting it again here would wipe the messages above
+            // (a listing that timed out or failed, or no devices at all), which WinForms leaves showing.
         }
 
         private void FillSerialDeviceList()
@@ -395,18 +397,23 @@ namespace PCMHammerAvalonia.ViewModels
         {
             try
             {
-                var ports = await Task.Run(() => PortDiscovery.GetPorts(logger).ToList());
-                SerialPorts.Clear();
-                foreach (var port in ports)
-                    SerialPorts.Add(port);
-            }
-            catch (TimeoutException)
-            {
-                string savedPort = _settingsService.Settings.SavedSerialPort;
-                StatusText = string.IsNullOrEmpty(savedPort)
-                    ? "Timed out listing serial ports - a disconnected device may be stuck. Try a different port."
-
+                // Bounded, as in WinForms: the Windows PnP query behind the port list can hang forever when a
+                // serial enumerator is wedged (typically a stale Bluetooth COM port), which would otherwise
+                // keep this dialog from ever opening.
+                Task<List<SerialPortInfo>> portsTask = Task.Run(() => PortDiscovery.GetPorts(logger).ToList());
+                if (await portsTask.AwaitWithTimeout(TimeSpan.FromSeconds(5)))
+                {
+                    SerialPorts.Clear();
+                    foreach (var port in portsTask.Result)
+                        SerialPorts.Add(port);
+                }
+                else
+                {
+                    string savedPort = _settingsService.Settings.SavedSerialPort;
+                    StatusText = string.IsNullOrEmpty(savedPort)
+                        ? "Timed out listing serial ports - a disconnected device may be stuck. Try a different port."
                         : $"Timed out listing serial ports - the saved port {savedPort} looks disconnected or stuck. Avoid it and choose a different port.";
+                }
             }
             catch (Exception ex)
             {
