@@ -40,4 +40,12 @@ public interface IFileDialogService
     /// <param name="defaultFileName">The default file name to use if the user does not specify one.</param>
     /// <returns>The full path to save the file, or null if canceled.</returns>
     Task<string?> GetLogSavePath(string defaultFileName);
+
+    /// <summary>
+    /// Prompts the user to choose a save destination for a log and returns the destination itself, for platforms
+    /// (Android) where it is a content:// file with no local path, so the caller writes the text into its stream.
+    /// </summary>
+    /// <param name="suggestedFileName">The default file name to suggest in the picker.</param>
+    /// <returns>The chosen destination file, or null if canceled.</returns>
+    Task<IStorageFile?> PickLogSaveFileAsync(string suggestedFileName);
 }

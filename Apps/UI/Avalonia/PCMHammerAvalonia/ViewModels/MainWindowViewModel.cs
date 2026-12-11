@@ -168,14 +168,13 @@ public partial class MainWindowViewModel : ObservableObject
     {
         if (string.IsNullOrEmpty(logText)) return;
 
-        // Get active desktop lifetime to access the main window's clipboard
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        // The desktop window has the clipboard; on the phone (no window) it belongs to the view's top level.
+        IClipboard? clipboard = Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.MainWindow?.Clipboard
+            : TopLevel.GetTopLevel(Views.MainView.Current)?.Clipboard;
+        if (clipboard != null)
         {
-            var clipboard = desktop.MainWindow?.Clipboard;
-            if (clipboard != null)
-            {
-                await clipboard.SetTextAsync(logText);
-            }
+            await clipboard.SetTextAsync(logText);
         }
 
         // Trigger visual feedback
@@ -1859,6 +1858,31 @@ public partial class MainWindowViewModel : ObservableObject
         try
         {
             string defaultName = GetLogFilename(logName);
+
+            // The phone has no folder the user can reach, so it always asks with the system save picker. The
+            // destination is a content:// file with no path, so the text is written into its stream.
+            if (OperatingSystem.IsAndroid())
+            {
+                // Suggest the name without ".txt": the picker adds its default extension itself, so including it gave
+                // "...txt.txt" (the read save does the same for ".bin").
+                Avalonia.Platform.Storage.IStorageFile? destination =
+                    await _fileDialogService.PickLogSaveFileAsync(Path.GetFileNameWithoutExtension(defaultName));
+                if (destination == null)
+                {
+                    _logger.AddUserMessage($"{logName} save operation canceled.");
+                    return;
+                }
+
+                await using (Stream stream = await destination.OpenWriteAsync())
+                await using (StreamWriter writer = new(stream, new System.Text.UTF8Encoding(false)))
+                {
+                    await writer.WriteAsync(contents);
+                }
+
+                _logger.AddUserMessage($"{logName} successfully saved to: {destination.Name}");
+                return;
+            }
+
             string? destinationPath;
 
             // Saving on exit never asks, as in WinForms: it goes to the log directory.
