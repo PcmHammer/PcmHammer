@@ -16,9 +16,15 @@ public partial class ChangeVinViewModel : ObservableObject
     [ObservableProperty]
     private string _validationPrompt = "Enter a 17-character VIN.";
 
+    // True when the VIN can be written, which is the 17-character rule only. A check digit that does not match
+    // the standard is a warning, not a block, because CAN PCMs are routinely found with one (see VinAssessment).
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(OkCommand))]
     private bool _isValid;
+
+    // The latest assessment of the box. It holds the message, whether the VIN can be written, and the check digit
+    // the Fix VIN button would apply.
+    private VinAssessment _assessment = VinAssessment.Of(string.Empty);
 
     public ChangeVinViewModel(string initialVin)
     {
@@ -54,38 +60,23 @@ public partial class ChangeVinViewModel : ObservableObject
         RequestClose?.Invoke(false);
     }
 
+    // Offered only when the check digit is what does not match, and only as a convenience: the VIN can be
+    // written either way. Putting the fixed VIN in the box assesses it again, which disables this button.
+    [RelayCommand(CanExecute = nameof(CanFixVin))]
+    private void FixVin()
+    {
+        Vin = _assessment.ApplySuggestedCheckDigit(Vin);
+    }
+
+    private bool CanFixVin() => _assessment.SuggestedCheckDigit != 'X';
+
     private bool ValidateVin(string vin)
     {
-        if (string.IsNullOrWhiteSpace(vin) || vin.Length != 17)
-        {
-            ValidationPrompt = $"The VIN must be 17 characters long.\nThis is {vin?.Length ?? 0} characters.";
-            IsValid = false;
-            return false;
-        }
-
-        if (VinValidator.IsValid(vin, out int invalidCharacterIndex, out char requiredCheckDigit))
-        {
-            ValidationPrompt = "The VIN is valid.";
-            IsValid = true;
-        }
-        else
-        {
-            IsValid = false;
-            if (invalidCharacterIndex >= 0)
-            {
-                char invalidChar = vin[invalidCharacterIndex];
-                ValidationPrompt = $"The '{invalidChar}' at position {invalidCharacterIndex + 1} is invalid.";
-            }
-            else if (requiredCheckDigit != 'X')
-            {
-                ValidationPrompt = $"The VIN check digit at position 9 is incorrect.\nExpected check digit: {requiredCheckDigit}";
-            }
-            else
-            {
-                ValidationPrompt = "The VIN is invalid.";
-            }
-        }
-
+        // The wording and the rules are the library's, so every front end says the same thing.
+        _assessment = VinAssessment.Of(vin);
+        ValidationPrompt = _assessment.Message;
+        IsValid = _assessment.CanWrite;
+        FixVinCommand.NotifyCanExecuteChanged();
         return IsValid;
     }
 }
