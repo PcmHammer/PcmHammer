@@ -16,12 +16,17 @@ namespace PCMHammerAvalonia.ViewModels;
 /// </summary>
 public partial class BusMonitorViewModel : ObservableObject
 {
-    // A large PCM read is ~500k frames, so keep a bounded tail rather than the whole capture.
-    private const int MaxLines = 5000;
+    // A large PCM read is ~500k frames. When the capture can be saved (desktop), keep as many as WinForms
+    // does so the whole capture survives; otherwise keep only what is shown. The text box shows just the
+    // newest DisplayLines, because painting a million lines as text would be far too slow.
+    private const int SavedCaptureMaxLines = 1_000_000;
+    private const int DisplayLines = 5000;
 
     private readonly Vehicle _vehicle;
     private readonly ILogger _logger;
-    private readonly Queue<string> _lines = new();
+    private readonly List<string> _lines = new();
+    private readonly Func<string, string, Task>? _saveLog;
+    private readonly int _maxLines;
     private readonly object _linesLock = new();
     private readonly DispatcherTimer _refreshTimer;
     private bool _dirty;
@@ -62,16 +67,23 @@ public partial class BusMonitorViewModel : ObservableObject
         set => UseCan = !value;
     }
 
+    /// <summary>True when this host can save the capture (the desktop window); the button is hidden otherwise.</summary>
+    public bool IsSaveAvailable => _saveLog != null;
+
     public bool IsStopped => !IsRunning;
     public string StartStopText => IsRunning ? "Stop" : "Start";
     public bool CanFilterEnabled => UseCan && !IsRunning;
 
     public event Action? RequestClose;
 
-    public BusMonitorViewModel(Vehicle vehicle, ILogger logger)
+    /// <param name="saveLog">Saves the capture as a log file: called with a log name and the text. Null where
+    /// saving is not offered (Android).</param>
+    public BusMonitorViewModel(Vehicle vehicle, ILogger logger, Func<string, string, Task>? saveLog = null)
     {
         _vehicle = vehicle;
         _logger = logger;
+        _saveLog = saveLog;
+        _maxLines = saveLog != null ? SavedCaptureMaxLines : DisplayLines;
 
         // Frames arrive far faster than the screen needs them. Batch the text updates on a timer
         // instead of pushing the whole buffer to the UI for every frame.
@@ -87,6 +99,7 @@ public partial class BusMonitorViewModel : ObservableObject
     {
         _vehicle = null!;
         _logger = null!;
+        _maxLines = DisplayLines;
         _refreshTimer = new DispatcherTimer();
     }
 
@@ -182,8 +195,14 @@ public partial class BusMonitorViewModel : ObservableObject
     {
         lock (_linesLock)
         {
-            _lines.Enqueue(line);
-            while (_lines.Count > MaxLines) _lines.Dequeue();
+            _lines.Add(line);
+
+            // Drop the oldest tenth at a time once past the cap, so trimming is not done for every frame.
+            if (_lines.Count > _maxLines + _maxLines / 10)
+            {
+                _lines.RemoveRange(0, _lines.Count - _maxLines);
+            }
+
             _dirty = true;
         }
     }
@@ -195,7 +214,8 @@ public partial class BusMonitorViewModel : ObservableObject
         {
             if (!_dirty) return;
             _dirty = false;
-            text = string.Join(Environment.NewLine, _lines);
+            int skip = Math.Max(0, _lines.Count - DisplayLines);
+            text = string.Join(Environment.NewLine, _lines.Skip(skip));
         }
 
         Traffic = text;
@@ -211,6 +231,21 @@ public partial class BusMonitorViewModel : ObservableObject
         }
 
         FlushTraffic();
+    }
+
+    /// <summary>Saves the whole capture (not just the lines shown), as File > Save > Bus Monitor does in WinForms.</summary>
+    [RelayCommand]
+    private async Task Save()
+    {
+        if (_saveLog == null) return;
+
+        string text;
+        lock (_linesLock)
+        {
+            text = string.Join(Environment.NewLine, _lines);
+        }
+
+        await _saveLog("BusMonitor", text);
     }
 
     [RelayCommand]

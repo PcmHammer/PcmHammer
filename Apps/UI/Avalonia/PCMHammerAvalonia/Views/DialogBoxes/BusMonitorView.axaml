@@ -36,13 +36,18 @@
                      MinWidth="200"/>
         </WrapPanel>
 
-        <Grid Grid.Row="1" ColumnDefinitions="*,*" Margin="0,0,0,8">
+        <Grid Grid.Row="1" ColumnDefinitions="*,*,Auto" Margin="0,0,0,8">
             <Button Grid.Column="0" Margin="0,0,4,0" HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Center"
                     Content="{Binding StartStopText}" Command="{Binding StartStopCommand}"/>
             <Button Grid.Column="1" Margin="4,0,0,0" HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Center"
                     Content="Clear" Command="{Binding ClearCommand}"/>
+            <!-- Saves the whole capture to a log file; only offered where the host can save (desktop). -->
+            <Button Grid.Column="2" Margin="4,0,0,0" MinWidth="80"
+                    HorizontalContentAlignment="Center"
+                    IsVisible="{Binding IsSaveAvailable}"
+                    Content="Save" Command="{Binding SaveCommand}"/>
         </Grid>
 
         <TextBlock Grid.Row="2" Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
