@@ -150,6 +150,9 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
 
+    // Keep the screen on for the length of an operation; Android sleeping mid-transfer drops the adapter.
+    partial void OnIsOperationRunningChanged(bool value) => Services.KeepAwake.Set(value);
+
     // Set while the saved device is reconnected at start-up. Select Device waits for it, or the picker
     // would open the same port while the reconnect still holds it.
     [ObservableProperty]
