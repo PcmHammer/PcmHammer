@@ -1831,9 +1831,19 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Generates a filename pattern matching the legacy app (e.g., "UserLog_2026-07-01_18-30-00.txt")
+    /// Log file names as WinForms makes them, e.g. "PcmHammer_userLog_20260701@183000.txt". WinForms names its
+    /// logs userLog, debugLog and BusMonitor, so the Results and Debug logs are named that way in the file.
     /// </summary>
-    private static string GetLogFilename(string logName) => $"{logName}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.txt";
+    private static string GetLogFilename(string logName)
+    {
+        string name = logName switch
+        {
+            "UserLog" => "userLog",
+            "DebugLog" => "debugLog",
+            _ => logName,
+        };
+        return $"PcmHammer_{name}_{DateTime.Now:yyyyMMdd@HHmmss}.txt";
+    }
 
     /// <summary>
     /// Core I/O helper method to write text directly to disk asynchronously.
