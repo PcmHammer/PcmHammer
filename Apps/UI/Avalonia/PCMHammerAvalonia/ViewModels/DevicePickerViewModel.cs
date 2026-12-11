@@ -173,7 +173,7 @@ namespace PCMHammerAvalonia.ViewModels
             if (DeviceCategory == DeviceConfiguration.Constants.DeviceCategorySerial)
             {
                 // No port chosen is not a crash: the factory returns null and the message below says so, as in WinForms.
-                device = DeviceFactory.CreateSerialDevice(SerialPort?.PortName, SerialPortDeviceType, logger);
+                device = DeviceFactory.CreateSerialDevice(SerialPort?.PortName ?? string.Empty, SerialPortDeviceType, logger);
                 onPort = " on " + (SerialPort?.PortName ?? "(no port)");
                 target = (SerialPortDeviceType ?? "serial device") + onPort;
             }
