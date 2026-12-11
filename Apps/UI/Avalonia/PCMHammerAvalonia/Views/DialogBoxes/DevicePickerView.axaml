@@ -87,6 +87,17 @@
                 <Button Content="Cancel"      Width="120" Margin="5,5,0,0" Command="{Binding CancelCommand}" HotKey="Escape"/>
                 <Button Content="OK"          Width="120" Margin="5,5,0,0" Command="{Binding AcceptCommand}" HotKey="Enter" IsEnabled="{Binding !IsBusy}"/>
             </WrapPanel>
+
+            <!-- A plain button dressed as a link; opens the recommended interface's purchase page -->
+            <Button x:Name="BuyDeviceLink"
+                    Click="BuyDeviceLink_Click"
+                    IsVisible="{Binding IsBuyLinkVisible}"
+                    Padding="0" Margin="5,0,0,0"
+                    Background="Transparent" BorderThickness="0"
+                    HorizontalAlignment="Left" Cursor="Hand">
+                <TextBlock Text="{Binding BuyLinkText}" TextDecorations="Underline" TextWrapping="Wrap"
+                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+            </Button>
         </StackPanel>
     </DockPanel>
 </UserControl>
