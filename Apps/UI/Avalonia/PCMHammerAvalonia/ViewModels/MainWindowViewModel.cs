@@ -61,7 +61,6 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(OpenCrankRelearnCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReadPropertiesCommand))]
     [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
-    [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelCurrentCommand))]
     [NotifyCanExecuteChangedFor(nameof(UserDefinedKeyCommand))]
     [NotifyCanExecuteChangedFor(nameof(RecoveryReadCommand))]
@@ -145,7 +144,6 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(OpenCrankRelearnCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReadPropertiesCommand))]
     [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
-    [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
     [NotifyCanExecuteChangedFor(nameof(RecoveryReadCommand))]
     [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
@@ -814,13 +812,6 @@ public partial class MainWindowViewModel : ObservableObject
     {
         IsDrawerOpen = false;
         await ExecuteWritePCMAsyncWithDialog(WritePlan.DefaultWriteType());
-    }
-
-    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task TestWrite()
-    {
-        IsDrawerOpen = false;
-        await ExecuteWritePCMAsync(WriteType.TestWrite);
     }
 
     [RelayCommand(CanExecute = nameof(CanCancel))]

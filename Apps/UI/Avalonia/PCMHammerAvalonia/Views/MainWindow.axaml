@@ -84,7 +84,6 @@
                             <Button Content="Read _Properties"      Command="{Binding ReadPropertiesCommand}"    HorizontalAlignment="Stretch" IsDefault="True"/>
                             <Button Content="Read P_CM"             Command="{Binding ReadPCMCommand}"          HorizontalAlignment="Stretch"/>
                             <Button Content="_Write PCM"            Command="{Binding WritePCMCommand}"         HorizontalAlignment="Stretch"/>
-                            <Button Content="T_est Write"           Command="{Binding TestWriteCommand}"        HorizontalAlignment="Stretch"/>
                             <Button Content="_Verify PCM"           Command="{Binding VerifyPCMCommand}"        HorizontalAlignment="Stretch"/>
                         </StackPanel>
                     </GroupBox>
