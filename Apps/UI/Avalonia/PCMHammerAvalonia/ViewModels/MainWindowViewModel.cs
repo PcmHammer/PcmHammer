@@ -641,6 +641,11 @@ public partial class MainWindowViewModel : ObservableObject
                     // Pass the device directly into shared configuration helper
                     InitializeDeviceAndVehicle(workingDevice, enable4xReadWrite);
                 }
+                else if (_settingsService.Settings.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategoryNone)
+                {
+                    // "None" is a choice: stay disconnected.
+                    _logger.AddDebugMessage("No interface selected.");
+                }
                 else
                 {
                     _logger.AddDebugMessage("Dialog returned OK, but no valid device data was stored.");
@@ -894,7 +899,9 @@ public partial class MainWindowViewModel : ObservableObject
         }
 
         // As in WinForms, the device chosen last time is used again at every start.
-        if (!string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType))
+        // "None" was chosen on purpose: stay disconnected, with no attempt and no "select another device".
+        if (!string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType)
+            && _settingsService.Settings.SavedDeviceType != DeviceConfiguration.Constants.DeviceCategoryNone)
             _ = TrySilentDeviceConnectionAsync();
     }
 
@@ -1759,6 +1766,13 @@ public partial class MainWindowViewModel : ObservableObject
     {
         AppSettings saved = _settingsService.Settings;
         Device? device = null;
+
+        // Choosing "None" in the picker is a choice to stay disconnected, not a lost device.
+        if (saved.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategoryNone)
+        {
+            SetDeviceFailed(false);
+            return;
+        }
 
         if (saved.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategorySerial)
         {

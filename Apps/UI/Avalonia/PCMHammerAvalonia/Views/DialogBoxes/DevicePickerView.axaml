@@ -22,18 +22,24 @@
         <StackPanel Margin="8" Spacing="8">
             <!-- Category Selection -->
             <HeaderedContentControl Header="Device Category">
-                <StackPanel Orientation="Horizontal" Spacing="10" Margin="5">
+                <WrapPanel Orientation="Horizontal" Margin="5">
                     <RadioButton x:Name="SerialDeviceRadioButton"
+                                 Margin="0,0,10,0"
                                  GroupName="DeviceCategory"
                                  Content="Serial Device"
                                  IsChecked="{Binding IsSerialDeviceSelected, Mode=TwoWay}"/>
                     <RadioButton x:Name="J2534DeviceRadioButton"
+                                 Margin="0,0,10,0"
                                  GroupName="DeviceCategory"
                                  Content="J2534 Device"
                                  IsEnabled="{Binding IsJ2534Supported}"
                                  ToolTip.Tip="{Binding J2534UnsupportedTooltip}"
                                  IsChecked="{Binding IsJ2534DeviceSelected, Mode=TwoWay}"/>
-                </StackPanel>
+                    <RadioButton x:Name="NoneDeviceRadioButton"
+                                 GroupName="DeviceCategory"
+                                 Content="None"
+                                 IsChecked="{Binding IsNoneSelected, Mode=TwoWay}"/>
+                </WrapPanel>
             </HeaderedContentControl>
 
             <!-- Serial Device Options -->

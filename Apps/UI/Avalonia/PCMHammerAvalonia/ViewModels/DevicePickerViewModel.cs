@@ -37,6 +37,10 @@ namespace PCMHammerAvalonia.ViewModels
             {
                 IsJ2534DeviceSelected = true;
             }
+            else if (value == DeviceConfiguration.Constants.DeviceCategoryNone)
+            {
+                IsNoneSelected = true;
+            }
         }
 
         /// <summary>
@@ -77,6 +81,7 @@ namespace PCMHammerAvalonia.ViewModels
             {
                 DeviceCategory = "Serial";
                 IsJ2534DeviceSelected = false;
+                IsNoneSelected = false;
             }
         }
 
@@ -89,6 +94,28 @@ namespace PCMHammerAvalonia.ViewModels
             {
                 DeviceCategory = "J2534";
                 IsSerialDeviceSelected = false;
+                IsNoneSelected = false;
+            }
+        }
+
+        // "None" is a choice, not a failure (as in WinForms): the app stays disconnected. Choosing it
+        // clears the selections, so nothing stale is saved next to a category that says there is no device.
+        [ObservableProperty]
+        public partial bool IsNoneSelected { get; set; }
+
+        partial void OnIsNoneSelectedChanged(bool value)
+        {
+            if (value)
+            {
+                IsSerialDeviceSelected = false;
+                IsJ2534DeviceSelected = false;
+                DeviceCategory = DeviceConfiguration.Constants.DeviceCategoryNone;
+
+                SerialPort = null;
+                SerialPortDeviceType = string.Empty;
+                J2534DeviceType = string.Empty;
+
+                StatusText = "No interface selected.";
             }
         }
         #endregion
@@ -146,6 +173,19 @@ namespace PCMHammerAvalonia.ViewModels
 
         public async Task ExecuteAcceptAndClose()
         {
+            if (IsNoneSelected)
+            {
+                // Nothing to test. Remember the choice so the next start does not try to reconnect anything.
+                SelectedDevice = null;
+                _settingsService.Settings.SavedDeviceType = DeviceConfiguration.Constants.DeviceCategoryNone;
+                _settingsService.Settings.SavedSerialPort = string.Empty;
+                _settingsService.Settings.SavedSerialDevice = string.Empty;
+                _settingsService.Settings.SavedJ2534Device = string.Empty;
+                _settingsService.SaveSettings();
+                RequestAcceptAndClose?.Invoke();
+                return;
+            }
+
             bool initialized = await TestSelectedDeviceAsync();
             if (initialized && SelectedDevice != null && !string.IsNullOrEmpty(DeviceCategory))
             {
@@ -385,7 +425,11 @@ namespace PCMHammerAvalonia.ViewModels
             }
 
             // Apply persistent user configurations
-            if (_settingsService.Settings.SavedDeviceType.Equals("Serial") && SerialDevices.Count > 1)
+            if (_settingsService.Settings.SavedDeviceType.Equals(DeviceConfiguration.Constants.DeviceCategoryNone))
+            {
+                DeviceCategory = DeviceConfiguration.Constants.DeviceCategoryNone;
+            }
+            else if (_settingsService.Settings.SavedDeviceType.Equals("Serial") && SerialDevices.Count > 1)
             {
                 DeviceCategory = "Serial";
             }
