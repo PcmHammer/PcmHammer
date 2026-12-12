@@ -1,6 +1,7 @@
 ﻿using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.ViewModels;
 using PCMHammerAvalonia.Views;
 
@@ -21,6 +22,8 @@ public partial class App : global::Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // The options must be known before the main window starts, because it acts on them while it starts.
+            CommandLineOptions.Current = CommandLineOptions.Parse(desktop.Args);
             desktop.MainWindow = new MainWindow();
         }
         else if (ApplicationLifetime is IActivityApplicationLifetime singleViewFactoryApplicationLifetime)
