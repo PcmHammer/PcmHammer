@@ -775,7 +775,7 @@ public partial class MainWindowViewModel : ObservableObject
     public async Task ReadProperties()
     {
         IsDrawerOpen = false;
-        StatusText = "Reading Properties...";
+        StatusText = "Identifying PCM...";
         if (Vehicle == null) return;
         try
         {
