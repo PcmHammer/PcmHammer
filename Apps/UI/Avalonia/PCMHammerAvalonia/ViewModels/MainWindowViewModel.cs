@@ -1285,6 +1285,29 @@ public partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
+            var vinViewModel = new ChangeVinViewModel(vinResponse.Value);
+            bool accepted = false;
+#if ANDROID
+            // Android is single-view: there is no Window to own a modal dialog, so host the VIN
+            // form in a ContentDialog overlay on the mobile view's TopLevel instead. The overlay
+            // is closed (ShowAsync has returned) before any result pop-up opens: the phone can
+            // only show one dialog at a time.
+            var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+            {
+                Title = "Change VIN",
+                Content = new Views.DialogBoxes.ChangeVinView { DataContext = vinViewModel },
+            };
+
+            vinViewModel.RequestClose += success =>
+            {
+                accepted = success;
+                dialog.Hide();
+            };
+
+            TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+            if (topLevel != null) await dialog.ShowAsync(topLevel);
+            else await dialog.ShowAsync();
+#else
             // Resolve the active window host for modals
             Window? ownerWindow = _parentWindow;
             if (ownerWindow == null && Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -1298,13 +1321,13 @@ public partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            var vinViewModel = new ChangeVinViewModel(vinResponse.Value);
             var vinDialog = new ChangeVinDialogBox(vinViewModel);
 
             // ShowDialog is asynchronous in Avalonia
-            bool? dialogResult = await vinDialog.ShowDialog<bool?>(ownerWindow);
+            accepted = await vinDialog.ShowDialog<bool?>(ownerWindow) == true;
+#endif
 
-            if (dialogResult == true)
+            if (accepted)
             {
                 string cleanVin = vinViewModel.Vin.Trim();
                 _logger.AddUserMessage($"Attempting to write updated VIN: {cleanVin}");
@@ -1313,7 +1336,7 @@ public partial class MainWindowViewModel : ObservableObject
                 if (!unlocked)
                 {
                     _logger.AddUserMessage("Unable to unlock PCM. Authorization Denied.");
-                    await MessageBox.ShowAsync("Unable to unlock PCM. Operation aborted.", "Error", MessageBoxButton.OK);
+                    await AlertPopup.ShowAsync("Unable to unlock PCM. Operation aborted.", "Error");
                     return;
                 }
 
@@ -1321,12 +1344,12 @@ public partial class MainWindowViewModel : ObservableObject
                 if (vinModified.Value)
                 {
                     _logger.AddUserMessage($"VIN successfully updated to: {cleanVin}");
-                    await MessageBox.ShowAsync($"VIN updated to {cleanVin} successfully.", "Success", MessageBoxButton.OK);
+                    await AlertPopup.ShowAsync($"VIN updated to {cleanVin} successfully.", "Success");
                 }
                 else
                 {
                     _logger.AddUserMessage($"Failed to commit changes. Error code: {vinModified.Status}");
-                    await MessageBox.ShowAsync($"Unable to change the VIN. Error: {vinModified.Status}", "Operation Failed", MessageBoxButton.OK);
+                    await AlertPopup.ShowAsync($"Unable to change the VIN. Error: {vinModified.Status}", "Operation Failed");
                 }
             }
         }
