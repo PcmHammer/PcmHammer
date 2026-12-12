@@ -46,6 +46,16 @@ namespace PCMHammerAvalonia.ViewModels
 
         public string? J2534UnsupportedTooltip => IsJ2534Supported ? null : "Not supported on Linux";
 
+        /// <summary>
+        /// The "buy one" link under the buttons, as in WinForms: shown when the shared device catalog flags a
+        /// recommended interface that has a purchase page. Buying through it supports the project.
+        /// </summary>
+        public string? BuyLinkUrl => DeviceCatalog.Recommended?.PurchaseUrl;
+
+        public bool IsBuyLinkVisible => !string.IsNullOrEmpty(BuyLinkUrl);
+
+        public string BuyLinkText => "Buy an " + DeviceCatalog.Recommended?.BaseName + " (supports this project)";
+
         [ObservableProperty]
         public partial string? J2534DeviceType { get; set; }
 
