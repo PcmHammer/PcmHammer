@@ -1790,7 +1790,18 @@ public partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _logger.AddUserMessage($"Unable to connect to {description}: {ex.Message}");
+            // A missing, in-use or unresponsive port is expected (the adapter was unplugged, or another program has
+            // the port), so say what happened in plain words. Anything else is unexpected, and its text would only
+            // confuse, so the user sees the short form and the details go to the debug log, as in WinForms.
+            if (ex is IOException || ex is UnauthorizedAccessException || ex is TimeoutException)
+            {
+                _logger.AddUserMessage($"Unable to connect to {description}: {ex.Message}");
+            }
+            else
+            {
+                _logger.AddUserMessage($"Unable to initialize {description}");
+            }
+
             _logger.AddDebugMessage(ex.ToString());
         }
         finally
