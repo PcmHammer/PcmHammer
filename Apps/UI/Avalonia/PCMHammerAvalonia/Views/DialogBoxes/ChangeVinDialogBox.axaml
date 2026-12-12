@@ -38,6 +38,11 @@
                     Orientation="Horizontal" 
                     HorizontalAlignment="Right" 
                     Margin="0,15,0,0">
+            <Button Content="_Fix VIN" 
+                    Command="{Binding FixVinCommand}" 
+                    Width="80" 
+                    Margin="5" 
+                    HorizontalContentAlignment="Center"/>
             <Button Content="Cancel" 
                     Command="{Binding CancelCommand}" 
                     Width="80" 
