@@ -80,7 +80,8 @@
                 
                     <GroupBox Header="Operations">
                         <StackPanel Spacing="5">
-                            <Button Content="Read _Properties"      Command="{Binding ReadPropertiesCommand}"    HorizontalAlignment="Stretch"/>
+                            <!-- The default button, as WinForms' AcceptButton: Enter identifies the PCM unless another button has the focus -->
+                            <Button Content="Read _Properties"      Command="{Binding ReadPropertiesCommand}"    HorizontalAlignment="Stretch" IsDefault="True"/>
                             <Button Content="Read P_CM"             Command="{Binding ReadPCMCommand}"          HorizontalAlignment="Stretch"/>
                             <Button Content="_Write PCM"            Command="{Binding WritePCMCommand}"         HorizontalAlignment="Stretch"/>
                             <Button Content="T_est Write"           Command="{Binding TestWriteCommand}"        HorizontalAlignment="Stretch"/>
