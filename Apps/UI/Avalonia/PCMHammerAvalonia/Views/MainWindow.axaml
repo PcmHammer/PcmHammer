@@ -86,14 +86,11 @@
                             <Button Content="_Write PCM"            Command="{Binding WritePCMCommand}"         HorizontalAlignment="Stretch"/>
                             <Button Content="T_est Write"           Command="{Binding TestWriteCommand}"        HorizontalAlignment="Stretch"/>
                             <Button Content="_Verify PCM"           Command="{Binding VerifyPCMCommand}"        HorizontalAlignment="Stretch"/>
-                        </StackPanel>
-                    </GroupBox>
-                
-                    <GroupBox Header="Kernel">
-                        <StackPanel Spacing="5">
+                            <!-- As WinForms: Halt Running Kernel and Cancel are part of the Operations group. Clear Codes has no
+                                 WinForms counterpart and sits below them. -->
                             <Button Content="_Halt Running Kernel"  Command="{Binding HaltRunningKernelCommand}" HorizontalAlignment="Stretch"/>
-                            <Button Content="Cl_ear Codes"          Command="{Binding ClearTroubleCodesCommand}" HorizontalAlignment="Stretch"/>
                             <Button Content="_Cancel"               Command="{Binding CancelCurrentCommand}"     HorizontalAlignment="Stretch"/>
+                            <Button Content="Cl_ear Codes"          Command="{Binding ClearTroubleCodesCommand}" HorizontalAlignment="Stretch"/>
                         </StackPanel>
                     </GroupBox>
                 </StackPanel>
