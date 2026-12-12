@@ -1401,6 +1401,7 @@ public partial class MainWindowViewModel : ObservableObject
                 if (cleanVin.Length != 17)
                 {
                     _logger.AddUserMessage("The VIN must be 17 characters.");
+                    await AlertPopup.ShowAsync("The VIN must be 17 characters.", "VIN");
                     return;
                 }
 
