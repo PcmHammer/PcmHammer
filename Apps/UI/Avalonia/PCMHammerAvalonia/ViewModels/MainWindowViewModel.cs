@@ -1418,9 +1418,14 @@ public partial class MainWindowViewModel : ObservableObject
         {
             StatusText = "Restoring saved device configuration...";
 
+            // This reconnect has no dialog open and the user did not ask for it, so a device that does not
+            // answer is reported quietly (the log and the "Select another device." text), as WinForms does,
+            // and not with the pop-ups the picker shows for a failed OK.
             var backgroundViewModel = new DevicePickerViewModel(_logger, _settingsService)
             {
-                DeviceCategory = _settingsService.Settings.SavedDeviceType
+                DeviceCategory = _settingsService.Settings.SavedDeviceType,
+                ShowWarningAlertAsync = null,
+                ShowErrorAlertAsync = null,
             };
 
             // Load the port and device lists, or there is nothing to match the saved names against.

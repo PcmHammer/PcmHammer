@@ -126,10 +126,13 @@ namespace PCMHammerAvalonia.ViewModels
         [ObservableProperty]
         public partial bool IsBusy { get; set; }
 
-        // Callbacks for View-layer UI alerts (decouples MessageBox.Show)
-        public Func<string, string, Task>? ShowWarningAlertAsync { get; set; }
+        // Callbacks for View-layer UI alerts (decouples MessageBox.Show). Nothing assigned them, so a failed
+        // OK showed only the status text. Warnings and errors now default to the shared pop-up, which is an
+        // in-page dialog on Android and a message box elsewhere. The info callback is left empty on purpose:
+        // OK also reports success through it, and a successful OK must stay silent. A view can replace any of them.
+        public Func<string, string, Task>? ShowWarningAlertAsync { get; set; } = AlertPopup.ShowAsync;
         public Func<string, string, Task>? ShowInfoAlertAsync { get; set; }
-        public Func<string, string, Task>? ShowErrorAlertAsync { get; set; }
+        public Func<string, string, Task>? ShowErrorAlertAsync { get; set; } = AlertPopup.ShowAsync;
 
         public async Task ExecuteAcceptAndClose()
         {
