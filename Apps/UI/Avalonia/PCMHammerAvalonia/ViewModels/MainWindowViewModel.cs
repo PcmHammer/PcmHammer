@@ -86,10 +86,10 @@ public partial class MainWindowViewModel : ObservableObject
     public partial bool IsDebugCopiedFeedbackVisible { get; set; }
 
     [ObservableProperty]
-    public partial string StatusText { get; set; } = "Ready";
+    public partial string StatusText { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial int RetryCount { get; set; } = 0;
+    public partial string RetryCountText { get; set; } = string.Empty;
 
     // Kilobits per second from PcmLibrary's TransferRateMeter; null when there is no transfer to show.
     [ObservableProperty]
@@ -99,7 +99,7 @@ public partial class MainWindowViewModel : ObservableObject
     public partial double ProgressPercent { get; set; } = 0.0;
 
     [ObservableProperty]
-    public partial string TimeRemaining { get; set; } = "00:00 Remaining";
+    public partial string TimeRemaining { get; set; } = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DeviceDescription))]
@@ -151,7 +151,16 @@ public partial class MainWindowViewModel : ObservableObject
     public partial bool IsOperationRunning { get; set; }
 
     // Keep the screen on for the length of an operation; Android sleeping mid-transfer drops the adapter.
-    partial void OnIsOperationRunningChanged(bool value) => Services.KeepAwake.Set(value);
+    // As WinForms' EnableUserInput (MainForm.cs:1270): returning to the interactive state resets the
+    // status bar, so a stage that aborts part-way does not leave its text stuck there.
+    partial void OnIsOperationRunningChanged(bool value)
+    {
+        Services.KeepAwake.Set(value);
+        if (!value)
+        {
+            _logger.StatusUpdateReset();
+        }
+    }
 
     // Set while the saved device is reconnected at start-up. Select Device waits for it, or the picker
     // would open the same port while the reconnect still holds it.
@@ -334,10 +343,6 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-
-            // Visual delay to let the user visually inspect the final status message
-            await Task.Delay(2000);
-            if (!IsOperationRunning) StatusText = "Ready";
         }
     }
 
@@ -421,7 +426,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
 
@@ -468,7 +472,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
 
@@ -516,7 +519,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
     #endregion
@@ -805,7 +807,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
 
@@ -1017,9 +1018,6 @@ public partial class MainWindowViewModel : ObservableObject
                 }
 
                 _logger.AddUserMessage($"Saved read to: {destination.Name}");
-                StatusText = "Read Completed Successfully!";
-                await Task.Delay(2000);
-                StatusText = "Ready";
             }
         }
         catch (Exception ex)
@@ -1112,13 +1110,6 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-
-            // Visual delay before resetting status text
-            await Task.Delay(2000);
-            if (StatusText is "Read Completed Successfully!" or "Read Failed." or "Canceled" or "Error occurred.")
-            {
-                StatusText = "Ready";
-            }
         }
         return success;
     }
@@ -1265,12 +1256,6 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-
-            await Task.Delay(2000);
-            if (StatusText is "Comparison Complete!" or "Comparison Found Differences or Failed." or "Canceled" or "Error occurred.")
-            {
-                StatusText = "Ready";
-            }
         }
     }
     private async Task ExecuteChangeVINAsync()
@@ -1409,12 +1394,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-
-            await Task.Delay(2000);
-            if (StatusText is "Validation Complete." or "Error verifying file.")
-            {
-                StatusText = "Ready";
-            }
         }
     }
     private async Task<bool> TrySilentDeviceConnectionAsync()
@@ -1548,12 +1527,6 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-
-            await Task.Delay(2000);
-            if (StatusText is "Write Operation Completed." or "Write Operation Failed." or "Canceled" or "Error occurred.")
-            {
-                StatusText = "Ready";
-            }
         }
     }
     // Shown before a write until a read or write has succeeded once. Wording as in the WinForms app.
@@ -1630,7 +1603,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
 
