@@ -15,11 +15,15 @@ public partial class PcmTypeSelectDialogBox : Window
     {
     }
 
-    public PcmTypeSelectDialogBox(string? prompt)
+    public PcmTypeSelectDialogBox(string? prompt) : this(prompt, includeAuto: false)
+    {
+    }
+
+    public PcmTypeSelectDialogBox(string? prompt, bool includeAuto)
     {
         InitializeComponent();
 
-        _viewModel = new PcmSelectViewModel(prompt);
+        _viewModel = new PcmSelectViewModel(prompt, includeAuto);
         DataContext = _viewModel;
         if (prompt != null)
             Title = "Select PCM Type";

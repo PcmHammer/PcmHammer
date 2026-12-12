@@ -31,12 +31,20 @@ namespace PCMHammerAvalonia.ViewModels
         public PcmSelectViewModel() : this(null) { }
 
         // With a prompt the question is "which PCM is this?", so only real, supported types are listed.
-        public PcmSelectViewModel(string? prompt)
+        public PcmSelectViewModel(string? prompt) : this(prompt, includeAuto: false)
+        {
+        }
+
+        // With includeAuto, "Auto (Query OSID)" comes first and is the default, followed by the supported types, as
+        // the PCM Type box in WinForms' operation dialog does: Auto uses the OSID query, anything else forces that type.
+        public PcmSelectViewModel(string? prompt, bool includeAuto)
         {
             Prompt = prompt;
-            PCMTypes = prompt == null
-                ? [.. Enum.GetValues<PcmType>()]
-                : [.. OperationOptions.SelectablePcmTypes()];
+            PCMTypes = includeAuto
+                ? [PcmType.Undefined, .. OperationOptions.SelectablePcmTypes()]
+                : prompt == null
+                    ? [.. Enum.GetValues<PcmType>()]
+                    : [.. OperationOptions.SelectablePcmTypes()];
         }
     }
 }
