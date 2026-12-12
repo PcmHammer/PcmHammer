@@ -923,6 +923,11 @@ public partial class MainWindowViewModel : ObservableObject
         AddInitialLogMessages();
     }
 
+    // The saved settings, for the window to put itself back where it was and to remember where it is.
+    public Models.AppSettings PersistedSettings => _settingsService.Settings;
+
+    public void SavePersistedSettings() => _settingsService.SaveSettings();
+
     public async Task HandleApplicationShutdownAsync()
     {
         var tasks = new List<Task>();

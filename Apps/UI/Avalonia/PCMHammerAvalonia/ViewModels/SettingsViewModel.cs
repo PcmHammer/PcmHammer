@@ -26,6 +26,9 @@ namespace PCMHammerAvalonia.ViewModels
         public partial bool UseLogSaveAsDialog { get; set; }
 
         [ObservableProperty]
+        public partial bool MainWindowPersistence { get; set; }
+
+        [ObservableProperty]
         public partial bool SaveResultsLogOnExit { get; set; }
 
         [ObservableProperty]
@@ -146,6 +149,7 @@ namespace PCMHammerAvalonia.ViewModels
             BinDirectory = _settingsService.Settings.BinDirectory;
             LogDirectory = _settingsService.Settings.LogDirectory;
             UseLogSaveAsDialog = _settingsService.Settings.UseLogSaveAsDialog;
+            MainWindowPersistence = _settingsService.Settings.MainWindowPersistence;
             SaveResultsLogOnExit = _settingsService.Settings.SaveResultsLogOnExit;
             SaveDebugLogOnExit = _settingsService.Settings.SaveDebugLogOnExit;
 
@@ -161,6 +165,7 @@ namespace PCMHammerAvalonia.ViewModels
             _settingsService.Settings.BinDirectory = BinDirectory; 
             _settingsService.Settings.LogDirectory = LogDirectory;
             _settingsService.Settings.UseLogSaveAsDialog = UseLogSaveAsDialog;
+            _settingsService.Settings.MainWindowPersistence = MainWindowPersistence;
             _settingsService.Settings.SaveResultsLogOnExit = SaveResultsLogOnExit;
             _settingsService.Settings.SaveDebugLogOnExit = SaveDebugLogOnExit;
             _settingsService.SaveSettings();

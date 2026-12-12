@@ -17,11 +17,40 @@ public partial class MainWindow : ChromeWindow
     private bool _isCleanedUp = false;
     private bool _isBusyMessageOpen = false;
 
+    // Where the window is when it is in its normal state, kept so that closing it maximized (or minimized)
+    // still saves the place it will come back to.
+    private PixelPoint _normalPosition;
+    private Size _normalSize;
+    private DispatcherTimer _placementSettled = null!;
+
+    private void RecordNormalPlacement()
+    {
+        if (WindowState == WindowState.Normal)
+        {
+            _normalPosition = Position;
+            _normalSize = new Size(Width, Height);
+        }
+    }
+
     public MainWindow()
     {
         InitializeComponent();
         _viewModel = new MainWindowViewModel(this);
         DataContext = _viewModel;
+
+        RestoreWindowPlacement();
+
+        // Moves and resizes arrive before the window state changes, so a window being maximized would look like
+        // a normal window that grew. Only record a place once it has stayed put for a moment and the window is
+        // still normal: a maximize passes through in milliseconds and is never recorded.
+        _placementSettled = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _placementSettled.Tick += (_, _) =>
+        {
+            _placementSettled.Stop();
+            RecordNormalPlacement();
+        };
+        PositionChanged += (_, _) => { _placementSettled.Stop(); _placementSettled.Start(); };
+        Resized += (_, _) => { _placementSettled.Stop(); _placementSettled.Start(); };
 
         InitializeWebViews();
 
@@ -69,6 +98,9 @@ public partial class MainWindow : ChromeWindow
             return;
         }
 
+        // Remember where the window is, if the user asked for that. Done here, once the close is certain.
+        SaveWindowPlacement();
+
         // Stop the window from closing immediately
         e.Cancel = true;
 
@@ -83,6 +115,79 @@ public partial class MainWindow : ChromeWindow
         // Set flag and re-trigger close cleanly on the UI Thread
         _isCleanedUp = true;
         Dispatcher.UIThread.Post(Close);
+    }
+
+    // "Main Window Persistence": put the window back where it was, at the size it was, if the user turned it on.
+    // A minimized window comes back normal (as in WinForms), and a position that is on no screen any more
+    // (a monitor was unplugged) is ignored, so the window cannot open out of reach.
+    private void RestoreWindowPlacement()
+    {
+        _normalPosition = Position;
+        _normalSize = new Size(Width, Height);
+
+        Models.AppSettings saved = _viewModel.PersistedSettings;
+        if (!saved.MainWindowPersistence || saved.MainWindowWidth <= 0 || saved.MainWindowHeight <= 0)
+        {
+            return;
+        }
+
+        Width = Math.Max(saved.MainWindowWidth, 400);
+        Height = Math.Max(saved.MainWindowHeight, 300);
+        _normalSize = new Size(Width, Height);
+
+        PixelPoint point = new PixelPoint(saved.MainWindowX, saved.MainWindowY);
+        if (IsTitleBarOnAScreen(point))
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Position = point;
+            _normalPosition = point;
+        }
+
+        if (saved.MainWindowState == nameof(WindowState.Maximized))
+        {
+            WindowState = WindowState.Maximized;
+        }
+    }
+
+    // True if the top-left part of a window at this point lies on some screen, where it can be grabbed.
+    private bool IsTitleBarOnAScreen(PixelPoint point)
+    {
+        if (Screens?.All is not { Count: > 0 } screens)
+        {
+            return true;
+        }
+
+        PixelRect grip = new PixelRect(point.X, point.Y, 100, 40);
+        foreach (Screen screen in screens)
+        {
+            PixelRect visible = screen.WorkingArea.Intersect(grip);
+            if (visible.Width >= 50 && visible.Height >= 20)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void SaveWindowPlacement()
+    {
+        Models.AppSettings settings = _viewModel.PersistedSettings;
+        if (!settings.MainWindowPersistence)
+        {
+            return;
+        }
+
+        RecordNormalPlacement();
+
+        // A maximized window is saved as maximized, with the bounds it will go back to; anything else
+        // (minimized, full screen) comes back as a normal window.
+        settings.MainWindowState = WindowState == WindowState.Maximized ? nameof(WindowState.Maximized) : nameof(WindowState.Normal);
+        settings.MainWindowX = _normalPosition.X;
+        settings.MainWindowY = _normalPosition.Y;
+        settings.MainWindowWidth = _normalSize.Width;
+        settings.MainWindowHeight = _normalSize.Height;
+        _viewModel.SavePersistedSettings();
     }
 
     private void InitializeWebViews()

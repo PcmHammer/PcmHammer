@@ -14,4 +14,14 @@ public class AppSettings
     public string LogDirectory { get; set; } = string.Empty;
     public string BinDirectory { get; set; } = string.Empty;
     public bool ConnectionVerified { get; set; } = false;
+
+    // "Main Window Persistence", as in WinForms: off unless the user turns it on. When on, the main window
+    // is saved at close and put back at start. The state is "Normal" or "Maximized"; the position and size
+    // are those of the normal (restored) window, even when it was closed maximized.
+    public bool MainWindowPersistence { get; set; } = false;
+    public string MainWindowState { get; set; } = "Normal";
+    public int MainWindowX { get; set; }
+    public int MainWindowY { get; set; }
+    public double MainWindowWidth { get; set; }
+    public double MainWindowHeight { get; set; }
 }

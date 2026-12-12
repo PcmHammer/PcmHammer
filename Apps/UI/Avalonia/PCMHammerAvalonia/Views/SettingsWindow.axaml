@@ -33,6 +33,18 @@
     </Window.Styles>
 
     <StackPanel Margin="16">
+        <!-- Window Section -->
+        <HeaderedContentControl Header="Window">
+            <StackPanel Spacing="4">
+                <CheckBox Content="Main Window Persistence"
+                          IsChecked="{Binding MainWindowPersistence}"/>
+                <TextBlock FontStyle="Oblique"
+                           Opacity="0.5"
+                           TextWrapping="Wrap"
+                           Text="Open the main window where it was, at the size it was, the next time."/>
+            </StackPanel>
+        </HeaderedContentControl>
+
         <!-- Bin Files Section -->
         <HeaderedContentControl Header="Bin Files">
             <Grid ColumnDefinitions="Auto, *">
