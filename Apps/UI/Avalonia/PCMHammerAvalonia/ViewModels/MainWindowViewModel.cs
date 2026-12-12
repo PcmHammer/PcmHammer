@@ -1343,23 +1343,17 @@ public partial class MainWindowViewModel : ObservableObject
         {
             IsOperationRunning = true;
 
-            Response<uint> osidResponse = await Vehicle!.QueryOperatingSystemId(CancellationToken.None);
-            if (osidResponse.Status != ResponseStatus.Success)
+            // One shared flow detects the bus (VPW or CAN) and reads the VIN; the UI only shows the
+            // dialog and reports the outcome, same as WinForms.
+            VinReadResult? current = await Vehicle!.ReadVin(CancellationToken.None);
+            if (current == null)
             {
-                _logger.AddUserMessage($"Operating system query failed: {osidResponse.Status}");
                 return;
             }
 
-            OSIDInfo info = new(osidResponse.Value);
+            _logger.AddUserMessage("VIN: " + current.Vin);
 
-            var vinResponse = await Vehicle.QueryVin();
-            if (vinResponse.Status != ResponseStatus.Success)
-            {
-                _logger.AddUserMessage($"VIN query failed: {vinResponse.Status}");
-                return;
-            }
-
-            var vinViewModel = new ChangeVinViewModel(vinResponse.Value);
+            var vinViewModel = new ChangeVinViewModel(current.Vin);
             bool accepted = false;
 #if ANDROID
             // Android is single-view: there is no Window to own a modal dialog, so host the VIN
@@ -1403,27 +1397,21 @@ public partial class MainWindowViewModel : ObservableObject
 
             if (accepted)
             {
-                string cleanVin = vinViewModel.Vin.Trim();
-                _logger.AddUserMessage($"Attempting to write updated VIN: {cleanVin}");
-
-                bool unlocked = await Vehicle.UnlockEcu(info.KeyAlgorithm, new());
-                if (!unlocked)
+                string cleanVin = vinViewModel.Vin.Trim().ToUpperInvariant();
+                if (cleanVin.Length != 17)
                 {
-                    _logger.AddUserMessage("Unable to unlock PCM. Authorization Denied.");
-                    await AlertPopup.ShowAsync("Unable to unlock PCM. Operation aborted.", "Error");
+                    _logger.AddUserMessage("The VIN must be 17 characters.");
                     return;
                 }
 
-                Response<bool> vinModified = await Vehicle.UpdateVin(cleanVin);
-                if (vinModified.Value)
+                bool success = await Vehicle.WriteVin(cleanVin, current.Bus, current.PcmInfo, CancellationToken.None);
+                if (success)
                 {
-                    _logger.AddUserMessage($"VIN successfully updated to: {cleanVin}");
-                    await AlertPopup.ShowAsync($"VIN updated to {cleanVin} successfully.", "Success");
+                    await AlertPopup.ShowAsync("VIN updated to " + cleanVin + " successfully.\n\n" + Vehicle.VinWriteFollowUp, "Good news.");
                 }
                 else
                 {
-                    _logger.AddUserMessage($"Failed to commit changes. Error code: {vinModified.Status}");
-                    await AlertPopup.ShowAsync($"Unable to change the VIN. Error: {vinModified.Status}", "Operation Failed");
+                    await AlertPopup.ShowAsync("Unable to change the VIN to " + cleanVin + ".", "Bad news.");
                 }
             }
         }
