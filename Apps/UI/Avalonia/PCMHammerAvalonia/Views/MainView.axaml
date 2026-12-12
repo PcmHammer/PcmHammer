@@ -73,7 +73,7 @@
                         BorderThickness="1"
                         Margin="4"/>
             </ContentPage>
-            <ContentPage Header="Debug">
+            <ContentPage Header="Debug Log">
                 <Border x:Name="DebugViewContainer"
                         Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}"
                         BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
