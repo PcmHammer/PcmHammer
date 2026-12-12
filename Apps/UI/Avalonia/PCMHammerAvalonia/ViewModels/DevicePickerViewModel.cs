@@ -175,8 +175,9 @@ namespace PCMHammerAvalonia.ViewModels
             string onPort = string.Empty;
             if (DeviceCategory == DeviceConfiguration.Constants.DeviceCategorySerial)
             {
-                device = DeviceFactory.CreateSerialDevice(SerialPort!.PortName!, SerialPortDeviceType, logger);
-                onPort = " on " + (SerialPort!.PortName ?? "(no port)");
+                // No port chosen is not a crash: the factory returns null and the message below says so, as in WinForms.
+                device = DeviceFactory.CreateSerialDevice(SerialPort?.PortName ?? string.Empty, SerialPortDeviceType, logger);
+                onPort = " on " + (SerialPort?.PortName ?? "(no port)");
                 target = (SerialPortDeviceType ?? "serial device") + onPort;
             }
             #if !LINUX_CLI && !ANDROID
@@ -208,6 +209,8 @@ namespace PCMHammerAvalonia.ViewModels
             // Friendly name for the device (GetDeviceType()), plus the port it is on (serial only).
             string description = device.GetDeviceType() + onPort;
 
+            // Grey out Auto Detect, Test and OK while the port is in use, so two operations can't share it.
+            IsBusy = true;
             StatusText = "Testing " + device.GetDeviceType() + "...";
             try
             {
@@ -246,6 +249,7 @@ namespace PCMHammerAvalonia.ViewModels
             }
             catch (Exception exception)
             {
+                logger.AddDebugMessage("Device test failed: " + exception.ToString());
                 StatusText = description + " test FAILED: " + exception.Message;
                 await AlertPopup.ShowAsync(
                     "FAIL" + Environment.NewLine + Environment.NewLine +
@@ -255,8 +259,12 @@ namespace PCMHammerAvalonia.ViewModels
             finally
             {
                 // Dispose is non-blocking for serial ports (see StandardPort), so this is safe
-                // on the UI thread even when the underlying device is dead.
-                device.Dispose();
+                // on the UI thread even when the underlying device is dead. A failure here must not
+                // escape: this runs fire-and-forget, where nothing could catch it.
+                try { device.Dispose(); }
+                catch (Exception exception) { logger.AddDebugMessage("Dispose after device test: " + exception.Message); }
+
+                IsBusy = false;
             }
         }
 
