@@ -782,81 +782,19 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = true;
             await Task.Run(async () =>
             {
-                OSIDInfo? pcmInfo = null;
-
-                var vinResponse = await Vehicle.QueryVin();
-                if (vinResponse.Status != ResponseStatus.Success)
+                // One shared flow detects the bus (VPW or CAN) and reads the identification; the UI
+                // only logs what it returns. This keeps Avalonia in step with WinForms and the library.
+                PcmIdentity? identity = await Vehicle.ReadIdentity(CancellationToken.None);
+                if (identity == null)
                 {
-                    _logger.AddUserMessage($"VIN query failed: {vinResponse.Status}");
-                    await Vehicle.ExitKernel();
+                    _logger.AddUserMessage("No PCM detected.");
                     return;
                 }
-                _logger.AddUserMessage($"VIN: {vinResponse.Value}");
 
-                var osResponse = await Vehicle.QueryOperatingSystemId(new CancellationToken());
-                if (osResponse.Status == ResponseStatus.Success)
+                foreach (string line in identity.Lines)
                 {
-                    _logger.AddUserMessage($"OSID: {osResponse.Value}");
-                    pcmInfo = new OSIDInfo(osResponse.Value);
-                    _logger.AddUserMessage($"Description: {pcmInfo.Description}");
+                    _logger.AddUserMessage(line);
                 }
-                else
-                    _logger.AddUserMessage($"OS ID query failed: {osResponse.Status}");
-
-                // Disable Calibration ID lookup for those that do not provide it
-                if (pcmInfo != null && pcmInfo.HardwareType != PcmType.BlackBox)
-                {
-                    var calResponse = await Vehicle.QueryCalibrationId();
-                    if (calResponse.Status == ResponseStatus.Success)
-                        _logger.AddUserMessage($"Calibration ID: {calResponse.Value}");
-                    else
-                        _logger.AddUserMessage($"Calibration ID query failed: {calResponse.Status}");
-                }
-
-                // Disable HardwareID lookup for the P05, P10, P12 and E54.
-                if (pcmInfo != null && pcmInfo.HardwareType != PcmType.P05 &&
-                    pcmInfo.HardwareType != PcmType.P05b && pcmInfo.HardwareType != PcmType.P10 &&
-                    pcmInfo.HardwareType != PcmType.P12 && pcmInfo.HardwareType != PcmType.E54)
-                {
-                    var hardwareResponse = await Vehicle.QueryHardwareId();
-                    if (hardwareResponse.Status == ResponseStatus.Success)
-                        _logger.AddUserMessage($"Hardware ID: {hardwareResponse.Value}");
-                    else
-                        _logger.AddUserMessage($"Hardware ID query failed: {hardwareResponse.Status}");
-                }
-
-                // Disable Serial Number lookup for those that do not provide it
-                if (pcmInfo != null && pcmInfo.HardwareType != PcmType.BlackBox)
-                {
-                    var serialResponse = await Vehicle.QuerySerial();
-                    if (serialResponse.Status == ResponseStatus.Success)
-                        _logger.AddUserMessage($"Serial Number: {serialResponse.Value}");
-                    else
-                        _logger.AddUserMessage($"Serial Number query failed: {serialResponse.Status}");
-                }
-
-                // Disable BCC lookup for those that do not provide it
-                if (pcmInfo != null && pcmInfo.HardwareType != PcmType.P04 &&
-                    pcmInfo.HardwareType != PcmType.P04_Early && pcmInfo.HardwareType != PcmType.P08)
-                {
-                    var bccResponse = await Vehicle.QueryBCC();
-                    if (bccResponse.Status == ResponseStatus.Success)
-                        _logger.AddUserMessage($"Broad Cast Code: {bccResponse.Value}");
-                    else
-                        _logger.AddUserMessage($"BCC query failed: {bccResponse.Status}");
-                }
-
-                var mecResponse = await Vehicle.QueryMEC();
-                if (mecResponse.Status == ResponseStatus.Success)
-                    _logger.AddUserMessage($"MEC: {mecResponse.Value}");
-                else
-                    _logger.AddUserMessage($"MEC query failed: {mecResponse.Status}");
-
-                var voltageResponse = await Vehicle.QueryVoltage();
-                if (voltageResponse.Status == ResponseStatus.Success)
-                    _logger.AddUserMessage($"Voltage: {voltageResponse.Value}");
-                else
-                    _logger.AddUserMessage($"Voltage query failed: {voltageResponse.Status}");
             });
         }
         catch (Exception exception)
