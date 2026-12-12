@@ -86,9 +86,9 @@
                             <Button Content="_Write PCM"            Command="{Binding WritePCMCommand}"         HorizontalAlignment="Stretch"/>
                             <Button Content="T_est Write"           Command="{Binding TestWriteCommand}"        HorizontalAlignment="Stretch"/>
                             <Button Content="_Verify PCM"           Command="{Binding VerifyPCMCommand}"        HorizontalAlignment="Stretch"/>
-                            <!-- As WinForms: Halt Running Kernel and Cancel are part of the Operations group. Clear Codes has no
-                                 WinForms counterpart and sits below them. -->
-                            <Button Content="_Halt Running Kernel"  Command="{Binding HaltRunningKernelCommand}" HorizontalAlignment="Stretch"/>
+                            <!-- As WinForms: Halt Running Kernel and Cancel are part of the Operations group, set apart from the operations. Clear Codes is on the WinForms PcmLogger
+                                 trouble codes tab, not in this window, and sits below them. -->
+                            <Button Content="_Halt Running Kernel"  Command="{Binding HaltRunningKernelCommand}" HorizontalAlignment="Stretch" Margin="0,15,0,0"/>
                             <Button Content="_Cancel"               Command="{Binding CancelCurrentCommand}"     HorizontalAlignment="Stretch"/>
                             <Button Content="Cl_ear Codes"          Command="{Binding ClearTroubleCodesCommand}" HorizontalAlignment="Stretch"/>
                         </StackPanel>
