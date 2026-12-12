@@ -29,7 +29,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Image Source="avares://PCMHammerAvalonia/Assets/0411_256px.ico"
                                    Width="24" Height="24"/>
-                            <TextBlock Text="Properties" VerticalAlignment="Center"/>
+                            <TextBlock Text="Identify" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <Button Padding="8" HorizontalAlignment="Stretch" Command="{Binding ReadPCMCommand}">
