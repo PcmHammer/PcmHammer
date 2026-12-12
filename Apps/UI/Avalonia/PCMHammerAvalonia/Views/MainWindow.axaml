@@ -142,7 +142,7 @@
                                     Margin="0,4,0,0"/>
                         </TabItem>
                     
-                        <TabItem>
+                        <TabItem x:Name="DebugTab">
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                     <TextBlock Text="Debug"/>
@@ -167,6 +167,31 @@
                             </Border>
                         </TabItem>
                     </TabControl>
+
+                    <!-- Find bar (Ctrl+F): searches the log on the active tab. Esc closes it. -->
+                    <Border x:Name="SearchBar"
+                            IsVisible="False"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,44,28,0"
+                            Padding="4"
+                            CornerRadius="4"
+                            Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                            BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBox x:Name="SearchBox"
+                                     Width="170"
+                                     PlaceholderText="Find in log"/>
+                            <TextBlock x:Name="SearchStatus"
+                                       Width="56"
+                                       TextAlignment="Center"
+                                       VerticalAlignment="Center"/>
+                            <Button x:Name="SearchPreviousButton" Content="&#x25B2;" ToolTip.Tip="Previous (Shift+Enter)" Click="SearchPrevious_Click"/>
+                            <Button x:Name="SearchNextButton" Content="&#x25BC;" ToolTip.Tip="Next (Enter)" Click="SearchNext_Click"/>
+                            <Button x:Name="SearchCloseButton" Content="&#x2715;" ToolTip.Tip="Close (Esc)" Click="SearchClose_Click"/>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>
