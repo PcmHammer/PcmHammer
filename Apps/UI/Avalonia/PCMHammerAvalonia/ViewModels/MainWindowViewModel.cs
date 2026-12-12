@@ -1377,32 +1377,17 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        _logger.AddUserMessage($"Examining {selectedFilePath}");
         StatusText = "Validating binary checksums...";
 
         try
         {
             IsOperationRunning = true;
 
-            // FIX 2: Load binary bytes asynchronously without manual stream allocations
-            byte[] image = await File.ReadAllBytesAsync(selectedFilePath);
+            // The shared library loads the file (.bin or .phz), identifies it, validates it and logs
+            // the report, so every front end shows the same result. Run it off the UI thread.
+            bool valid = await Task.Run(() => FileValidator.TestFileChecksums(selectedFilePath, _logger));
 
-            // FIX 3: Offload CPU-bound validation to the thread pool with synchronous execution
-            string validationResult = await Task.Run(() =>
-            {
-                FileValidator validator = new(image, _logger);
-
-                if (validator.IdentifyAndValidate())
-                {
-                    string pcmDescription = new OSIDInfo(validator.GetFileType()).Description;
-                    return $"File is {pcmDescription}.\r\nAll checksums are valid.";
-                }
-
-                return "This file is corrupt or its format is unknown to PCMHammer. It would render your PCM unusable.";
-            });
-
-            _logger.AddUserMessage(validationResult);
-            StatusText = "Validation Complete.";
+            StatusText = valid ? "Validation Complete." : "Error verifying file.";
         }
         catch (Exception ex)
         {
