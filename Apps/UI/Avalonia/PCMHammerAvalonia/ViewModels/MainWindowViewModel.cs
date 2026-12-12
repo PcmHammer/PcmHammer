@@ -592,6 +592,29 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
     public async Task Settings()
     {
+#if ANDROID
+        // No windows on Android, so Settings is an in-page dialog. It holds only the session options (force write,
+        // cross flashing); the folder and save-on-exit settings are desktop settings.
+        var settingsViewModel = new SettingsViewModel(_fileDialogService, _settingsService, _logger);
+        var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+        {
+            Title = "Settings",
+            Content = new Views.DialogBoxes.AdvancedSettingsView { DataContext = settingsViewModel },
+            CloseButtonText = "Close",
+        };
+
+        TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+        if (topLevel != null)
+        {
+            await dialog.ShowAsync(topLevel);
+        }
+        else
+        {
+            await dialog.ShowAsync();
+        }
+
+        StatusText = "Ready";
+#else
         Window? owner = null;
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             owner = desktop.MainWindow;
@@ -601,6 +624,7 @@ public partial class MainWindowViewModel : ObservableObject
         // Pass 'this' (the current parent window) to make it modal
         bool? result = await dialog.ShowDialog<bool?>(owner!);
         StatusText = result == true ? "Settings updated." : "Ready";
+#endif
     }
     #endregion
 

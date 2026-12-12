@@ -162,6 +162,14 @@
                                 <TextBlock Text="Cancel" VerticalAlignment="Center"/>
                             </StackPanel>
                     </Button>
+                    <Button HorizontalAlignment="Stretch" Command="{Binding SettingsCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ic:FluentIcon Icon="Settings"
+                                               Width="24" Height="24"
+                                               VerticalAlignment="Center"/>
+                                <TextBlock Text="Settings" VerticalAlignment="Center"/>
+                            </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Border>
