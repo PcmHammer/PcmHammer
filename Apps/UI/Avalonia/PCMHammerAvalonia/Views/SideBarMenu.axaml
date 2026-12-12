@@ -86,6 +86,31 @@
                             <ic:FluentIcon Icon="Checkmark" VerticalAlignment="Center" IsVisible="{Binding IsUserDefinedKeySet}"/>
                         </StackPanel>
                     </Button>
+                    <Separator/>
+                    <Button Padding="8" HorizontalAlignment="Stretch" Command="{Binding SaveResultsLogCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ic:FluentIcon Icon="Save" VerticalAlignment="Center"/>
+                            <TextBlock Text="Save Results Log" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Padding="8" HorizontalAlignment="Stretch" Command="{Binding SaveDebugLogCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ic:FluentIcon Icon="Save" VerticalAlignment="Center"/>
+                            <TextBlock Text="Save Debug Log" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Padding="8" HorizontalAlignment="Stretch" Command="{Binding CopyLogCommand}" CommandParameter="{Binding LogText}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ic:FluentIcon Icon="Copy" VerticalAlignment="Center"/>
+                            <TextBlock Text="Copy Results Log" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Padding="8" HorizontalAlignment="Stretch" Command="{Binding CopyLogCommand}" CommandParameter="{Binding DebugLogText}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ic:FluentIcon Icon="Copy" VerticalAlignment="Center"/>
+                            <TextBlock Text="Copy Debug Log" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
                 <StackPanel Grid.Row="2" Spacing="8">

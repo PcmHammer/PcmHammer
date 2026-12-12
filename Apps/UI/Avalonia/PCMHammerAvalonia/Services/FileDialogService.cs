@@ -137,6 +137,27 @@ public class FileDialogService(SettingsService settingsService) : IFileDialogSer
         return await storageProvider.SaveFilePickerAsync(options);
     }
 
+    public async Task<IStorageFile?> PickLogSaveFileAsync(string suggestedFileName)
+    {
+        var storageProvider = GetStorageProvider();
+        if (storageProvider == null) return null;
+
+        // No start folder: the Log Directory setting is a desktop path, which means nothing to the phone's picker.
+        var options = new FilePickerSaveOptions
+        {
+            Title = "Save Log Contents",
+            DefaultExtension = "txt",
+            SuggestedFileName = suggestedFileName,
+            FileTypeChoices = new[]
+            {
+                new FilePickerFileType("Text files (*.txt)") { Patterns = ["*.txt"] },
+                FilePickerFileTypes.All
+            }
+        };
+
+        return await storageProvider.SaveFilePickerAsync(options);
+    }
+
     public async Task<string?> GetLogSavePath(string defaultFileName)
     {
         var storageProvider = GetStorageProvider();
