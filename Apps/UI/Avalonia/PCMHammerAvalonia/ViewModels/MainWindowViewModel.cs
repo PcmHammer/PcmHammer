@@ -299,7 +299,7 @@ public partial class MainWindowViewModel : ObservableObject
         // Pass 'this' (the current parent window) to make it modal
         result = await dialog.ShowDialog<bool?>(owner!);
 #endif
-        StatusText = result == true ? "Brute Force Unlock Completed." : "Ready";
+        StatusText = result == true ? "Brute Force Unlock Completed." : string.Empty;
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
@@ -534,7 +534,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (IsUserDefinedKeySet)
         {
             Vehicle.UserDefinedKey = -1;
-            StatusText = "Ready";
+            StatusText = string.Empty;
         }
         else
         {
@@ -544,7 +544,7 @@ public partial class MainWindowViewModel : ObservableObject
                 Vehicle.UserDefinedKey = key.Value;
             }
 
-            StatusText = key.HasValue ? "User-defined key set." : "Ready";
+            StatusText = key.HasValue ? "User-defined key set." : string.Empty;
         }
 
         // Raised even when nothing changed: the menu item has already toggled its own check mark.
@@ -615,7 +615,7 @@ public partial class MainWindowViewModel : ObservableObject
             await dialog.ShowAsync();
         }
 
-        StatusText = "Ready";
+        StatusText = string.Empty;
 #else
         Window? owner = null;
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -625,7 +625,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         // Pass 'this' (the current parent window) to make it modal
         bool? result = await dialog.ShowDialog<bool?>(owner!);
-        StatusText = result == true ? "Settings updated." : "Ready";
+        StatusText = result == true ? "Settings updated." : string.Empty;
 #endif
     }
     #endregion
@@ -684,11 +684,11 @@ public partial class MainWindowViewModel : ObservableObject
                 {
                     _logger.AddDebugMessage("Dialog returned OK, but no valid device data was stored.");
                 }
-                StatusText = "Ready";
+                StatusText = string.Empty;
             }
             else
             {
-                StatusText = "Ready";
+                StatusText = string.Empty;
             }
 #endif
         }
@@ -749,7 +749,7 @@ public partial class MainWindowViewModel : ObservableObject
             InitializeDeviceAndVehicle(pickerViewModel.SelectedDevice, pickerViewModel.Enable4xReadWrite);
         }
 
-        StatusText = "Ready";
+        StatusText = string.Empty;
     }
 #endif
 
@@ -770,7 +770,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         await ConnectCurrentDeviceAsync();
 
-        StatusText = "Ready";
+        StatusText = string.Empty;
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
@@ -971,7 +971,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (destination == null)
         {
             _logger.AddUserMessage("Read operation canceled by user (no file selected).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1036,7 +1036,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
             _logger.AddUserMessage("Read operation canceled by user (no file selected).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1177,7 +1177,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (!typeAccepted)
         {
             _logger.AddUserMessage("Comparison canceled by user (dialog closed).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1198,7 +1198,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (dialogResult != true)
         {
             _logger.AddUserMessage("Comparison canceled by user (dialog closed).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1213,7 +1213,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
             _logger.AddUserMessage("Comparison canceled.");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1370,7 +1370,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1442,7 +1442,7 @@ public partial class MainWindowViewModel : ObservableObject
                     backgroundViewModel.SelectedDevice,
                     backgroundViewModel.Enable4xReadWrite
                 );
-                StatusText = "Ready";
+                StatusText = string.Empty;
                 return true;
             }
         }
@@ -1455,7 +1455,7 @@ public partial class MainWindowViewModel : ObservableObject
             IsRestoringDevice = false;
         }
 
-        StatusText = "Ready";
+        StatusText = string.Empty;
         SetDeviceFailed(true);
 
         return false; // Failed or timed out; needs UI fallback
@@ -1473,13 +1473,13 @@ public partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
             _logger.AddUserMessage("Flash operation canceled by user (no file selected).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
         if (!await ConfirmBeforeWriteAsync(writeType))
         {
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
