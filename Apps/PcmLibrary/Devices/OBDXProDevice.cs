@@ -642,7 +642,7 @@ namespace PcmHacking
         /// </remarks>
         protected async override Task Receive()
         {
-            await ReadDVIPacket();
+            await ReadDVIPacket(this.GetReceiveTimeout());
         }
 
         private async Task<bool> ResetDevice()
@@ -1006,7 +1006,7 @@ namespace PcmHacking
                         break;
 
                     case TimeoutScenario.ReadCrc:
-                        result = 3000;
+                        result = 4000;
                         break;
 
                     case TimeoutScenario.ReadMemoryBlock:
@@ -1066,7 +1066,7 @@ namespace PcmHacking
                         break;
 
                     case TimeoutScenario.ReadCrc:
-                        result = 3000;
+                        result = 4000;
                         break;
 
                     case TimeoutScenario.ReadMemoryBlock:
@@ -1095,6 +1095,11 @@ namespace PcmHacking
 
                     case TimeoutScenario.DataLogging3:
                         result = 15;
+                        break;
+
+                    case TimeoutScenario.DataLogging4:
+                    case TimeoutScenario.DataLoggingStreaming:
+                        result = 0; // Keep the default serial wait for these 4x logging modes.
                         break;
 
                     case TimeoutScenario.Maximum:

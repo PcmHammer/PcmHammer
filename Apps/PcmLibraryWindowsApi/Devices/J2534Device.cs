@@ -215,11 +215,14 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Not yet implemented.
+        /// Allow four seconds for CRC replies. Other reads use the standard timeout.
         /// </summary>
         public override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
-            return Task.FromResult(this.currentTimeoutScenario);
+            var previous = this.currentTimeoutScenario;
+            this.currentTimeoutScenario = scenario;
+            this.ReadTimeout = scenario == TimeoutScenario.ReadCrc ? 4000 : 3000;
+            return Task.FromResult(previous);
         }
 
         /// <summary>
