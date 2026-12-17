@@ -150,11 +150,13 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Not yet implemented.
+        /// Select the timeout for network replies, leaving adapter commands unchanged.
         /// </summary>
         public override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
-            return Task.FromResult(this.currentTimeoutScenario);
+            var previous = this.currentTimeoutScenario;
+            this.currentTimeoutScenario = scenario;
+            return Task.FromResult(previous);
         }
 
         /// <summary>
@@ -182,7 +184,7 @@ namespace PcmHacking
         /// <summary>
         /// Read an AVT formatted packet from the interface, and return a Response/Message
         /// </summary>
-        async private Task<Response<Message>> ReadAVTPacket()
+        async private Task<Response<Message>> ReadAVTPacket(int timeoutMs = 1000)
         {
 
             //this.Logger.AddDebugMessage("Trace: ReadAVTPacket");
@@ -195,7 +197,7 @@ namespace PcmHacking
             {
                 Stopwatch sw = new Stopwatch();
                 sw.Start();
-                while (sw.ElapsedMilliseconds < 1000)
+                while (sw.ElapsedMilliseconds < timeoutMs)
                 {
                     if (await this.Port.GetReceiveQueueSize() > 0) { break;}
                 }
@@ -205,7 +207,7 @@ namespace PcmHacking
                 }
                 else
                 {
-                    this.Logger.AddDebugMessage("Waited 2seconds.. no data present");
+                    this.Logger.AddDebugMessage($"Waited {timeoutMs} ms for AVT data.");
                     return Response.Create(ResponseStatus.Timeout, (Message)null!);
                 }
             }
@@ -391,7 +393,8 @@ namespace PcmHacking
         protected async override Task Receive()
         {
            
-            Response<Message> response = await ReadAVTPacket();
+            int timeoutMs = this.currentTimeoutScenario == TimeoutScenario.ReadCrc ? 4000 : 1000;
+            Response<Message> response = await ReadAVTPacket(timeoutMs);
             if (response.Status == ResponseStatus.Success)
             {
                 this.Logger.AddDebugMessage("RX: " + response.Value.GetBytes().ToHex());
