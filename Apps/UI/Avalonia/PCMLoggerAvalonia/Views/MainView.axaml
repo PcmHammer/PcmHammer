@@ -75,7 +75,7 @@
                             <StackPanel Spacing="8">
                                 <TextBlock Text="Devices" FontWeight="SemiBold"/>
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <Button Content="_Select OBD2 Device…" Click="SelectDevice_Click" MinWidth="170"/>
+                                    <Button Content="_Select OBD2 Device…" Click="SelectDevice_Click" IsEnabled="{Binding !ToggleConnectionCommand.IsRunning}" MinWidth="170"/>
                                     <TextBlock Text="{Binding DeviceSummary}" VerticalAlignment="Center"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                 </StackPanel>

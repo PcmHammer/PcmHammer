@@ -2323,6 +2323,20 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// Connect to the saved interface at start, as PcmHammer and the WinForms logger do. Nothing happens when no
+    /// interface has been chosen. It runs through the Connect button's command, so the button and Select OBD2 Device
+    /// are disabled until it finishes.
+    /// </summary>
+    public void ConnectSavedDeviceAtStartup()
+    {
+        string? saved = this.UseJ2534 ? this.SelectedJ2534Device : this.SelectedPortName;
+        if (!this.NoInterface && saved != null)
+        {
+            this.ToggleConnectionCommand.Execute(null);
+        }
+    }
+
     /// <summary>Release the interface and stop any live logging, back to the disconnected state.</summary>
     private async Task Disconnect()
     {
