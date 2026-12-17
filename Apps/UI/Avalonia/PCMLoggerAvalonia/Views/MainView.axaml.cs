@@ -407,143 +407,21 @@ public partial class MainView : UserControl
         }
     }
 
-#if ANDROID
-    // Mobile device picker: list paired Bluetooth adapters (and any USB serial ports) in a content
-    // dialog; the chosen one is auto-detected on Connect. FAContentDialog shows in the single-view
-    // top-level overlay, so no owning Window is needed.
     private async void SelectDevice_Click(object? sender, RoutedEventArgs e)
     {
-        if (this.DataContext is not MainWindowViewModel vm)
+        if (this.DataContext is MainWindowViewModel vm)
         {
-            return;
-        }
-
-        // Without the permission Android lists no paired adapters, so ask for it first.
-        bool permitted = await vm.EnsureBluetoothPermissionAsync();
-        IReadOnlyList<MainWindowViewModel.AndroidDeviceChoice> devices = vm.GetAndroidDevices();
-
-        ListBox list = new()
-        {
-            ItemsSource = devices.Select(d => d.Display).ToList(),
-            MaxHeight = 320,
-        };
-
-        FAContentDialog dialog = new()
-        {
-            Title = "Select OBD2 Device",
-            Content = devices.Count > 0
-                ? list
-                : new TextBlock
-                {
-                    Text = permitted
-                        ? "No paired Bluetooth adapters or serial ports were found. "
-                            + "Pair your OBD adapter in Android Settings first, then try again."
-                        : "PCM Logger cannot list your Bluetooth adapters without Android's \"Nearby devices\" "
-                            + "permission, which was not allowed. Choose Select OBD2 Device again to be asked again.",
-                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                },
-            PrimaryButtonText = "Connect",
-            CloseButtonText = "Cancel",
-            DefaultButton = FAContentDialogButton.Close,
-        };
-
-        // Pass the TopLevel explicitly: on a mobile single-view there is no owning Window, so the
-        // parameterless ShowAsync() cannot find an overlay layer and throws (visual is null).
-        if (await dialog.ShowAsync(TopLevel.GetTopLevel(this)) == FAContentDialogResult.Primary
-            && list.SelectedIndex >= 0
-            && list.SelectedIndex < devices.Count)
-        {
-            vm.SelectAndroidDevice(devices[list.SelectedIndex]);
+            await vm.SelectDeviceAsync(TopLevel.GetTopLevel(this));
         }
     }
-#else
-    private async void SelectDevice_Click(object? sender, RoutedEventArgs e)
-    {
-        if (this.DataContext is not MainWindowViewModel vm)
-        {
-            return;
-        }
 
-        Window? owner = this.OwnerWindow;
-        if (owner == null)
-        {
-            // Mobile single-view: the modal device picker is a desktop flow; a mobile picker comes later.
-            return;
-        }
-
-        IReadOnlyList<SerialPortInfo> ports = vm.GetSerialPorts();
-        IReadOnlyList<string> j2534Devices = vm.GetJ2534Devices();
-        DeviceSelectDialog dialog = new(
-            ports,
-            j2534Devices,
-            MainWindowViewModel.IsJ2534Supported,
-            vm.UseJ2534,
-            vm.SelectedPortName,
-            vm.SelectedDeviceType,
-            vm.SelectedJ2534Device,
-            vm.Enable4x,
-            vm.NoInterface,
-            vm.IsConnected);
-        await dialog.ShowDialog(owner);
-
-        if (dialog.Accepted)
-        {
-            vm.NoInterface = dialog.NoInterface;
-            vm.UseJ2534 = dialog.UseJ2534;
-            vm.SelectedPortName = dialog.PortName;
-            vm.SelectedDeviceType = dialog.DeviceType;
-            vm.SelectedJ2534Device = dialog.J2534DeviceType;
-            vm.Enable4x = dialog.Enable4x;
-            vm.UpdateDeviceSummary();
-            vm.SaveDeviceSelection();
-        }
-    }
-#endif
-
-    // Choose the interface for the auxiliary bus with the same dialog as the PCM's. Desktop only: the dialog and
-    // serial enumeration are not built for Android, where the auxiliary bus is not offered.
+    // The auxiliary bus is not offered on a phone.
     private async void SelectAuxiliaryDevice_Click(object? sender, RoutedEventArgs e)
     {
-#if !ANDROID
-        if (this.DataContext is not MainWindowViewModel vm || this.OwnerWindow is not Window owner)
+        if (this.DataContext is MainWindowViewModel vm)
         {
-            return;
+            await vm.SelectAuxiliaryDeviceAsync(TopLevel.GetTopLevel(this));
         }
-
-        DeviceSelection current = vm.AuxiliarySelection;
-        bool none = !current.IsSelected;
-        bool j2534 = current.Category == DeviceConstants.DeviceCategoryJ2534;
-
-        // isConnected is false: this dialog's Auto Detect and Test open the auxiliary port, not the PCM's.
-        DeviceSelectDialog dialog = new(
-            vm.GetSerialPorts(),
-            vm.GetJ2534Devices(),
-            MainWindowViewModel.IsJ2534Supported,
-            j2534,
-            string.IsNullOrEmpty(current.SerialPort) ? null : current.SerialPort,
-            string.IsNullOrEmpty(current.SerialPortDeviceType) ? null : current.SerialPortDeviceType,
-            string.IsNullOrEmpty(current.J2534DeviceType) ? null : current.J2534DeviceType,
-            false,
-            none,
-            false);
-        dialog.ConfigureForAuxiliary(string.IsNullOrEmpty(current.SerialPortDeviceType) ? null : current.SerialPortDeviceType);
-        await dialog.ShowDialog(owner);
-
-        if (!dialog.Accepted)
-        {
-            return;
-        }
-
-        DeviceSelection chosen = dialog.NoInterface
-            ? DeviceSelection.None
-            : dialog.UseJ2534
-                ? new DeviceSelection(DeviceConstants.DeviceCategoryJ2534, dialog.J2534DeviceType, string.Empty, string.Empty)
-                : new DeviceSelection(DeviceConstants.DeviceCategorySerial, string.Empty, dialog.PortName, dialog.DeviceType);
-
-        await vm.ChooseAuxiliaryDeviceAsync(chosen);
-#else
-        await System.Threading.Tasks.Task.CompletedTask;
-#endif
     }
 
     /// <summary>Open the gauge editor. True when the user pressed OK, false when they cancelled (or closed

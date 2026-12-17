@@ -2,16 +2,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:vm="using:PCMHammerAvalonia.ViewModels"
-        xmlns:dialogs="using:PCMHammerAvalonia.Views.DialogBoxes"
-        x:Class="PCMHammerAvalonia.Views.DialogBoxes.DevicePickerDialogBox"
+        xmlns:vm="using:PcmHacking.UI"
+        x:Class="PcmHacking.UI.DevicePickerWindow"
         x:DataType="vm:DevicePickerViewModel"
         mc:Ignorable="d"
         CanResize="False"
         SizeToContent="WidthAndHeight"
         WindowStartupLocation="CenterOwner"
-        Icon="/Assets/0411_256px.ico"
         Title="Select Device">
 
-    <dialogs:DevicePickerView/>
+    <vm:DevicePickerView/>
 </Window>

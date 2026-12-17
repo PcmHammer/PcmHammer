@@ -87,18 +87,21 @@
 		<PackageReference Include="Tmds.DBus" />
 	</ItemGroup>
 
-	<!-- Android device path: serial over System.IO.Ports (the Platforms/Android shims), and the
-	     desktop-only, Windows-typed device picker dialog is left out of the Android build. -->
+	<!-- Android device path: serial over System.IO.Ports (the Platforms/Android shims). -->
 	<ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
 		<PackageReference Include="System.IO.Ports" />
-		<Compile Remove="Views\DeviceSelectDialog.axaml.cs" />
-		<AvaloniaXaml Remove="Views\DeviceSelectDialog.axaml" />
 	</ItemGroup>
 
 	<!-- Android connection layer (serial and Bluetooth ports, port discovery, DeviceFactory): one copy
 	     for PcmHammer and PcmLogger, in Apps/UI/Avalonia/Shared/Android and linked into each app. -->
 	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
 		<Compile Include="..\Shared\Android\*.cs" Link="Platforms\Android\%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<!-- The Select Device screen, one copy for PcmHammer and PcmLogger (Apps/UI/Avalonia/Shared/DevicePicker). -->
+	<ItemGroup>
+		<Compile Include="..\Shared\DevicePicker\*.cs" Link="DevicePicker\%(Filename)%(Extension)" />
+		<AvaloniaXaml Include="..\Shared\DevicePicker\*.axaml" Link="DevicePicker\%(Filename)%(Extension)" />
 	</ItemGroup>
 
 </Project>
