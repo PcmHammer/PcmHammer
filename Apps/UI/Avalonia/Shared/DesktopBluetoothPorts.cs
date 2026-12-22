@@ -19,8 +19,13 @@ namespace PcmHacking;
 
 public static class DesktopBluetoothPorts
 {
+    // Marks a native entry's embedded connect address, independent of the address's own format: Android
+    // renders a Bluetooth address with colons ("AA:BB:CC:DD:EE:FF"), but InTheHand.Net.Bluetooth's
+    // BluetoothAddress.ToString() renders it as plain hex with no separators ("AABBCCDDEEFF"), so the
+    // address cannot be told apart from the device name by shape alone - it has to be anchored instead.
+    private const string BluetoothSuffix = " [Bluetooth]";
     private static readonly Regex AddressPattern =
-        new(@"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", RegexOptions.Compiled);
+        new(@"\(([^()]+)\)\s*\[Bluetooth\]$", RegexOptions.Compiled);
 
     /// <summary>
     /// The plain COM-port list, minus the virtual ports Windows creates for a paired Bluetooth SPP
@@ -42,7 +47,7 @@ public static class DesktopBluetoothPorts
                     continue;
                 }
 
-                result.Add(new SerialPortInfo($"{info.DeviceName} ({address}) [Bluetooth]"));
+                result.Add(new SerialPortInfo($"{info.DeviceName} ({address}){BluetoothSuffix}"));
             }
         }
         catch (Exception exception)
@@ -61,11 +66,11 @@ public static class DesktopBluetoothPorts
     private static bool IsVirtualBluetoothComPort(SerialPortInfo port) =>
         (port.Name ?? string.Empty).IndexOf("bluetooth", StringComparison.OrdinalIgnoreCase) >= 0;
 
-    /// <summary>Pulls the MAC address back out of a native entry's display/port name.</summary>
+    /// <summary>Pulls the connect address back out of a native entry's display/port name.</summary>
     private static bool TryGetAddress(string? portName, out string address)
     {
         Match match = AddressPattern.Match(portName ?? string.Empty);
-        address = match.Success ? match.Value : string.Empty;
+        address = match.Success ? match.Groups[1].Value : string.Empty;
         return match.Success;
     }
 
