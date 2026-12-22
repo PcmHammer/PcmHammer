@@ -958,7 +958,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>The serial ports currently present, for the Select Device dialog. Desktop only - the
     /// dialog and its Windows-only PortDiscovery/SerialPortInfo are not built for Android, which uses
     /// its own serial enumeration (see PickSerialPort) and the Android DeviceFactory.</summary>
-    public IReadOnlyList<SerialPortInfo> GetSerialPorts() => PortDiscovery.GetPorts(_logger).ToList();
+    public IReadOnlyList<SerialPortInfo> GetSerialPorts() => DesktopBluetoothPorts.AugmentPortList(PortDiscovery.GetPorts(_logger), _logger).ToList();
 
     /// <summary>The installed J2534 devices (Windows only; empty elsewhere).</summary>
     public IReadOnlyList<string> GetJ2534Devices()
@@ -2398,12 +2398,20 @@ public partial class MainWindowViewModel : ViewModelBase
                 if (this.SelectedDeviceType == null)
                 {
                     this.StatusText = $"Detecting device on {portName}...";
+#if !ANDROID
+                    _device = await DesktopBluetoothPorts.AutoDetectSerialDevice(portName, _logger);
+#else
                     _device = await DeviceFactory.AutoDetectSerialDevice(portName, _logger);
+#endif
                 }
                 else
                 {
                     this.StatusText = $"Opening {this.SelectedDeviceType} on {portName}...";
+#if !ANDROID
+                    _device = await DesktopBluetoothPorts.CreateSerialDevice(portName, this.SelectedDeviceType, _logger);
+#else
                     _device = DeviceFactory.CreateSerialDevice(portName, this.SelectedDeviceType, _logger);
+#endif
                 }
 
                 if (_device == null)
@@ -3641,9 +3649,9 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 this.AuxiliaryStatus = $"Opening {wanted.Describe()}...";
 
-                device = await Task.Run(() => wanted.Category == DeviceConstants.DeviceCategoryJ2534
+                device = await Task.Run(async () => wanted.Category == DeviceConstants.DeviceCategoryJ2534
                     ? DeviceFactory.CreateJ2534Device(wanted.J2534DeviceType, _logger)
-                    : DeviceFactory.CreateSerialDevice(wanted.SerialPort, wanted.SerialPortDeviceType, _logger));
+                    : await DesktopBluetoothPorts.CreateSerialDevice(wanted.SerialPort, wanted.SerialPortDeviceType, _logger));
 
                 if (device == null || !await device.Initialize())
                 {
@@ -3823,7 +3831,7 @@ public partial class MainWindowViewModel : ViewModelBase
 #else
     private static string? PickSerialPort()
     {
-        List<SerialPortInfo> ports = PortDiscovery.GetPorts(NullLogger).ToList();
+        List<SerialPortInfo> ports = DesktopBluetoothPorts.AugmentPortList(PortDiscovery.GetPorts(NullLogger), NullLogger).ToList();
         if (ports.Count == 0)
         {
             return null;

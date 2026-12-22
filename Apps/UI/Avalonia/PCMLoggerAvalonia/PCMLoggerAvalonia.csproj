@@ -50,6 +50,12 @@
 		<PackageReference Include="FluentAvaloniaUI" />
 	</ItemGroup>
 
+	<!-- Shared with PcmHammer: native paired-Bluetooth-device support for the desktop heads. Desktop-only
+			 (compiles out on Android via #if !ANDROID); see the file for why. -->
+	<ItemGroup>
+		<Compile Include="..\Shared\DesktopBluetoothPorts.cs" Link="Bluetooth\DesktopBluetoothPorts.cs" />
+	</ItemGroup>
+
 	<PropertyGroup>
 		<!-- J2534DotNet and PcmLibraryWindowsApi multi-target net48;net10.0-windows and resolve via the
 		     net48 fallback on non-Windows builds (NU1702). Their Windows-only P/Invokes have no Linux
@@ -69,8 +75,10 @@
 	<ItemGroup Condition="'$(TargetPlatformIdentifier)' != 'android'">
 		<ProjectReference Include="..\..\..\J2534DotNet\J2534DotNet\J2534DotNet.csproj" />
 		<ProjectReference Include="..\..\..\PcmLibraryWindowsApi\PcmLibraryWindowsApi.csproj" />
-		<!-- InTheHand.Net.Bluetooth (via PcmLibraryWindowsApi) pulls in Tmds.DBus 0.20.0, which has a
-		     known vulnerability (NU1903); pin the fixed version, as BluetoothLib does. -->
+		<!-- Native paired-Bluetooth-device support (DesktopBluetoothPorts); see that file for why. -->
+		<ProjectReference Include="..\..\..\BluetoothLib\BluetoothLib.csproj" />
+		<!-- InTheHand.Net.Bluetooth (via PcmLibraryWindowsApi and BluetoothLib) pulls in Tmds.DBus 0.20.0,
+				 which has a known vulnerability (NU1903); pin the fixed version, as BluetoothLib does. -->
 		<PackageReference Include="Tmds.DBus" />
 	</ItemGroup>
 

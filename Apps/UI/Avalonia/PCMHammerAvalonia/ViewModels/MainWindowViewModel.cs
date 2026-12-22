@@ -1801,7 +1801,11 @@ public partial class MainWindowViewModel : ObservableObject
 
         if (saved.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategorySerial)
         {
+#if !ANDROID
+            device = await DesktopBluetoothPorts.CreateSerialDevice(saved.SavedSerialPort, saved.SavedSerialDevice, _logger);
+#else
             device = DeviceFactory.CreateSerialDevice(saved.SavedSerialPort, saved.SavedSerialDevice, _logger);
+#endif
         }
 #if !LINUX_CLI && !ANDROID
         else if (saved.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategoryJ2534)
