@@ -51,53 +51,90 @@ namespace PcmHacking
 
         public async Task OpenAsync(PortConfiguration configuration)
         {
-            if(_connectedDevice != null) return;
+            if (_connectedDevice != null) return;
+
+            // Windows RFCOMM is finicky in exactly the way Android's is: several OBD adapters (this
+            // bug was diagnosed against a real OBDX Pro VX) don't answer the SDP service search for
+            // the SPP UUID with "An invalid argument was supplied", even though the adapter is powered,
+            // paired, and reachable - confirmed here by the same adapter connecting fine from a phone.
+            // Try the normal SDP-based connect first (works for most adapters), then fall back to a
+            // direct connect on the well-known SPP channel (1), which bypasses SDP entirely. This
+            // mirrors the Android "reflection createRfcommSocket(channel 1)" workaround already used in
+            // BluetoothSerialPort.Android.cs for the same class of adapter.
+            List<string> failures = new();
+
+            if (await TryConnectAsync(
+                client => client.ConnectAsync(_deviceInfo.DeviceAddress, BluetoothService.SerialPort),
+                "SDP service search", failures))
+            {
+                BeginReceiving();
+                return;
+            }
+
+            if (await TryConnectAsync(
+                client => Task.Run(() => client.Connect(new BluetoothEndPoint(_deviceInfo.DeviceAddress, BluetoothService.SerialPort, 1))),
+                "direct channel 1", failures))
+            {
+                BeginReceiving();
+                return;
+            }
+
+            throw new IOException(
+                $"Connecting to Bluetooth device {_deviceInfo.DeviceName} ({_deviceInfo.DeviceAddress}) failed. Tried {string.Join("; ", failures)}.");
+        }
+
+        /// <summary>
+        /// Attempts one connection strategy with its own fresh <see cref="BluetoothClient"/> (a client
+        /// left behind by a failed attempt cannot be reused). Returns true and leaves
+        /// <see cref="_connectedDevice"/> set on success; on failure, disposes it, sets it back to null,
+        /// records a description in <paramref name="failures"/>, and returns false.
+        /// </summary>
+        private async Task<bool> TryConnectAsync(Func<BluetoothClient, Task> connect, string label, List<string> failures)
+        {
             _connectedDevice = new BluetoothClient();
             try
             {
+                Debug.WriteLine($"Attempting to connect to Bluetooth device {_deviceInfo.DeviceName} at address {_deviceInfo.DeviceAddress} via {label}...");
+                Task connectTask = connect(_connectedDevice);
+                if (!await connectTask.AwaitWithTimeout(TimeSpan.FromMilliseconds(_connectionFailTimeout)))
+                {
+                    // AwaitWithTimeout does not cancel connectTask; it is still running in the
+                    // background, with nothing to show for it yet, which is distinct from the
+                    // socket connect actually failing (below) and was previously indistinguishable.
+                    throw new TimeoutException(
+                        $"no response within {_connectionFailTimeout} ms. It may be out of range, powered off, or already connected to another host.");
+                }
+
                 if (!_connectedDevice.Connected)
                 {
-                    Debug.WriteLine($"Attempting to connect to Bluetooth device {_deviceInfo.DeviceName} at address {_deviceInfo.DeviceAddress}...");
-                    Task connectTask = _connectedDevice.ConnectAsync(_deviceInfo.DeviceAddress, BluetoothService.SerialPort);
-                    if (!await connectTask.AwaitWithTimeout(TimeSpan.FromMilliseconds(_connectionFailTimeout)))
-                    {
-                        // AwaitWithTimeout does not cancel connectTask; it is still running in the
-                        // background, with nothing to show for it yet, which is distinct from the
-                        // socket connect actually failing (below) and was previously indistinguishable.
-                        throw new TimeoutException(
-                            $"No response from {_deviceInfo.DeviceName} within {_connectionFailTimeout} ms. " +
-                            "It may be out of range, powered off, or already connected to another host.");
-                    }
+                    throw new IOException("did not report a connected socket after connecting.");
                 }
 
-                if (_connectedDevice.Connected)
-                {
-                    _deviceStream = _connectedDevice.GetStream();
-                    _incomingQueue = new ConcurrentQueue<byte>();
-                    _ReceiverTask = new Task(ReceiverTask, _cancellationTokenSource.Token);
-                    _ReceiverTask.Start();
-                    return;
-                }
-
-                throw new IOException($"{_deviceInfo.DeviceName} did not report a connected socket after connecting.");
+                return true;
             }
             catch (Exception ex)
             {
                 // Previously this reason only reached Debug.WriteLine, and the caller only ever saw a
                 // generic "Connection attempt failed!" with no indication of why - undiagnosable outside
                 // a debugger. Surface the real reason (e.g. the SocketException Windows actually threw)
-                // in the message every caller already shows, and keep it as InnerException besides.
-                Debug.WriteLine($"Error connecting to Bluetooth device {_deviceInfo.DeviceName}: {ex}");
+                // in the message every caller already shows.
+                Debug.WriteLine($"Error connecting to Bluetooth device {_deviceInfo.DeviceName} via {label}: {ex}");
+                failures.Add($"{label}: {ex.GetType().Name}: {ex.Message}");
 
                 // Leaving a failed, unconnected client behind would make the OpenAsync-already-open guard
-                // above wrongly treat a later retry as already connected.
+                // wrongly treat a later attempt (or retry) as already connected.
                 _connectedDevice?.Dispose();
                 _connectedDevice = null;
-
-                throw new IOException(
-                    $"Connecting to Bluetooth device {_deviceInfo.DeviceName} ({_deviceInfo.DeviceAddress}) failed: {ex.GetType().Name}: {ex.Message}",
-                    ex);
+                return false;
             }
+        }
+
+        private void BeginReceiving()
+        {
+            _deviceStream = _connectedDevice!.GetStream();
+            _incomingQueue = new ConcurrentQueue<byte>();
+            _ReceiverTask = new Task(ReceiverTask, _cancellationTokenSource.Token);
+            _ReceiverTask.Start();
         }
 
         public async Task<int> Receive(byte[] buffer, int offset, int count)
