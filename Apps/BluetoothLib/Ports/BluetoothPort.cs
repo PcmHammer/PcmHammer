@@ -58,9 +58,19 @@ namespace PcmHacking
                 if (!_connectedDevice.Connected)
                 {
                     Debug.WriteLine($"Attempting to connect to Bluetooth device {_deviceInfo.DeviceName} at address {_deviceInfo.DeviceAddress}...");
-                    await _connectedDevice.ConnectAsync(_deviceInfo.DeviceAddress, BluetoothService.SerialPort).AwaitWithTimeout(TimeSpan.FromMilliseconds(_connectionFailTimeout));
+                    Task connectTask = _connectedDevice.ConnectAsync(_deviceInfo.DeviceAddress, BluetoothService.SerialPort);
+                    if (!await connectTask.AwaitWithTimeout(TimeSpan.FromMilliseconds(_connectionFailTimeout)))
+                    {
+                        // AwaitWithTimeout does not cancel connectTask; it is still running in the
+                        // background, with nothing to show for it yet, which is distinct from the
+                        // socket connect actually failing (below) and was previously indistinguishable.
+                        throw new TimeoutException(
+                            $"No response from {_deviceInfo.DeviceName} within {_connectionFailTimeout} ms. " +
+                            "It may be out of range, powered off, or already connected to another host.");
+                    }
                 }
-                if (_connectedDevice != null && _connectedDevice.Connected)
+
+                if (_connectedDevice.Connected)
                 {
                     _deviceStream = _connectedDevice.GetStream();
                     _incomingQueue = new ConcurrentQueue<byte>();
@@ -68,12 +78,26 @@ namespace PcmHacking
                     _ReceiverTask.Start();
                     return;
                 }
+
+                throw new IOException($"{_deviceInfo.DeviceName} did not report a connected socket after connecting.");
+            }
+            catch (Exception ex)
+            {
+                // Previously this reason only reached Debug.WriteLine, and the caller only ever saw a
+                // generic "Connection attempt failed!" with no indication of why - undiagnosable outside
+                // a debugger. Surface the real reason (e.g. the SocketException Windows actually threw)
+                // in the message every caller already shows, and keep it as InnerException besides.
+                Debug.WriteLine($"Error connecting to Bluetooth device {_deviceInfo.DeviceName}: {ex}");
+
+                // Leaving a failed, unconnected client behind would make the OpenAsync-already-open guard
+                // above wrongly treat a later retry as already connected.
                 _connectedDevice?.Dispose();
+                _connectedDevice = null;
+
+                throw new IOException(
+                    $"Connecting to Bluetooth device {_deviceInfo.DeviceName} ({_deviceInfo.DeviceAddress}) failed: {ex.GetType().Name}: {ex.Message}",
+                    ex);
             }
-            catch (Exception ex) {
-                Debug.WriteLine($"Error connecting to Bluetooth device {_deviceInfo.DeviceName}: {ex.Message}");
-            }
-            throw new IOException($"Connection attempt to Bluetooth device {_deviceInfo.DeviceName} failed!");
         }
 
         public async Task<int> Receive(byte[] buffer, int offset, int count)
