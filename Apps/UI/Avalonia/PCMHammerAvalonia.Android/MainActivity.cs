@@ -26,7 +26,8 @@ public class MainActivity : AvaloniaMainActivity
 
     // While an operation runs, keep the screen on: Android dims and locks the phone, which can drop the
     // Bluetooth adapter and abort a read or write part-way (the Windows app does the equivalent with
-    // AwayMode).
+    // AwayMode). A foreground service with a progress notification keeps the operation alive even if the
+    // app is backgrounded outright, which the screen-on flag alone does not protect against.
     protected override void OnResume()
     {
         base.OnResume();
@@ -41,6 +42,19 @@ public class MainActivity : AvaloniaMainActivity
                 Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
             }
         });
+
+        OperationNotifier.Handler = running => RunOnUiThread(() =>
+        {
+            if (running)
+            {
+                OperationService.Start(this);
+            }
+            else
+            {
+                OperationService.Stop(this);
+            }
+        });
+        OperationNotifier.ProgressHandler = details => RunOnUiThread(() => OperationService.UpdateProgress(this, details));
     }
 
     // Bluetooth needs runtime permission: SCAN/CONNECT on API 31+, otherwise location (required to

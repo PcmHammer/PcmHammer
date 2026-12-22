@@ -151,6 +151,16 @@ public partial class MainWindowViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isLogging;
 
+    // Keep the screen on, and (Android) run a foreground service with a progress notification, for the
+    // length of a logging session. A session typically runs far longer than a single read/write, so
+    // without this Android can sleep and drop the adapter, or suspend/kill the backgrounded app outright,
+    // silently ending the recording.
+    partial void OnIsLoggingChanged(bool value)
+    {
+        Services.KeepAwake.Set(value);
+        Services.OperationNotifier.Set(value);
+    }
+
     /// <summary>The single Start/Stop Logging button's caption.</summary>
     public string StartStopButtonText => this.IsLogging ? "Stop Logging" : "Start Logging";
 

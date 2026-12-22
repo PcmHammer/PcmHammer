@@ -150,8 +150,17 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
 
-    // Keep the screen on for the length of an operation; Android sleeping mid-transfer drops the adapter.
-    partial void OnIsOperationRunningChanged(bool value) => Services.KeepAwake.Set(value);
+    // Keep the screen on, and (Android) run a foreground service with a progress notification, for the
+    // length of an operation. Without this Android can sleep mid-transfer and drop the adapter, or
+    // suspend/kill the backgrounded app outright, silently aborting a write part-way through.
+    partial void OnIsOperationRunningChanged(bool value)
+    {
+        Services.KeepAwake.Set(value);
+        Services.OperationNotifier.Set(value);
+    }
+
+    // Mirrors the progress text into the Android foreground-service notification.
+    partial void OnTimeRemainingChanged(string value) => Services.OperationNotifier.SetProgress(value);
 
     // Set while the saved device is reconnected at start-up. Select Device waits for it, or the picker
     // would open the same port while the reconnect still holds it.

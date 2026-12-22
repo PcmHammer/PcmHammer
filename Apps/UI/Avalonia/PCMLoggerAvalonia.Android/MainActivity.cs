@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using Android.App;
 using Android.Content.PM;
 using Android.OS;
+using Android.Views;
 using Avalonia;
 using Avalonia.Android;
+using PCMLoggerAvalonia.Services;
 
 namespace PCMLoggerAvalonia.Android;
 
@@ -20,6 +22,40 @@ public class MainActivity : AvaloniaMainActivity
     {
         base.OnCreate(savedInstanceState);
         this.RequestBluetoothPermissions();
+    }
+
+    // While a logging session runs, keep the screen on: Android dims and locks the phone, which can
+    // drop the Bluetooth adapter and end a session early (the Windows app does the equivalent with
+    // AwayMode). A foreground service with a progress notification keeps the session alive even if the
+    // app is backgrounded outright, which the screen-on flag alone does not protect against. (Previously
+    // missing here entirely - PCMHammerAvalonia had the screen-on flag, the logger had neither.)
+    protected override void OnResume()
+    {
+        base.OnResume();
+        KeepAwake.Handler = keepAwake => RunOnUiThread(() =>
+        {
+            if (keepAwake)
+            {
+                Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+            }
+            else
+            {
+                Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
+            }
+        });
+
+        OperationNotifier.Handler = running => RunOnUiThread(() =>
+        {
+            if (running)
+            {
+                OperationService.Start(this);
+            }
+            else
+            {
+                OperationService.Stop(this);
+            }
+        });
+        OperationNotifier.ProgressHandler = details => RunOnUiThread(() => OperationService.UpdateProgress(this, details));
     }
 
     // Bluetooth needs runtime permission: SCAN/CONNECT on API 31+, otherwise location (required to

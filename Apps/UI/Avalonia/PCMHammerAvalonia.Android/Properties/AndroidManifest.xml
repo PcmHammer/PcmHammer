@@ -13,8 +13,18 @@
 	<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
 	<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" />
 
+	<!-- Keeps a read/write alive if the app is backgrounded: a foreground service with a visible,
+			 ongoing notification tells Android "user-visible work is still happening, don't kill this." -->
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
 	<!-- USB host (OBDX Pro VT over a USB-OTG serial adapter). -->
 	<uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
-	<application android:label="PCM Hammer" android:icon="@drawable/Icon" />
+	<application android:label="PCM Hammer" android:icon="@drawable/Icon">
+		<service android:name="PCMHammerAvalonia.Android.OperationService"
+						 android:foregroundServiceType="dataSync"
+						 android:exported="false" />
+	</application>
 </manifest>
