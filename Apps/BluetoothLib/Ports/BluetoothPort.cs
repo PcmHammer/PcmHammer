@@ -51,21 +51,47 @@ namespace PcmHacking
 
         public async Task OpenAsync(PortConfiguration configuration)
         {
-            if (_connectedDevice != null) return;
+            if (_connectedDevice != null)
+            {
+                // Mirrors BluetoothSerialPort.Android.cs's explicit IsConnected recheck: OpenAsync is
+                // called twice per real connection (once by the device factory's probe, again by the
+                // chosen device's Initialize()), and a socket that died in between must not be mistaken
+                // for one that is still usable.
+                if (_connectedDevice.Connected)
+                {
+                    return;
+                }
+
+                _connectedDevice.Dispose();
+                _connectedDevice = null;
+            }
 
             // Windows RFCOMM is finicky in exactly the way Android's is: several OBD adapters (this
             // bug was diagnosed against a real OBDX Pro VX) don't answer the SDP service search for
             // the SPP UUID with "An invalid argument was supplied", even though the adapter is powered,
             // paired, and reachable - confirmed here by the same adapter connecting fine from a phone.
-            // Try the normal SDP-based connect first (works for most adapters), then fall back to a
-            // direct connect on the well-known SPP channel (1), which bypasses SDP entirely. This
-            // mirrors the Android "reflection createRfcommSocket(channel 1)" workaround already used in
-            // BluetoothSerialPort.Android.cs for the same class of adapter.
+            // Mirror BluetoothSerialPort.Android.cs's secure -> insecure -> reflection-channel-1 chain:
+            // try the normal authenticated/encrypted SDP connect first (works for most adapters), then
+            // the same SDP lookup without authentication/encryption (Android's "insecure socket"), then
+            // finally a direct connect on the well-known SPP channel (1), which bypasses SDP entirely.
             List<string> failures = new();
 
             if (await TryConnectAsync(
                 client => client.ConnectAsync(_deviceInfo.DeviceAddress, BluetoothService.SerialPort),
-                "SDP service search", failures))
+                "secure SDP service search", failures))
+            {
+                BeginReceiving();
+                return;
+            }
+
+            if (await TryConnectAsync(
+                client =>
+                {
+                    client.Authenticate = false;
+                    client.Encrypt = false;
+                    return client.ConnectAsync(_deviceInfo.DeviceAddress, BluetoothService.SerialPort);
+                },
+                "insecure SDP service search", failures))
             {
                 BeginReceiving();
                 return;
@@ -137,6 +163,14 @@ namespace PcmHacking
             _ReceiverTask.Start();
         }
 
+        // Inter-byte idle (ms) tolerated once a reply has started. Bluetooth RFCOMM delivers a reply in
+        // bursts with small gaps, so returning the instant the queue is momentarily empty truncates it
+        // (e.g. "OBDX..." arrives as "OBD" then "X...", the exact symptom diagnosed against a real
+        // OBDX Pro VX). Wait for the sender to actually pause before concluding the reply is complete;
+        // _packetTimeout above still bounds the wait for the first byte. Mirrors the same fix already
+        // applied to BluetoothSerialPort.Android.cs.
+        private const int InterByteIdleMs = 100;
+
         public async Task<int> Receive(byte[] buffer, int offset, int count)
         {
             DateTime startTime = DateTime.Now;
@@ -151,16 +185,27 @@ namespace PcmHacking
                     throw new TimeoutException();
                 }
             }
+
             int bytesServed = 0;
-            while (bytesServed < count && _incomingQueue.Count > 0)
+            DateTime lastByteAt = DateTime.Now;
+            while (bytesServed < count)
             {
-                byte dequeuedByte;
-                if(_incomingQueue.TryDequeue(out dequeuedByte))
+                if (_incomingQueue.TryDequeue(out byte dequeuedByte))
                 {
                     buffer[offset + bytesServed] = dequeuedByte;
                     bytesServed++;
+                    lastByteAt = DateTime.Now;
+                    continue;
                 }
+
+                if (bytesServed == 0 || (DateTime.Now - lastByteAt).TotalMilliseconds >= InterByteIdleMs)
+                {
+                    break;
+                }
+
+                await Task.Delay(1);
             }
+
             if (_localDebug) Debug.WriteLine($"Read: New bytes={buffer.ToHex(count)};Len={count}@Offset={offset}");
             return bytesServed;
         }
