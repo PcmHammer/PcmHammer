@@ -18,6 +18,12 @@ namespace PCMLoggerAvalonia.Views;
 
 public partial class MainView : UserControl
 {
+    /// <summary>
+    /// The live view, so the (Window-less) Android activity can reach a TopLevel to host overlay
+    /// dialogs (e.g. permission explanations). Null on desktop, where a Window owns dialogs.
+    /// </summary>
+    public static MainView? Current { get; private set; }
+
     // Gauge drag-to-reposition state.
     private GaugeTile? _dragTile;
     private DashboardPanel? _dragPanel;
@@ -39,6 +45,7 @@ public partial class MainView : UserControl
     public MainView()
     {
         InitializeComponent();
+        Current = this;
 
         // Re-evaluate the responsive layout when the view is resized or the view model changes.
         this.SizeChanged += (_, _) => this.UpdateResponsiveLayout();
