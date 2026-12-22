@@ -86,6 +86,13 @@ public class MainActivity : AvaloniaMainActivity
             permissions.Add(global::Android.Manifest.Permission.AccessFineLocation);
         }
 
+        // Already granted - e.g. a prior launch, or the user accepted last time - so there is nothing
+        // to ask about. Without this check the explanatory dialog below re-appeared on every launch.
+        if (permissions.TrueForAll(permission => this.CheckSelfPermission(permission) == Permission.Granted))
+        {
+            return;
+        }
+
         bool proceed = await AlertPopup.AskYesNoAsync(
             "PCM Logger talks to your OBD2 interface over Bluetooth. Android calls this \"Nearby devices\" " +
             "access. It is used only to list and connect to your paired interface.\r\n\r\n" +
@@ -110,6 +117,12 @@ public class MainActivity : AvaloniaMainActivity
     private async Task RequestNotificationPermissionAsync()
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            return;
+        }
+
+        // Already granted - skip the dialog so it does not re-appear on every launch.
+        if (this.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) == Permission.Granted)
         {
             return;
         }
