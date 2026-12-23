@@ -3,10 +3,14 @@
 	<uses-permission android:name="android.permission.INTERNET" />
 
 	<!-- Bluetooth: scan/connect for an OBD adapter. The *_SCAN/_CONNECT runtime perms arrive at API 31;
-	     the legacy BLUETOOTH/BLUETOOTH_ADMIN cover older devices (maxSdkVersion 30). -->
+			 the legacy BLUETOOTH/BLUETOOTH_ADMIN cover older devices (maxSdkVersion 30). neverForLocation is
+			 a strong assertion to Android that this app never derives physical location from a Bluetooth scan
+			 - true here, since the picker only reads already-bonded devices and never calls StartDiscovery.
+			 Without it, Android ties BLUETOOTH_SCAN's effectiveness to system Location Services being on,
+			 which otherwise shows up as a confusing, partially-working Nearby devices permission state. -->
 	<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
 	<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-	<uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+	<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
 	<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
 	<!-- Location is required to discover Bluetooth devices on Android < 12. -->

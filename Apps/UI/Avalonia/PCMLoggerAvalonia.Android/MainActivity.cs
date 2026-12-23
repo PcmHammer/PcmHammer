@@ -2,8 +2,10 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.OS;
+using Android.Provider;
 using Android.Views;
 using Avalonia;
 using Avalonia.Android;
@@ -23,6 +25,48 @@ public class MainActivity : AvaloniaMainActivity
     {
         base.OnCreate(savedInstanceState);
         _ = this.RequestAppPermissionsAsync();
+    }
+
+    // Closes the loop after RequestPermissions above: if anything asked for didn't come back granted -
+    // declined, or left in a partial/restricted state some Android versions use (e.g. a sideloaded app's
+    // Nearby devices permission not reaching a fully-allowed state on its own) - the system dialog alone
+    // cannot get the user any further. Point them at this app's Settings page instead of leaving the
+    // device picker silently empty with no indication why.
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (Array.Exists(grantResults, result => result != Permission.Granted))
+        {
+            string label = requestCode == 101 ? "Notification" : "Bluetooth";
+            _ = this.OfferAppSettingsAsync(label);
+        }
+    }
+
+    private async Task OfferAppSettingsAsync(string permissionLabel)
+    {
+        bool openSettings = await AlertPopup.AskYesNoAsync(
+            $"{permissionLabel} permission was not fully granted. Some Android versions leave a permission " +
+            "in a partial or restricted state that the in-app request cannot resolve on its own - opening " +
+            "this app's settings lets you allow it directly.\r\n\r\n" +
+            "Open Android settings for PCM Logger now?",
+            $"{permissionLabel} permission needed");
+        if (!openSettings)
+        {
+            return;
+        }
+
+        try
+        {
+            Intent intent = new Intent(Settings.ActionApplicationDetailsSettings);
+            intent.SetData(global::Android.Net.Uri.FromParts("package", this.PackageName, null));
+            intent.AddFlags(ActivityFlags.NewTask);
+            this.StartActivity(intent);
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine("OfferAppSettings failed: " + exception);
+        }
     }
 
     // While a logging session runs, keep the screen on: Android dims and locks the phone, which can
