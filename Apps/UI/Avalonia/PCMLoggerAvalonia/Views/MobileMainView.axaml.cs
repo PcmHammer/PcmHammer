@@ -193,8 +193,11 @@ public partial class MobileMainView : UserControl
                 ? list
                 : new TextBlock
                 {
-                    Text = "No paired Bluetooth adapters or serial ports were found. "
-                        + "Pair your OBD adapter in Android Settings first, then try again.",
+                    Text = vm.HasBluetoothPermission
+                        ? "No paired Bluetooth adapters or serial ports were found. "
+                            + "Pair your OBD adapter in Android Settings first, then try again."
+                        : "PCM Logger does not have Bluetooth permission yet. Open Android Settings > Apps > "
+                            + "PCM Logger > Permissions > Nearby devices, allow it, then try again.",
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 },
             PrimaryButtonText = "Connect",

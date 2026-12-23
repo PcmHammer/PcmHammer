@@ -35,6 +35,14 @@ public class BluetoothSerialPort : IPort
     private static BluetoothAdapter? GetAdapter() =>
         (Android.App.Application.Context.GetSystemService(Android.Content.Context.BluetoothService) as BluetoothManager)?.Adapter;
 
+    /// <summary>Whether BLUETOOTH_CONNECT is granted - required on API 31+ just to read BondedDevices,
+    /// let alone connect to one. Below API 31, listing bonded devices needs no runtime permission.
+    /// GetPairedDevices swallows the SecurityException this throws when it is missing, which otherwise
+    /// looks identical to "nothing is paired" in the device picker.</summary>
+    public static bool HasBluetoothPermission =>
+        !OperatingSystem.IsAndroidVersionAtLeast(31)
+        || Android.App.Application.Context.CheckSelfPermission(Android.Manifest.Permission.BluetoothConnect) == Android.Content.PM.Permission.Granted;
+
     /// <summary>The paired (bonded) Bluetooth devices, for the mobile device picker.</summary>
     public static IReadOnlyList<(string Name, string Address)> GetPairedDevices()
     {

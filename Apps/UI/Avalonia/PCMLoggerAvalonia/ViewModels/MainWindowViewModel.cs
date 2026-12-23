@@ -984,6 +984,10 @@ public partial class MainWindowViewModel : ViewModelBase
     /// (a Bluetooth MAC for a paired adapter, or a serial port name).</summary>
     public readonly record struct AndroidDeviceChoice(string Display, string Value);
 
+    /// <summary>Whether Bluetooth permission is granted, so the picker can tell "you haven't granted
+    /// permission yet" apart from "nothing is paired" when GetAndroidDevices comes back empty.</summary>
+    public bool HasBluetoothPermission => BluetoothSerialPort.HasBluetoothPermission;
+
     /// <summary>Paired Bluetooth adapters first (the usual phone path), then any USB-OTG serial ports.</summary>
     public IReadOnlyList<AndroidDeviceChoice> GetAndroidDevices()
     {
