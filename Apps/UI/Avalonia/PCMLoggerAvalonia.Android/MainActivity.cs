@@ -28,15 +28,27 @@ public class MainActivity : AvaloniaMainActivity
     }
 
     // Closes the loop after RequestPermissions above: if anything asked for didn't come back granted -
-    // declined, or left in a partial/restricted state some Android versions use (e.g. a sideloaded app's
-    // Nearby devices permission not reaching a fully-allowed state on its own) - the system dialog alone
-    // cannot get the user any further. Point them at this app's Settings page instead of leaving the
-    // device picker silently empty with no indication why.
+    // declined once, or left in a partial/restricted state some Android versions use (e.g. a sideloaded
+    // app's Nearby devices permission not reaching a fully-allowed state on its own) - re-run the very
+    // same explain-then-request flow used everywhere else in this app. Android only refuses to show its
+    // own permission dialog again once the user has permanently denied it ("Don't ask again"); that one
+    // case cannot be resolved by any in-app API, so only then is the user pointed at this app's Settings
+    // page instead.
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
 
-        if (Array.Exists(grantResults, result => result != Permission.Granted))
+        if (Array.TrueForAll(grantResults, result => result == Permission.Granted))
+        {
+            return;
+        }
+
+        bool canAskAgain = Array.Exists(permissions, permission => this.ShouldShowRequestPermissionRationale(permission));
+        if (canAskAgain)
+        {
+            _ = requestCode == 101 ? this.RequestNotificationPermissionAsync() : this.RequestBluetoothPermissionsAsync();
+        }
+        else
         {
             string label = requestCode == 101 ? "Notification" : "Bluetooth";
             _ = this.OfferAppSettingsAsync(label);
@@ -46,9 +58,8 @@ public class MainActivity : AvaloniaMainActivity
     private async Task OfferAppSettingsAsync(string permissionLabel)
     {
         bool openSettings = await AlertPopup.AskYesNoAsync(
-            $"{permissionLabel} permission was not fully granted. Some Android versions leave a permission " +
-            "in a partial or restricted state that the in-app request cannot resolve on its own - opening " +
-            "this app's settings lets you allow it directly.\r\n\r\n" +
+            $"{permissionLabel} permission was permanently denied, so Android will not show its own " +
+            "request dialog again - only this app's settings can grant it now.\r\n\r\n" +
             "Open Android settings for PCM Logger now?",
             $"{permissionLabel} permission needed");
         if (!openSettings)
