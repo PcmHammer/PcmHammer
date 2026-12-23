@@ -550,7 +550,14 @@ namespace PCMHammerAvalonia.ViewModels
 
             try
             {
+                // Same native-Bluetooth routing as ExecuteAutoDetect above - this method duplicates it
+                // and was previously missed, which let a Bluetooth-tagged port name reach StandardPort
+                // directly and fail with "does not resolve to a valid serial port".
+#if !ANDROID
+                Task<Device?> detectTask = DesktopBluetoothPorts.AutoDetectSerialDevice(SerialPort!.PortName!, logger);
+#else
                 Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(SerialPort!.PortName!, logger);
+#endif
                 if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
                 {
                     StatusText = $"Auto detect timed out on {SerialPort}.";
@@ -619,7 +626,15 @@ namespace PCMHammerAvalonia.ViewModels
                     SerialPort = SerialPorts.FirstOrDefault(p => p.PortName == cleanedName);
                 }
 
+                // Same native-Bluetooth routing as ExecuteTestSelectedDevice above - this method
+                // duplicates it and was previously missed. It backs the Accept/OK button (via
+                // TestSelectedDeviceAsync below), so missing this let a Bluetooth-tagged port name
+                // reach StandardPort directly and fail with "does not resolve to a valid serial port".
+#if !ANDROID
+                device = await DesktopBluetoothPorts.CreateSerialDevice(SerialPort!.PortName!, SerialPortDeviceType, logger);
+#else
                 device = DeviceFactory.CreateSerialDevice(SerialPort!.PortName!, SerialPortDeviceType, logger);
+#endif
                 onPort = " on " + (SerialPort!.PortName! ?? "(no port)");
                 target = (SerialPortDeviceType ?? "serial device") + onPort;
             }
