@@ -151,6 +151,16 @@ public partial class MainWindowViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isLogging;
 
+    // Keep the screen on, and (Android) run a foreground service with a progress notification, for the
+    // length of a logging session. A session typically runs far longer than a single read/write, so
+    // without this Android can sleep and drop the adapter, or suspend/kill the backgrounded app outright,
+    // silently ending the recording.
+    partial void OnIsLoggingChanged(bool value)
+    {
+        Services.KeepAwake.Set(value);
+        Services.OperationNotifier.Set(value);
+    }
+
     /// <summary>The single Start/Stop Logging button's caption.</summary>
     public string StartStopButtonText => this.IsLogging ? "Stop Logging" : "Start Logging";
 
@@ -948,7 +958,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>The serial ports currently present, for the Select Device dialog. Desktop only - the
     /// dialog and its Windows-only PortDiscovery/SerialPortInfo are not built for Android, which uses
     /// its own serial enumeration (see PickSerialPort) and the Android DeviceFactory.</summary>
-    public IReadOnlyList<SerialPortInfo> GetSerialPorts() => PortDiscovery.GetPorts(_logger).ToList();
+    public IReadOnlyList<SerialPortInfo> GetSerialPorts() => DesktopBluetoothPorts.AugmentPortList(PortDiscovery.GetPorts(_logger), _logger).ToList();
 
     /// <summary>The installed J2534 devices (Windows only; empty elsewhere).</summary>
     public IReadOnlyList<string> GetJ2534Devices()
@@ -973,6 +983,10 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>A device the Android picker can offer: a friendly label and the value to connect with
     /// (a Bluetooth MAC for a paired adapter, or a serial port name).</summary>
     public readonly record struct AndroidDeviceChoice(string Display, string Value);
+
+    /// <summary>Whether Bluetooth permission is granted, so the picker can tell "you haven't granted
+    /// permission yet" apart from "nothing is paired" when GetAndroidDevices comes back empty.</summary>
+    public bool HasBluetoothPermission => BluetoothSerialPort.HasBluetoothPermission;
 
     /// <summary>Paired Bluetooth adapters first (the usual phone path), then any USB-OTG serial ports.</summary>
     public IReadOnlyList<AndroidDeviceChoice> GetAndroidDevices()
@@ -2388,12 +2402,20 @@ public partial class MainWindowViewModel : ViewModelBase
                 if (this.SelectedDeviceType == null)
                 {
                     this.StatusText = $"Detecting device on {portName}...";
+#if !ANDROID
+                    _device = await DesktopBluetoothPorts.AutoDetectSerialDevice(portName, _logger);
+#else
                     _device = await DeviceFactory.AutoDetectSerialDevice(portName, _logger);
+#endif
                 }
                 else
                 {
                     this.StatusText = $"Opening {this.SelectedDeviceType} on {portName}...";
+#if !ANDROID
+                    _device = await DesktopBluetoothPorts.CreateSerialDevice(portName, this.SelectedDeviceType, _logger);
+#else
                     _device = DeviceFactory.CreateSerialDevice(portName, this.SelectedDeviceType, _logger);
+#endif
                 }
 
                 if (_device == null)
@@ -3631,9 +3653,9 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 this.AuxiliaryStatus = $"Opening {wanted.Describe()}...";
 
-                device = await Task.Run(() => wanted.Category == DeviceConstants.DeviceCategoryJ2534
+                device = await Task.Run(async () => wanted.Category == DeviceConstants.DeviceCategoryJ2534
                     ? DeviceFactory.CreateJ2534Device(wanted.J2534DeviceType, _logger)
-                    : DeviceFactory.CreateSerialDevice(wanted.SerialPort, wanted.SerialPortDeviceType, _logger));
+                    : await DesktopBluetoothPorts.CreateSerialDevice(wanted.SerialPort, wanted.SerialPortDeviceType, _logger));
 
                 if (device == null || !await device.Initialize())
                 {
@@ -3813,7 +3835,7 @@ public partial class MainWindowViewModel : ViewModelBase
 #else
     private static string? PickSerialPort()
     {
-        List<SerialPortInfo> ports = PortDiscovery.GetPorts(NullLogger).ToList();
+        List<SerialPortInfo> ports = DesktopBluetoothPorts.AugmentPortList(PortDiscovery.GetPorts(NullLogger), NullLogger).ToList();
         if (ports.Count == 0)
         {
             return null;

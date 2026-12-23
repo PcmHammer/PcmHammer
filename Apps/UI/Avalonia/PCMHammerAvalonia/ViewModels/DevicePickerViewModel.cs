@@ -226,7 +226,11 @@ namespace PCMHammerAvalonia.ViewModels
             if (DeviceCategory == DeviceConfiguration.Constants.DeviceCategorySerial)
             {
                 // No port chosen is not a crash: the factory returns null and the message below says so, as in WinForms.
+#if !ANDROID
+                device = await DesktopBluetoothPorts.CreateSerialDevice(SerialPort?.PortName ?? string.Empty, SerialPortDeviceType, logger);
+#else
                 device = DeviceFactory.CreateSerialDevice(SerialPort?.PortName ?? string.Empty, SerialPortDeviceType, logger);
+#endif
                 onPort = " on " + (SerialPort?.PortName ?? "(no port)");
                 target = (SerialPortDeviceType ?? "serial device") + onPort;
             }
@@ -336,7 +340,11 @@ namespace PCMHammerAvalonia.ViewModels
                 // Bound the scan with a timeout: a defunct or busy port can make the underlying
                 // open / probe sequence hang, which would otherwise freeze the dialog.
                 // portName is non-null here (guarded by the IsNullOrEmpty check above).
+#if !ANDROID
+                Task<Device?> detectTask = DesktopBluetoothPorts.AutoDetectSerialDevice(SerialPort!.PortName!, logger);
+#else
                 Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(SerialPort!.PortName!, logger);
+#endif
                 if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
                 {
                     StatusText = "Auto detect timed out on " + SerialPort?.PortName + ".";
@@ -465,7 +473,13 @@ namespace PCMHammerAvalonia.ViewModels
                 // Bounded, as in WinForms: the Windows PnP query behind the port list can hang forever when a
                 // serial enumerator is wedged (typically a stale Bluetooth COM port), which would otherwise
                 // keep this dialog from ever opening.
+#if !ANDROID
+                // Desktop: fold in native paired-Bluetooth entries and drop the virtual COM ports
+                // Windows creates for those same devices, so a cable-driven adapter is not buried in them.
+                Task<List<SerialPortInfo>> portsTask = Task.Run(() => DesktopBluetoothPorts.AugmentPortList(PortDiscovery.GetPorts(logger), logger).ToList());
+#else
                 Task<List<SerialPortInfo>> portsTask = Task.Run(() => PortDiscovery.GetPorts(logger).ToList());
+#endif
                 if (await portsTask.AwaitWithTimeout(TimeSpan.FromSeconds(5)))
                 {
                     SerialPorts.Clear();
@@ -536,7 +550,14 @@ namespace PCMHammerAvalonia.ViewModels
 
             try
             {
+                // Same native-Bluetooth routing as ExecuteAutoDetect above - this method duplicates it
+                // and was previously missed, which let a Bluetooth-tagged port name reach StandardPort
+                // directly and fail with "does not resolve to a valid serial port".
+#if !ANDROID
+                Task<Device?> detectTask = DesktopBluetoothPorts.AutoDetectSerialDevice(SerialPort!.PortName!, logger);
+#else
                 Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(SerialPort!.PortName!, logger);
+#endif
                 if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
                 {
                     StatusText = $"Auto detect timed out on {SerialPort}.";
@@ -605,7 +626,15 @@ namespace PCMHammerAvalonia.ViewModels
                     SerialPort = SerialPorts.FirstOrDefault(p => p.PortName == cleanedName);
                 }
 
+                // Same native-Bluetooth routing as ExecuteTestSelectedDevice above - this method
+                // duplicates it and was previously missed. It backs the Accept/OK button (via
+                // TestSelectedDeviceAsync below), so missing this let a Bluetooth-tagged port name
+                // reach StandardPort directly and fail with "does not resolve to a valid serial port".
+#if !ANDROID
+                device = await DesktopBluetoothPorts.CreateSerialDevice(SerialPort!.PortName!, SerialPortDeviceType, logger);
+#else
                 device = DeviceFactory.CreateSerialDevice(SerialPort!.PortName!, SerialPortDeviceType, logger);
+#endif
                 onPort = " on " + (SerialPort!.PortName! ?? "(no port)");
                 target = (SerialPortDeviceType ?? "serial device") + onPort;
             }
