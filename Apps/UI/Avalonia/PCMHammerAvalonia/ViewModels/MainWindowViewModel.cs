@@ -61,7 +61,6 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(OpenCrankRelearnCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReadPropertiesCommand))]
     [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
-    [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelCurrentCommand))]
     [NotifyCanExecuteChangedFor(nameof(UserDefinedKeyCommand))]
     [NotifyCanExecuteChangedFor(nameof(RecoveryReadCommand))]
@@ -86,10 +85,10 @@ public partial class MainWindowViewModel : ObservableObject
     public partial bool IsDebugCopiedFeedbackVisible { get; set; }
 
     [ObservableProperty]
-    public partial string StatusText { get; set; } = "Ready";
+    public partial string StatusText { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial int RetryCount { get; set; } = 0;
+    public partial string RetryCountText { get; set; } = string.Empty;
 
     // Kilobits per second from PcmLibrary's TransferRateMeter; null when there is no transfer to show.
     [ObservableProperty]
@@ -99,7 +98,7 @@ public partial class MainWindowViewModel : ObservableObject
     public partial double ProgressPercent { get; set; } = 0.0;
 
     [ObservableProperty]
-    public partial string TimeRemaining { get; set; } = "00:00 Remaining";
+    public partial string TimeRemaining { get; set; } = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DeviceDescription))]
@@ -145,7 +144,6 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(OpenCrankRelearnCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReadPropertiesCommand))]
     [NotifyCanExecuteChangedFor(nameof(WritePCMCommand))]
-    [NotifyCanExecuteChangedFor(nameof(TestWriteCommand))]
     [NotifyCanExecuteChangedFor(nameof(RecoveryReadCommand))]
     [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
@@ -153,10 +151,16 @@ public partial class MainWindowViewModel : ObservableObject
     // Keep the screen on, and (Android) run a foreground service with a progress notification, for the
     // length of an operation. Without this Android can sleep mid-transfer and drop the adapter, or
     // suspend/kill the backgrounded app outright, silently aborting a write part-way through.
+    // As WinForms' EnableUserInput (MainForm.cs:1270): returning to the interactive state resets the
+    // status bar, so a stage that aborts part-way does not leave its text stuck there.
     partial void OnIsOperationRunningChanged(bool value)
     {
         Services.KeepAwake.Set(value);
         Services.OperationNotifier.Set(value);
+        if (!value)
+        {
+            _logger.StatusUpdateReset();
+        }
     }
 
     // Mirrors the progress text into the Android foreground-service notification.
@@ -299,7 +303,7 @@ public partial class MainWindowViewModel : ObservableObject
         // Pass 'this' (the current parent window) to make it modal
         result = await dialog.ShowDialog<bool?>(owner!);
 #endif
-        StatusText = result == true ? "Brute Force Unlock Completed." : "Ready";
+        StatusText = result == true ? "Brute Force Unlock Completed." : string.Empty;
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
@@ -343,10 +347,6 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-
-            // Visual delay to let the user visually inspect the final status message
-            await Task.Delay(2000);
-            if (!IsOperationRunning) StatusText = "Ready";
         }
     }
 
@@ -430,7 +430,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
 
@@ -477,7 +476,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
 
@@ -525,7 +523,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
     #endregion
@@ -541,7 +538,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (IsUserDefinedKeySet)
         {
             Vehicle.UserDefinedKey = -1;
-            StatusText = "Ready";
+            StatusText = string.Empty;
         }
         else
         {
@@ -551,7 +548,7 @@ public partial class MainWindowViewModel : ObservableObject
                 Vehicle.UserDefinedKey = key.Value;
             }
 
-            StatusText = key.HasValue ? "User-defined key set." : "Ready";
+            StatusText = key.HasValue ? "User-defined key set." : string.Empty;
         }
 
         // Raised even when nothing changed: the menu item has already toggled its own check mark.
@@ -622,7 +619,7 @@ public partial class MainWindowViewModel : ObservableObject
             await dialog.ShowAsync();
         }
 
-        StatusText = "Ready";
+        StatusText = string.Empty;
 #else
         Window? owner = null;
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -632,7 +629,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         // Pass 'this' (the current parent window) to make it modal
         bool? result = await dialog.ShowDialog<bool?>(owner!);
-        StatusText = result == true ? "Settings updated." : "Ready";
+        StatusText = result == true ? "Settings updated." : string.Empty;
 #endif
     }
     #endregion
@@ -691,11 +688,11 @@ public partial class MainWindowViewModel : ObservableObject
                 {
                     _logger.AddDebugMessage("Dialog returned OK, but no valid device data was stored.");
                 }
-                StatusText = "Ready";
+                StatusText = string.Empty;
             }
             else
             {
-                StatusText = "Ready";
+                StatusText = string.Empty;
             }
 #endif
         }
@@ -756,7 +753,7 @@ public partial class MainWindowViewModel : ObservableObject
             InitializeDeviceAndVehicle(pickerViewModel.SelectedDevice, pickerViewModel.Enable4xReadWrite);
         }
 
-        StatusText = "Ready";
+        StatusText = string.Empty;
     }
 #endif
 
@@ -777,14 +774,14 @@ public partial class MainWindowViewModel : ObservableObject
 
         await ConnectCurrentDeviceAsync();
 
-        StatusText = "Ready";
+        StatusText = string.Empty;
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
     public async Task ReadProperties()
     {
         IsDrawerOpen = false;
-        StatusText = "Reading Properties...";
+        StatusText = "Identifying PCM...";
         if (Vehicle == null) return;
         try
         {
@@ -814,7 +811,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
 
@@ -823,13 +819,6 @@ public partial class MainWindowViewModel : ObservableObject
     {
         IsDrawerOpen = false;
         await ExecuteWritePCMAsyncWithDialog(WritePlan.DefaultWriteType());
-    }
-
-    [RelayCommand(CanExecute = nameof(CanExecuteSelectedDevice))]
-    public async Task TestWrite()
-    {
-        IsDrawerOpen = false;
-        await ExecuteWritePCMAsync(WriteType.TestWrite);
     }
 
     [RelayCommand(CanExecute = nameof(CanCancel))]
@@ -979,7 +968,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (destination == null)
         {
             _logger.AddUserMessage("Read operation canceled by user (no file selected).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1026,9 +1015,6 @@ public partial class MainWindowViewModel : ObservableObject
                 }
 
                 _logger.AddUserMessage($"Saved read to: {destination.Name}");
-                StatusText = "Read Completed Successfully!";
-                await Task.Delay(2000);
-                StatusText = "Ready";
             }
         }
         catch (Exception ex)
@@ -1047,7 +1033,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
             _logger.AddUserMessage("Read operation canceled by user (no file selected).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1121,13 +1107,6 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-
-            // Visual delay before resetting status text
-            await Task.Delay(2000);
-            if (StatusText is "Read Completed Successfully!" or "Read Failed." or "Canceled" or "Error occurred.")
-            {
-                StatusText = "Ready";
-            }
         }
         return success;
     }
@@ -1195,7 +1174,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (!typeAccepted)
         {
             _logger.AddUserMessage("Comparison canceled by user (dialog closed).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1216,7 +1195,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (dialogResult != true)
         {
             _logger.AddUserMessage("Comparison canceled by user (dialog closed).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1231,7 +1210,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
             _logger.AddUserMessage("Comparison canceled.");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1274,12 +1253,6 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-
-            await Task.Delay(2000);
-            if (StatusText is "Comparison Complete!" or "Comparison Found Differences or Failed." or "Canceled" or "Error occurred.")
-            {
-                StatusText = "Ready";
-            }
         }
     }
     private async Task ExecuteChangeVINAsync()
@@ -1290,23 +1263,17 @@ public partial class MainWindowViewModel : ObservableObject
         {
             IsOperationRunning = true;
 
-            Response<uint> osidResponse = await Vehicle!.QueryOperatingSystemId(CancellationToken.None);
-            if (osidResponse.Status != ResponseStatus.Success)
+            // One shared flow detects the bus (VPW or CAN) and reads the VIN; the UI only shows the
+            // dialog and reports the outcome, same as WinForms.
+            VinReadResult? current = await Vehicle!.ReadVin(CancellationToken.None);
+            if (current == null)
             {
-                _logger.AddUserMessage($"Operating system query failed: {osidResponse.Status}");
                 return;
             }
 
-            OSIDInfo info = new(osidResponse.Value);
+            _logger.AddUserMessage("VIN: " + current.Vin);
 
-            var vinResponse = await Vehicle.QueryVin();
-            if (vinResponse.Status != ResponseStatus.Success)
-            {
-                _logger.AddUserMessage($"VIN query failed: {vinResponse.Status}");
-                return;
-            }
-
-            var vinViewModel = new ChangeVinViewModel(vinResponse.Value);
+            var vinViewModel = new ChangeVinViewModel(current.Vin);
             bool accepted = false;
 #if ANDROID
             // Android is single-view: there is no Window to own a modal dialog, so host the VIN
@@ -1350,27 +1317,22 @@ public partial class MainWindowViewModel : ObservableObject
 
             if (accepted)
             {
-                string cleanVin = vinViewModel.Vin.Trim();
-                _logger.AddUserMessage($"Attempting to write updated VIN: {cleanVin}");
-
-                bool unlocked = await Vehicle.UnlockEcu(info.KeyAlgorithm, new());
-                if (!unlocked)
+                string cleanVin = vinViewModel.Vin.Trim().ToUpperInvariant();
+                if (cleanVin.Length != 17)
                 {
-                    _logger.AddUserMessage("Unable to unlock PCM. Authorization Denied.");
-                    await AlertPopup.ShowAsync("Unable to unlock PCM. Operation aborted.", "Error");
+                    _logger.AddUserMessage("The VIN must be 17 characters.");
+                    await AlertPopup.ShowAsync("The VIN must be 17 characters.", "VIN");
                     return;
                 }
 
-                Response<bool> vinModified = await Vehicle.UpdateVin(cleanVin);
-                if (vinModified.Value)
+                bool success = await Vehicle.WriteVin(cleanVin, current.Bus, current.PcmInfo, CancellationToken.None);
+                if (success)
                 {
-                    _logger.AddUserMessage($"VIN successfully updated to: {cleanVin}");
-                    await AlertPopup.ShowAsync($"VIN updated to {cleanVin} successfully.", "Success");
+                    await AlertPopup.ShowAsync("VIN updated to " + cleanVin + " successfully.\n\n" + Vehicle.VinWriteFollowUp, "Good news.");
                 }
                 else
                 {
-                    _logger.AddUserMessage($"Failed to commit changes. Error code: {vinModified.Status}");
-                    await AlertPopup.ShowAsync($"Unable to change the VIN. Error: {vinModified.Status}", "Operation Failed");
+                    await AlertPopup.ShowAsync("Unable to change the VIN to " + cleanVin + ".", "Bad news.");
                 }
             }
         }
@@ -1394,7 +1356,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1418,12 +1380,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-
-            await Task.Delay(2000);
-            if (StatusText is "Validation Complete." or "Error verifying file.")
-            {
-                StatusText = "Ready";
-            }
         }
     }
     private async Task<bool> TrySilentDeviceConnectionAsync()
@@ -1472,7 +1428,7 @@ public partial class MainWindowViewModel : ObservableObject
                     backgroundViewModel.SelectedDevice,
                     backgroundViewModel.Enable4xReadWrite
                 );
-                StatusText = "Ready";
+                StatusText = string.Empty;
                 return true;
             }
         }
@@ -1485,7 +1441,7 @@ public partial class MainWindowViewModel : ObservableObject
             IsRestoringDevice = false;
         }
 
-        StatusText = "Ready";
+        StatusText = string.Empty;
         SetDeviceFailed(true);
 
         return false; // Failed or timed out; needs UI fallback
@@ -1503,13 +1459,13 @@ public partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(selectedFilePath))
         {
             _logger.AddUserMessage("Flash operation canceled by user (no file selected).");
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
         if (!await ConfirmBeforeWriteAsync(writeType))
         {
-            StatusText = "Ready";
+            StatusText = string.Empty;
             return;
         }
 
@@ -1557,12 +1513,6 @@ public partial class MainWindowViewModel : ObservableObject
             IsOperationRunning = false;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-
-            await Task.Delay(2000);
-            if (StatusText is "Write Operation Completed." or "Write Operation Failed." or "Canceled" or "Error occurred.")
-            {
-                StatusText = "Ready";
-            }
         }
     }
     // Shown before a write until a read or write has succeeded once. Wording as in the WinForms app.
@@ -1639,7 +1589,6 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsOperationRunning = false;
-            StatusText = "Ready";
         }
     }
 

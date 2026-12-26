@@ -141,8 +141,10 @@ public class MainWindowLogger : ILogger, IDisposable
 
     public void StatusUpdateRetryCount(string retries)
     {
-        if (int.TryParse(retries, out int result))
-            Dispatcher.UIThread.Post(() => _viewModel.RetryCount = result);
+        // As in WinForms (MainForm.StatusUpdateRetryCount): the library sends the bare count, and an
+        // empty string is the reset, which leaves the cell blank.
+        Dispatcher.UIThread.Post(() => _viewModel.RetryCountText =
+            string.IsNullOrEmpty(retries) ? string.Empty : "Retries: " + retries);
     }
 
     public void StatusUpdateTransferRate(double? kbps)
@@ -152,14 +154,16 @@ public class MainWindowLogger : ILogger, IDisposable
 
     public void StatusUpdateReset()
     {
-        // Use synchronous Invoke here so reset state is guaranteed immediately for caller
+        // Use synchronous Invoke here so reset state is guaranteed immediately for caller.
+        // Same composition as WinForms (MainForm.StatusUpdateReset): the activity text, time
+        // remaining, percent, retries and transfer rate all go blank, and the progress bar empties.
         Dispatcher.UIThread.Invoke(() =>
         {
-            _viewModel.StatusText = "Ready";
-            _viewModel.ProgressPercent = 0;
-            _viewModel.RetryCount = 0;
-            _viewModel.TransferRate = null;
+            _viewModel.StatusText = string.Empty;
             _viewModel.TimeRemaining = string.Empty;
+            _viewModel.ProgressPercent = 0;
+            _viewModel.RetryCountText = string.Empty;
+            _viewModel.TransferRate = null;
         });
     }
 

@@ -81,19 +81,15 @@
                     <GroupBox Header="Operations">
                         <StackPanel Spacing="5">
                             <!-- The default button, as WinForms' AcceptButton: Enter identifies the PCM unless another button has the focus -->
-                            <Button Content="Read _Properties"      Command="{Binding ReadPropertiesCommand}"    HorizontalAlignment="Stretch" IsDefault="True"/>
+                            <Button Content="_Identify PCM"         Command="{Binding ReadPropertiesCommand}"    HorizontalAlignment="Stretch" IsDefault="True"/>
                             <Button Content="Read P_CM"             Command="{Binding ReadPCMCommand}"          HorizontalAlignment="Stretch"/>
                             <Button Content="_Write PCM"            Command="{Binding WritePCMCommand}"         HorizontalAlignment="Stretch"/>
-                            <Button Content="T_est Write"           Command="{Binding TestWriteCommand}"        HorizontalAlignment="Stretch"/>
                             <Button Content="_Verify PCM"           Command="{Binding VerifyPCMCommand}"        HorizontalAlignment="Stretch"/>
-                        </StackPanel>
-                    </GroupBox>
-                
-                    <GroupBox Header="Kernel">
-                        <StackPanel Spacing="5">
-                            <Button Content="_Halt Running Kernel"  Command="{Binding HaltRunningKernelCommand}" HorizontalAlignment="Stretch"/>
-                            <Button Content="Cl_ear Codes"          Command="{Binding ClearTroubleCodesCommand}" HorizontalAlignment="Stretch"/>
+                            <!-- As WinForms: Halt Running Kernel and Cancel are part of the Operations group, set apart from the operations. Clear Codes is on the WinForms PcmLogger
+                                 trouble codes tab, not in this window, and sits below them. -->
+                            <Button Content="_Halt Running Kernel"  Command="{Binding HaltRunningKernelCommand}" HorizontalAlignment="Stretch" Margin="0,15,0,0"/>
                             <Button Content="_Cancel"               Command="{Binding CancelCurrentCommand}"     HorizontalAlignment="Stretch"/>
+                            <Button Content="Cl_ear Codes"          Command="{Binding ClearTroubleCodesCommand}" HorizontalAlignment="Stretch"/>
                         </StackPanel>
                     </GroupBox>
                 </StackPanel>
@@ -145,7 +141,7 @@
                         <TabItem x:Name="DebugTab">
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="Debug"/>
+                                    <TextBlock Text="Debug Log"/>
                                     <Button Classes="CopyButtonStyle"
                                             Classes.copied="{Binding IsDebugCopiedFeedbackVisible}"
                                             Command="{Binding CopyLogCommand}"
@@ -219,7 +215,7 @@
 
                     <!-- Retry Count -->
                     <TextBlock x:Name="RetryCountTextBlock" 
-                               Text="{Binding RetryCount, StringFormat='Retries: {0}'}" 
+                               Text="{Binding RetryCountText}" 
                                VerticalAlignment="Center"/>
             
                     <Rectangle Width="1"
