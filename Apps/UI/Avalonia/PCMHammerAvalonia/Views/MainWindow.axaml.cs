@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using PcmHacking;
 using PcmHacking.UI;
 using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.ViewModels;
@@ -37,6 +38,8 @@ public partial class MainWindow : ChromeWindow
     public MainWindow()
     {
         InitializeComponent();
+        // As WinForms: the title carries the build date (or release version), e.g. "PCM Hammer Build: 2026-12-12 07:45:35".
+        Title = AppInfo.GetNameAndVersion("PCM Hammer", Generated.BuildTime).Replace('\n', ' ');
         _viewModel = new MainWindowViewModel(this);
         DataContext = _viewModel;
 
