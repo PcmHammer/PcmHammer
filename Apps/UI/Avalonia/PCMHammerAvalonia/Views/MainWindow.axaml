@@ -145,7 +145,7 @@
                         <TabItem x:Name="DebugTab">
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="Debug"/>
+                                    <TextBlock Text="Debug Log"/>
                                     <Button Classes="CopyButtonStyle"
                                             Classes.copied="{Binding IsDebugCopiedFeedbackVisible}"
                                             Command="{Binding CopyLogCommand}"
