@@ -219,7 +219,7 @@
 
                     <!-- Retry Count -->
                     <TextBlock x:Name="RetryCountTextBlock" 
-                               Text="{Binding RetryCount, StringFormat='Retries: {0}'}" 
+                               Text="{Binding RetryCountText}" 
                                VerticalAlignment="Center"/>
             
                     <Rectangle Width="1"
