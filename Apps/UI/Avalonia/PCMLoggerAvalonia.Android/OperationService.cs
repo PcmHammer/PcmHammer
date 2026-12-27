@@ -4,6 +4,8 @@
 // backgrounded process within seconds, which would silently end a recording part-way through. A
 // foreground service with a visible, ongoing notification is the documented way to tell the OS
 // "user-visible work is still happening, don't kill this."
+using System;
+using System.Runtime.Versioning;
 using Android.App;
 using Android.Content;
 using Android.OS;
@@ -15,35 +17,49 @@ namespace PCMLoggerAvalonia.Android;
 public class OperationService : Service
 {
     private const string ChannelId = "pcmlogger-operation";
-    private const string ChannelName = "Logging progress";
+    private const string ChannelName = "Logging";
     private const int NotificationId = 1;
-
-    private static string _progress = "Starting...";
 
     public static void Start(Context context)
     {
         Intent intent = new Intent(context, typeof(OperationService));
         intent.SetAction("START");
-        context.StartForegroundService(intent);
+        try
+        {
+            // StartForegroundService arrived in Android 8 (API 26); before that a started service may
+            // call StartForeground without it.
+            if (OperatingSystem.IsAndroidVersionAtLeast(26))
+            {
+                context.StartForegroundService(intent);
+            }
+            else
+            {
+                context.StartService(intent);
+            }
+        }
+        catch (Exception exception)
+        {
+            // Android can refuse (for example while the app is in the background); the session still
+            // runs, just without the protection.
+            System.Diagnostics.Debug.WriteLine("OperationService.Start failed: " + exception);
+        }
     }
 
+    // StartService, not StartForegroundService: a stop request must not oblige the service to call
+    // StartForeground again, and Android allows it with the phone locked because the running foreground
+    // service makes the app count as in use. It is queued behind START, so a start followed at once by a
+    // stop still reaches StartForeground first, as Android requires.
     public static void Stop(Context context)
     {
         Intent intent = new Intent(context, typeof(OperationService));
         intent.SetAction("STOP");
-        context.StartForegroundService(intent);
-    }
-
-    public static void UpdateProgress(Context context, string details)
-    {
-        _progress = details;
-
-        // The session can report progress before the service has finished starting, in which case
-        // there is nothing to update yet; the service's own StartForeground call shows the first
-        // notification instead.
-        if (GetManager(context) is NotificationManager manager)
+        try
         {
-            manager.Notify(NotificationId, BuildNotification(context).Build());
+            context.StartService(intent);
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine("OperationService.Stop failed: " + exception);
         }
     }
 
@@ -57,8 +73,7 @@ public class OperationService : Service
         builder.SetOngoing(true);
         builder.SetOnlyAlertOnce(true);
         builder.SetSmallIcon(GetSmallIconId(context));
-        builder.SetContentTitle("PCM Logger session running");
-        builder.SetContentText(_progress);
+        builder.SetContentTitle("PCM Logger is logging");
         return builder;
     }
 
@@ -82,30 +97,60 @@ public class OperationService : Service
     {
         if (intent?.Action == "START")
         {
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+            if (OperatingSystem.IsAndroidVersionAtLeast(26))
             {
                 CreateNotificationChannel();
             }
 
-            Notification notification = BuildNotification(this).Build();
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.UpsideDownCake)
+            Notification notification = BuildNotification(this).Build()!;
+            try
             {
-                StartForeground(NotificationId, notification, global::Android.Content.PM.ForegroundService.TypeDataSync);
+                if (OperatingSystem.IsAndroidVersionAtLeast(34))
+                {
+                    StartForeground(NotificationId, notification, global::Android.Content.PM.ForegroundService.TypeDataSync);
+                }
+                else
+                {
+                    StartForeground(NotificationId, notification);
+                }
             }
-            else
+            catch (Exception exception)
             {
-                StartForeground(NotificationId, notification);
+                System.Diagnostics.Debug.WriteLine("OperationService.StartForeground failed: " + exception);
+                StopSelfResult(startId);
             }
         }
         else if (intent?.Action == "STOP")
         {
-            StopForeground(StopForegroundFlags.Remove);
+            this.RemoveNotification();
             StopSelfResult(startId);
         }
 
-        return StartCommandResult.Sticky;
+        // Not sticky: if Android ends the process, the session is gone and there is nothing to resume.
+        return StartCommandResult.NotSticky;
     }
 
+    // Android 15 and later allow a data-sync foreground service six hours a day, then call this; the
+    // service must stop within seconds or Android ends the app. Logging itself carries on.
+    public override void OnTimeout(int startId, global::Android.Content.PM.ForegroundService fgsType)
+    {
+        this.RemoveNotification();
+        StopSelf();
+    }
+
+    private void RemoveNotification()
+    {
+        if (OperatingSystem.IsAndroidVersionAtLeast(24))
+        {
+            StopForeground(StopForegroundFlags.Remove);
+        }
+        else
+        {
+            StopForeground(true);
+        }
+    }
+
+    [SupportedOSPlatform("android26.0")]
     private void CreateNotificationChannel()
     {
         if (GetManager(this) is NotificationManager manager)
