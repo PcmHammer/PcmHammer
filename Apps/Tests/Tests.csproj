@@ -100,6 +100,7 @@
     <Compile Include="TransferRateMeterTests.cs" />
     <Compile Include="TestPort.cs" />
     <Compile Include="TestScenarios.cs" />
+    <Compile Include="ReplyMatchingTests.cs" />
     <Compile Include="ScanToolTests.cs" />
     <Compile Include="SlaveLibraryArchiveTests.cs" />
     <Compile Include="MathTests.cs" />

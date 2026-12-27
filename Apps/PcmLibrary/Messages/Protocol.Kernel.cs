@@ -69,7 +69,7 @@ namespace PcmHacking
         /// </summary>
         public Response<UInt32> ParseOperatingSystemIdKernelResponse(Message message)
         {
-            return ParseUInt32(message, 0x7D);
+            return ParseUInt32Reply(message, 0x7D, 0x03);
         }
 
         /// <summary>

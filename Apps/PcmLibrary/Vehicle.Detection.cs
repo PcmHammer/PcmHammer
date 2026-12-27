@@ -258,7 +258,7 @@ namespace PcmHacking
             Query<uint> query = new Query<uint>(
                 this.device,
                 this.protocol.CreateOperatingSystemIdReadRequest,
-                this.protocol.ParseUInt32FromBlockReadResponse,
+                message => this.protocol.ParseUInt32FromBlockReadResponse(message, BlockId.OperatingSystemID),
                 this.logger, cancellationToken, this.notifier)
             {
                 MaxTimeouts = 1   // detection: fail fast on a bus with nothing there
