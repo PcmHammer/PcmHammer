@@ -138,7 +138,7 @@ namespace PcmHacking
         {
             await this.device.SetTimeout(TimeoutScenario.ReadProperty);
 
-            Response<UInt32> response = await this.QueryUnsignedValue(this.protocol.CreateOperatingSystemIdReadRequest, cancellationToken);
+            Response<UInt32> response = await this.QueryUnsignedValue(BlockId.OperatingSystemID, cancellationToken);
             if (response.Status != ResponseStatus.Success || response.Value != 0xFFFFFFFF)
             {
                 return response;
@@ -148,7 +148,7 @@ namespace PcmHacking
 
             var fallbackQuery = this.CreateQuery(
                 this.protocol.CreateEngineCalIDReadRequest,
-                this.protocol.ParseUInt32FromBlockReadResponse,
+                message => this.protocol.ParseUInt32FromBlockReadResponse(message, BlockId.EngineCalID),
                 cancellationToken);
 
             Response<UInt32> fallbackResponse = await fallbackQuery.Execute();
@@ -167,7 +167,7 @@ namespace PcmHacking
         /// </remarks>
         public async Task<Response<UInt32>> QueryHardwareId()
         {
-            return await this.QueryUnsignedValue(this.protocol.CreateHardwareIdReadRequest, CancellationToken.None);
+            return await this.QueryUnsignedValue(BlockId.HardwareID, CancellationToken.None);
         }
 
         /// <summary>
@@ -179,19 +179,23 @@ namespace PcmHacking
 
             var query = this.CreateQuery(
                 this.protocol.CreateCalibrationIdReadRequest,
-                this.protocol.ParseUInt32FromBlockReadResponse,
+                message => this.protocol.ParseUInt32FromBlockReadResponse(message, BlockId.CalibrationID),
                 CancellationToken.None);
             return await query.Execute();
         }
 
         /// <summary>
-        /// Helper function for queries that return unsigned 32-bit integers.
+        /// Read a block that holds an unsigned 32-bit integer. Only the reply for that block is
+        /// accepted.
         /// </summary>
-        private async Task<Response<UInt32>> QueryUnsignedValue(Func<Message> generator, CancellationToken cancellationToken)
+        private async Task<Response<UInt32>> QueryUnsignedValue(byte block, CancellationToken cancellationToken)
         {
             await this.device.SetTimeout(TimeoutScenario.ReadProperty);
 
-            var query = this.CreateQuery(generator, this.protocol.ParseUInt32FromBlockReadResponse, cancellationToken);
+            var query = this.CreateQuery(
+                () => this.protocol.CreateReadRequest(block),
+                message => this.protocol.ParseUInt32FromBlockReadResponse(message, block),
+                cancellationToken);
             return await query.Execute();
         }
 

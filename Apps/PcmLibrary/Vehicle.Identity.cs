@@ -96,8 +96,7 @@ namespace PcmHacking
             var modules = new List<CanIdentification.Item>();
             foreach (byte block in SegmentIdBlocks)
             {
-                Response<UInt32> response = await this.QueryUnsignedValue(
-                    () => this.protocol.CreateReadRequest(block), CancellationToken.None);
+                Response<UInt32> response = await this.QueryUnsignedValue(block, CancellationToken.None);
 
                 if (response.Status != ResponseStatus.Success
                     || response.Value == 0

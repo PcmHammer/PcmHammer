@@ -53,17 +53,26 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Parse a 32-bit value from the first four bytes of a message payload.
+        /// Parse the 32-bit (or 24-bit) value that follows the response mode and submode of a reply.
         /// </summary>
-        public Response<UInt32> ParseUInt32(Message message, byte responseMode)
+        /// <remarks>
+        /// The submode is checked as well as the mode, so a late reply to an earlier request (another
+        /// block, or another kernel query) is never taken as the reply to this one. A message that is
+        /// not this reply is reported as unexpected, so the query reads past it and keeps listening:
+        /// the previous operation can leave a reply in flight (its clear-codes broadcast is answered
+        /// after it stops listening), and the next operation then receives it first. A negative
+        /// response (0x7F) is still reported as an error, so a block the PCM does not support fails
+        /// at once instead of waiting out the timeouts.
+        /// </remarks>
+        private Response<UInt32> ParseUInt32Reply(Message message, byte responseMode, byte submode)
         {
             byte[] bytes = message.GetBytes();
             int result = 0;
 
-            byte[] expected = new byte[] { Priority.Physical0, ToolId, TargetVPWId, responseMode };
+            byte[] expected = new byte[] { Priority.Physical0, ToolId, TargetVPWId, responseMode, submode };
             if (!TryVerifyInitialBytes(bytes, expected, out ResponseStatus status))
             {
-                return Response.Create(ResponseStatus.Error, (UInt32)result);
+                return Response.Create(status, (UInt32)result);
             }
             if (bytes.Length < 8)
             {
@@ -87,11 +96,11 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Parse the response to a block-read request.
+        /// Parse the reply to a request to read the given block.
         /// </summary>
-        public Response<UInt32> ParseUInt32FromBlockReadResponse(Message message)
+        public Response<UInt32> ParseUInt32FromBlockReadResponse(Message message, byte block)
         {
-            return ParseUInt32(message, Mode.ReadBlock + Mode.Response);
+            return ParseUInt32Reply(message, Mode.ReadBlock + Mode.Response, block);
         }
 
         #region VIN
