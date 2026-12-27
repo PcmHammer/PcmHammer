@@ -575,9 +575,11 @@ jobs:
         } else {
           Write-Host "::warning::No Android signing key; the APKs are signed with a throwaway debug key and will not install over another build."
         }
+        # arm64 only: phones are arm64, and every other CPU type adds a full copy of the app to the
+        # APK. The .NET default adds x64, which only emulators and Intel Chromebooks use.
         try {
           foreach ($p in 'PCMHammerAvalonia.Android', 'PCMLoggerAvalonia.Android') {
-            dotnet publish "Apps/UI/Avalonia/$p/$p.csproj" -c Release @versionArgs @signArgs
+            dotnet publish "Apps/UI/Avalonia/$p/$p.csproj" -c Release -r android-arm64 @versionArgs @signArgs
             if ($LASTEXITCODE -ne 0) { throw "$p publish failed." }
           }
         } finally {
@@ -661,8 +663,11 @@ jobs:
 
         $android = "TemporaryArtifactStorage/AvaloniaAndroid"
         New-Item -ItemType Directory -Force -Path $android | Out-Null
+        # Only the signed APK: the publish also leaves an unsigned one, which will not install.
         foreach ($p in 'PCMHammerAvalonia.Android', 'PCMLoggerAvalonia.Android') {
-          Copy-Item -Path "Apps/UI/Avalonia/$p/bin/Release/net10.0-android/publish/*.apk" -Destination $android -Force
+          $signed = Get-ChildItem "Apps/UI/Avalonia/$p/bin/Release/net10.0-android/android-arm64/publish/*-Signed.apk"
+          if (!$signed) { throw "No signed APK found for $p." }
+          Copy-Item -Path $signed.FullName -Destination $android -Force
         }
 
         # The flasher copies its kernels out of the APK's asset root at startup.

@@ -11,7 +11,8 @@
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>0.0.0.0</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
-    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <!-- Release builds compile only start-up code ahead of time, the .NET default. Avalonia's template
+         turns that off to compile everything, which made the APK about 11 MB bigger. -->
   </PropertyGroup>
 
   <!-- Embed the managed assemblies into the APK even in Debug. By default a Debug .NET-Android build
