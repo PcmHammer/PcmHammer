@@ -474,8 +474,7 @@ namespace PCMHammerAvalonia.ViewModels
                 // serial enumerator is wedged (typically a stale Bluetooth COM port), which would otherwise
                 // keep this dialog from ever opening.
 #if !ANDROID
-                // Desktop: fold in native paired-Bluetooth entries and drop the virtual COM ports
-                // Windows creates for those same devices, so a cable-driven adapter is not buried in them.
+                // Desktop: add native entries for paired OBDX and OBDLink Bluetooth adapters.
                 Task<List<SerialPortInfo>> portsTask = Task.Run(() => DesktopBluetoothPorts.AugmentPortList(PortDiscovery.GetPorts(logger), logger).ToList());
 #else
                 Task<List<SerialPortInfo>> portsTask = Task.Run(() => PortDiscovery.GetPorts(logger).ToList());

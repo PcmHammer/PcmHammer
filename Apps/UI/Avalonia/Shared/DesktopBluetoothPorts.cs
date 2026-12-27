@@ -3,10 +3,10 @@
 // PcmLogger. Android already reaches a paired adapter directly over an RFCOMM socket
 // (Platforms/Android/BluetoothSerialPort.Android.cs); on desktop a paired Bluetooth SPP device is
 // otherwise only reachable through the two virtual COM ports Windows synthesizes for it (one per
-// channel direction), which clutter the port list and are the "stale Bluetooth COM port" ports
-// PortDiscovery and StandardPort already work around. This class lists paired devices natively instead,
-// via BluetoothLib (the same library the Uno client used), and lets the virtual COM ports those devices
-// create be filtered out of the plain serial list so a cable-driven device is not lost in the clutter.
+// channel direction), which are the "stale Bluetooth COM port" ports PortDiscovery and StandardPort
+// already work around. This class also lists paired OBDX and OBDLink adapters natively, via BluetoothLib
+// (the same library the Uno client used). The virtual COM ports stay in the list: they are the only way
+// to reach any other or renamed Bluetooth adapter, and some users already have one saved.
 #if !ANDROID
 using System;
 using System.Collections.Generic;
@@ -28,14 +28,13 @@ public static class DesktopBluetoothPorts
         new(@"\(([^()]+)\)\s*\[Bluetooth\]$", RegexOptions.Compiled);
 
     /// <summary>
-    /// The plain COM-port list, minus the virtual ports Windows creates for a paired Bluetooth SPP
-    /// device, plus one native entry per paired adapter BluetoothLib recognises (OBDX/OBDLink).
-    /// Selecting a native entry connects over RFCOMM directly via CreateSerialDevice/
+    /// The plain COM-port list, plus one native entry per paired adapter BluetoothLib recognises
+    /// (OBDX/OBDLink). Selecting a native entry connects over RFCOMM directly via CreateSerialDevice/
     /// AutoDetectSerialDevice below; everything else is unchanged.
     /// </summary>
     public static IEnumerable<SerialPortInfo> AugmentPortList(IEnumerable<SerialPortInfo> plainPorts, ILogger logger)
     {
-        List<SerialPortInfo> result = plainPorts.Where(p => !IsVirtualBluetoothComPort(p)).ToList();
+        List<SerialPortInfo> result = plainPorts.ToList();
 
         try
         {
@@ -57,14 +56,6 @@ public static class DesktopBluetoothPorts
 
         return result;
     }
-
-    /// <summary>
-    /// True for the "Standard Serial over Bluetooth link (COMx)" ports Windows creates two of (one per
-    /// RFCOMM channel direction) for each paired SPP device - the clutter the native entries above
-    /// replace.
-    /// </summary>
-    private static bool IsVirtualBluetoothComPort(SerialPortInfo port) =>
-        (port.Name ?? string.Empty).IndexOf("bluetooth", StringComparison.OrdinalIgnoreCase) >= 0;
 
     /// <summary>Pulls the connect address back out of a native entry's display/port name.</summary>
     private static bool TryGetAddress(string? portName, out string address)
