@@ -89,11 +89,31 @@ public class MainActivity : AvaloniaMainActivity
     {
         base.OnResume();
         PcmHacking.AwayMode.PlatformHold = hold => RunOnUiThread(() => this.SetHold(hold));
+
+        // Going back and reopening the app gives it a new activity, with a new window that has no flags.
+        // If a hold is still active the flag has to go onto that window too, or the screen can dim and
+        // lock in the middle of the session.
+        if (holding)
+        {
+            try
+            {
+                Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Debug.WriteLine("Keeping the screen on failed: " + exception);
+            }
+        }
     }
+
+    // Whether a hold is active. Static, because the activity is replaced when the app is reopened.
+    private static volatile bool holding;
 
     // A failure here must never stop a logging session: it still runs, unprotected.
     private void SetHold(bool hold)
     {
+        holding = hold;
+
         try
         {
             if (hold)
