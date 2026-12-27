@@ -68,7 +68,7 @@ public static class DeviceFactory
         }
         catch (Exception exception)
         {
-            logger.AddUserMessage($"Unable to auto-detect a device on {serialPortName}.");
+            logger.AddUserMessage($"Unable to auto-detect a device on {serialPortName}: {exception.Message}");
             logger.AddDebugMessage(exception.ToString());
             return null;
         }

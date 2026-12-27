@@ -20,6 +20,7 @@
 	<!-- Keeps a read/write alive if the app is backgrounded: a foreground service with a visible,
 			 ongoing notification tells Android "user-visible work is still happening, don't kill this." -->
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -28,7 +29,7 @@
 
 	<application android:label="PCM Hammer" android:icon="@drawable/Icon">
 		<service android:name="PCMHammerAvalonia.Android.OperationService"
-						 android:foregroundServiceType="dataSync"
+						 android:foregroundServiceType="connectedDevice"
 						 android:exported="false" />
 	</application>
 </manifest>

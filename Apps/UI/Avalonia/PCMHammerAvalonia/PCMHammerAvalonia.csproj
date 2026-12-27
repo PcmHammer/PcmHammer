@@ -26,6 +26,7 @@
 		<Compile Include="..\Shared\ChromeWindow.cs" Link="Chrome\ChromeWindow.cs" />
 		<!-- Desktop-only (compiles out on Android via #if !ANDROID); see the file for why. -->
 		<Compile Include="..\Shared\DesktopBluetoothPorts.cs" Link="Bluetooth\DesktopBluetoothPorts.cs" />
+		<Compile Include="..\Shared\CompanionAssociation.Android.cs" Link="Bluetooth\CompanionAssociation.Android.cs" />
 	</ItemGroup>
 
 	<ItemGroup>

@@ -45,6 +45,19 @@ flash failure due to poor quality power.
 Very thin power wires can cause voltage drop under load and cause problems.
 Quality lab type power supplies, or charged car batteries with good floating voltages are recommended.
 
+### Android Avalonia Bluetooth
+
+On Android 8 and later, the Avalonia apps request companion-device association the first time a paired
+Bluetooth adapter is used. Approve Android's dialog for that adapter; it must be powered and discoverable,
+and Android may require Location Services to be enabled. PCM Hammer and PCM Logger are separate apps,
+so each needs its own association. Android versions before 8 and devices without companion-device setup
+connect without those background privileges. USB connections do not need an association.
+
+During a read, write, or logging session, the foreground service also holds a partial wake lock until the
+operation ends. This keeps the CPU awake and consumes battery; it does not keep the display on or guarantee
+that Android, the Bluetooth hardware, or the adapter will maintain the connection. Test on the actual device
+before relying on background operation for a flash.
+
 ## Installation
 
 Go here: https://github.com/PcmHammer/PcmHammer/releases

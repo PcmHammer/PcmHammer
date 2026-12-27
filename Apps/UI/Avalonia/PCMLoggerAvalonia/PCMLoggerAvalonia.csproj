@@ -54,6 +54,7 @@
 			 (compiles out on Android via #if !ANDROID); see the file for why. -->
 	<ItemGroup>
 		<Compile Include="..\Shared\DesktopBluetoothPorts.cs" Link="Bluetooth\DesktopBluetoothPorts.cs" />
+		<Compile Include="..\Shared\CompanionAssociation.Android.cs" Link="Bluetooth\CompanionAssociation.Android.cs" />
 	</ItemGroup>
 
 	<PropertyGroup>

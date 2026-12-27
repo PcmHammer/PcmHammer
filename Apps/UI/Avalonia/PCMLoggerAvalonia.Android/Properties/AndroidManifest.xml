@@ -20,15 +20,21 @@
 	<!-- Keeps a logging session alive if the app is backgrounded: a foreground service with a visible,
 			 ongoing notification tells Android "user-visible work is still happening, don't kill this." -->
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
+	<uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
+	<uses-permission android:name="android.permission.REQUEST_COMPANION_USE_DATA_IN_BACKGROUND" />
+	<uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
 
+	<uses-feature android:name="android.software.companion_device_setup" android:required="false" />
 	<!-- USB host (OBDX Pro VT over a USB-OTG serial adapter). -->
 	<uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
 	<application android:label="PCM Logger" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
 		<service android:name="PCMLoggerAvalonia.Android.OperationService"
-						 android:foregroundServiceType="dataSync"
+						 android:foregroundServiceType="connectedDevice"
 						 android:exported="false" />
 	</application>
 </manifest>

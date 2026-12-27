@@ -81,6 +81,8 @@ public class BluetoothSerialPort : IPort
             return;
         }
 
+        await CompanionAssociation.EnsureAssociatedAsync(this.address);
+
         BluetoothAdapter adapter = GetAdapter()
             ?? throw new InvalidOperationException("No Bluetooth adapter on this device.");
         adapter.CancelDiscovery();

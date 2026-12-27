@@ -273,6 +273,9 @@ namespace PCMHammerAvalonia.ViewModels
                 // The full DVI handshake (open, reset, board info, CAN check, voltage, protocol,
                 // DVI setup) can legitimately take longer than a few seconds over slower USB/VM
                 // passthrough, so this is generous rather than tight.
+#if ANDROID
+                await CompanionAssociation.EnsurePortAssociatedAsync(SerialPort?.PortName);
+#endif
                 Task<bool> initializeTask = device.Initialize();
                 bool completed = await initializeTask.AwaitWithTimeout(TimeSpan.FromSeconds(20));
                 if (!completed)
@@ -340,6 +343,9 @@ namespace PCMHammerAvalonia.ViewModels
                 // Bound the scan with a timeout: a defunct or busy port can make the underlying
                 // open / probe sequence hang, which would otherwise freeze the dialog.
                 // portName is non-null here (guarded by the IsNullOrEmpty check above).
+#if ANDROID
+                await CompanionAssociation.EnsurePortAssociatedAsync(SerialPort!.PortName);
+#endif
 #if !ANDROID
                 Task<Device?> detectTask = DesktopBluetoothPorts.AutoDetectSerialDevice(SerialPort!.PortName!, logger);
 #else
@@ -552,6 +558,9 @@ namespace PCMHammerAvalonia.ViewModels
                 // Same native-Bluetooth routing as ExecuteAutoDetect above - this method duplicates it
                 // and was previously missed, which let a Bluetooth-tagged port name reach StandardPort
                 // directly and fail with "does not resolve to a valid serial port".
+#if ANDROID
+                await CompanionAssociation.EnsurePortAssociatedAsync(SerialPort!.PortName);
+#endif
 #if !ANDROID
                 Task<Device?> detectTask = DesktopBluetoothPorts.AutoDetectSerialDevice(SerialPort!.PortName!, logger);
 #else
@@ -673,6 +682,9 @@ namespace PCMHammerAvalonia.ViewModels
             {
                 // See the comment in ExecuteTestSelectedDevice: a full DVI handshake over
                 // USB/VM passthrough can legitimately take longer than a few seconds.
+#if ANDROID
+                await CompanionAssociation.EnsurePortAssociatedAsync(SerialPort?.PortName);
+#endif
                 Task<bool> initializeTask = device.Initialize();
                 bool completed = await initializeTask.AwaitWithTimeout(TimeSpan.FromSeconds(20));
                 if (!completed)

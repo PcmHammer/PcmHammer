@@ -27,7 +27,22 @@ public class MainActivity : AvaloniaMainActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        PcmHacking.CompanionAssociation.Attach(this);
         _ = this.RequestAppPermissionsAsync();
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        if (!PcmHacking.CompanionAssociation.HandleActivityResult(requestCode, resultCode))
+        {
+            base.OnActivityResult(requestCode, resultCode, data);
+        }
+    }
+
+    protected override void OnDestroy()
+    {
+        PcmHacking.CompanionAssociation.Detach(this);
+        base.OnDestroy();
     }
 
     // Closes the loop after RequestPermissions above: if anything asked for didn't come back granted -

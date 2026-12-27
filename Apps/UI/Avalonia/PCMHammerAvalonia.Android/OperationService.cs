@@ -13,12 +13,13 @@ using AndroidX.Core.App;
 
 namespace PCMHammerAvalonia.Android;
 
-[Service(Exported = false, ForegroundServiceType = global::Android.Content.PM.ForegroundService.TypeDataSync)]
+[Service(Exported = false, ForegroundServiceType = global::Android.Content.PM.ForegroundService.TypeConnectedDevice)]
 public class OperationService : Service
 {
     private const string ChannelId = "pcmhammer-operation";
     private const string ChannelName = "Operation progress";
     private const int NotificationId = 1;
+    private PowerManager.WakeLock? wakeLock;
 
     private static string _progress = "Starting...";
 
@@ -49,6 +50,7 @@ public class OperationService : Service
             // Android can refuse (for example while the app is in the background); the operation still
             // runs, just without the protection.
             System.Diagnostics.Debug.WriteLine("OperationService.Start failed: " + exception);
+            global::Android.Widget.Toast.MakeText(context, "Unable to keep the operation awake in the background.", global::Android.Widget.ToastLength.Long)?.Show();
         }
     }
 
@@ -127,7 +129,7 @@ public class OperationService : Service
             {
                 if (OperatingSystem.IsAndroidVersionAtLeast(34))
                 {
-                    StartForeground(NotificationId, notification, global::Android.Content.PM.ForegroundService.TypeDataSync);
+                    StartForeground(NotificationId, notification, global::Android.Content.PM.ForegroundService.TypeConnectedDevice);
                 }
                 else
                 {
@@ -135,10 +137,12 @@ public class OperationService : Service
                 }
 
                 _running = true;
+                this.AcquireWakeLock();
             }
             catch (Exception exception)
             {
-                System.Diagnostics.Debug.WriteLine("OperationService.StartForeground failed: " + exception);
+                System.Diagnostics.Debug.WriteLine("OperationService background protection failed: " + exception);
+                global::Android.Widget.Toast.MakeText(this, "Unable to keep the operation awake in the background.", global::Android.Widget.ToastLength.Long)?.Show();
                 StopSelfResult(startId);
             }
         }
@@ -153,8 +157,7 @@ public class OperationService : Service
         return StartCommandResult.NotSticky;
     }
 
-    // Android 15 and later allow a data-sync foreground service six hours a day, then call this; the
-    // service must stop within seconds or Android ends the app. The operation itself carries on.
+    // If Android imposes a service timeout, stop the service; the operation itself carries on.
     public override void OnTimeout(int startId, global::Android.Content.PM.ForegroundService fgsType)
     {
         _running = false;
@@ -165,7 +168,33 @@ public class OperationService : Service
     public override void OnDestroy()
     {
         _running = false;
+        this.ReleaseWakeLock();
         base.OnDestroy();
+    }
+
+    private void AcquireWakeLock()
+    {
+        if (this.wakeLock?.IsHeld == true)
+        {
+            return;
+        }
+
+        PowerManager manager = (PowerManager?)GetSystemService(PowerService)
+            ?? throw new InvalidOperationException("Android power manager is unavailable.");
+        this.wakeLock = manager.NewWakeLock(WakeLockFlags.Partial, "PCMHammer:Operation")
+            ?? throw new InvalidOperationException("Could not create the operation wake lock.");
+        this.wakeLock.Acquire();
+    }
+
+    private void ReleaseWakeLock()
+    {
+        if (this.wakeLock?.IsHeld == true)
+        {
+            this.wakeLock.Release();
+        }
+
+        this.wakeLock?.Dispose();
+        this.wakeLock = null;
     }
 
     private void RemoveNotification()
