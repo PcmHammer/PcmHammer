@@ -148,23 +148,26 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
 
-    // Keep the screen on, and (Android) run a foreground service with a progress notification, for the
-    // length of an operation. Without this Android can sleep mid-transfer and drop the adapter, or
-    // suspend/kill the backgrounded app outright, silently aborting a write part-way through.
+    // Keeps the device awake for the length of an operation: PcmLibrary's AwayMode holds off sleep on
+    // Windows and Linux, and on Android the activity's AwayMode.PlatformHold keeps the screen on and runs a
+    // foreground service, so a backgrounded app is not suspended part-way through a write.
+    private AwayMode? _awayMode;
+
     // As WinForms' EnableUserInput (MainForm.cs:1270): returning to the interactive state resets the
     // status bar, so a stage that aborts part-way does not leave its text stuck there.
     partial void OnIsOperationRunningChanged(bool value)
     {
-        Services.KeepAwake.Set(value);
-        Services.OperationNotifier.Set(value);
-        if (!value)
+        if (value)
         {
+            _awayMode ??= new AwayMode(_logger);
+        }
+        else
+        {
+            _awayMode?.Dispose();
+            _awayMode = null;
             _logger.StatusUpdateReset();
         }
     }
-
-    // Mirrors the progress text into the Android foreground-service notification.
-    partial void OnTimeRemainingChanged(string value) => Services.OperationNotifier.SetProgress(value);
 
     // Set while the saved device is reconnected at start-up. Select Device waits for it, or the picker
     // would open the same port while the reconnect still holds it.

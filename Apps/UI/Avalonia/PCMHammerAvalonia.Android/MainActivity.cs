@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Threading.Tasks;
 using Android.App;
 using Android.Content;
@@ -10,6 +11,8 @@ using Android.Views;
 using Avalonia;
 using Avalonia.Android;
 using PCMHammerAvalonia.Services;
+using PCMHammerAvalonia.ViewModels;
+using PCMHammerAvalonia.Views;
 
 namespace PCMHammerAvalonia.Android;
 
@@ -80,37 +83,64 @@ public class MainActivity : AvaloniaMainActivity
         }
     }
 
-    // While an operation runs, keep the screen on: Android dims and locks the phone, which can drop the
-    // Bluetooth adapter and abort a read or write part-way (the Windows app does the equivalent with
-    // AwayMode). A foreground service with a progress notification keeps the operation alive even if the
-    // app is backgrounded outright, which the screen-on flag alone does not protect against.
+    // PcmLibrary's AwayMode keeps Windows and Linux awake; this is Android's part, called when the first
+    // AwayMode starts and the last one ends (from whichever thread that happens on). While held, keep the
+    // screen on: Android dims and locks the phone, which can drop the Bluetooth adapter and abort a read or
+    // write part-way. A foreground service with a progress notification keeps the operation alive even if
+    // the app is backgrounded outright, which the screen-on flag alone does not protect against.
     protected override void OnResume()
     {
         base.OnResume();
-        KeepAwake.Handler = keepAwake => RunOnUiThread(() =>
+        PcmHacking.AwayMode.PlatformHold = hold => RunOnUiThread(() => this.SetHold(hold));
+    }
+
+    private MainWindowViewModel? progressSource;
+
+    // A failure here must never stop a read or a write: the operation still runs, unprotected.
+    private void SetHold(bool hold)
+    {
+        try
         {
-            if (keepAwake)
+            if (hold)
             {
                 Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
-            }
-            else
-            {
-                Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
-            }
-        });
-
-        OperationNotifier.Handler = running => RunOnUiThread(() =>
-        {
-            if (running)
-            {
                 OperationService.Start(this);
+                this.WatchProgress(MainView.Current?.DataContext as MainWindowViewModel);
             }
             else
             {
+                this.WatchProgress(null);
+                Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
                 OperationService.Stop(this);
             }
-        });
-        OperationNotifier.ProgressHandler = details => RunOnUiThread(() => OperationService.UpdateProgress(this, details));
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine("SetHold failed: " + exception);
+        }
+    }
+
+    // The notification shows the time remaining, as the desktop status bar does.
+    private void WatchProgress(MainWindowViewModel? source)
+    {
+        if (this.progressSource != null)
+        {
+            this.progressSource.PropertyChanged -= this.OnProgressChanged;
+        }
+
+        this.progressSource = source;
+        if (source != null)
+        {
+            source.PropertyChanged += this.OnProgressChanged;
+        }
+    }
+
+    private void OnProgressChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainWindowViewModel.TimeRemaining) && sender is MainWindowViewModel viewModel)
+        {
+            OperationService.UpdateProgress(this, viewModel.TimeRemaining);
+        }
     }
 
     // Explains, then requests, each permission PCM Hammer needs: Bluetooth to reach the OBD2 interface,

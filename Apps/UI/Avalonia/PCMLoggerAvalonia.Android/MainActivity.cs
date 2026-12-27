@@ -80,38 +80,37 @@ public class MainActivity : AvaloniaMainActivity
         }
     }
 
-    // While a logging session runs, keep the screen on: Android dims and locks the phone, which can
-    // drop the Bluetooth adapter and end a session early (the Windows app does the equivalent with
-    // AwayMode). A foreground service with a progress notification keeps the session alive even if the
-    // app is backgrounded outright, which the screen-on flag alone does not protect against. (Previously
-    // missing here entirely - PCMHammerAvalonia had the screen-on flag, the logger had neither.)
+    // PcmLibrary's AwayMode keeps Windows and Linux awake; this is Android's part, called when the first
+    // AwayMode starts and the last one ends (from whichever thread that happens on). While held, keep the
+    // screen on: Android dims and locks the phone, which can drop the Bluetooth adapter and end a session
+    // early. A foreground service with a notification keeps the session alive even if the app is
+    // backgrounded outright, which the screen-on flag alone does not protect against.
     protected override void OnResume()
     {
         base.OnResume();
-        KeepAwake.Handler = keepAwake => RunOnUiThread(() =>
+        PcmHacking.AwayMode.PlatformHold = hold => RunOnUiThread(() => this.SetHold(hold));
+    }
+
+    // A failure here must never stop a logging session: it still runs, unprotected.
+    private void SetHold(bool hold)
+    {
+        try
         {
-            if (keepAwake)
+            if (hold)
             {
                 Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
-            }
-            else
-            {
-                Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
-            }
-        });
-
-        OperationNotifier.Handler = running => RunOnUiThread(() =>
-        {
-            if (running)
-            {
                 OperationService.Start(this);
             }
             else
             {
+                Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
                 OperationService.Stop(this);
             }
-        });
-        OperationNotifier.ProgressHandler = details => RunOnUiThread(() => OperationService.UpdateProgress(this, details));
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine("SetHold failed: " + exception);
+        }
     }
 
     // Explains, then requests, each permission PCM Logger needs: Bluetooth to reach the OBD2 interface,

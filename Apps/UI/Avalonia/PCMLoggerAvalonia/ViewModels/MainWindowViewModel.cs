@@ -151,14 +151,22 @@ public partial class MainWindowViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(WindowTitle))]
     private bool _isLogging;
 
-    // Keep the screen on, and (Android) run a foreground service with a progress notification, for the
-    // length of a logging session. A session typically runs far longer than a single read/write, so
-    // without this Android can sleep and drop the adapter, or suspend/kill the backgrounded app outright,
-    // silently ending the recording.
+    // Keeps the device awake for the length of a logging session, as the WinForms logger does: PcmLibrary's
+    // AwayMode holds off sleep on Windows and Linux, and on Android the activity's AwayMode.PlatformHold
+    // keeps the screen on and runs a foreground service, so a backgrounded app is not suspended mid-session.
+    private AwayMode? _awayMode;
+
     partial void OnIsLoggingChanged(bool value)
     {
-        Services.KeepAwake.Set(value);
-        Services.OperationNotifier.Set(value);
+        if (value)
+        {
+            _awayMode ??= new AwayMode(_logger);
+        }
+        else
+        {
+            _awayMode?.Dispose();
+            _awayMode = null;
+        }
     }
 
     /// <summary>The single Start/Stop Logging button's caption.</summary>
