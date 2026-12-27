@@ -870,8 +870,13 @@ public partial class MainWindowViewModel : ObservableObject
             _settingsService.SaveSettings();
         }
 
-        // As in WinForms, the device chosen last time is used again at every start.
-        // "None" was chosen on purpose: stay disconnected, with no attempt and no "select another device".
+        ReconnectSavedDeviceAtStart();
+    }
+
+    // As in WinForms, the device chosen last time is used again at every start.
+    // "None" was chosen on purpose: stay disconnected, with no attempt and no "select another device".
+    private void ReconnectSavedDeviceAtStart()
+    {
         if (!string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType)
             && _settingsService.Settings.SavedDeviceType != DeviceConfiguration.Constants.DeviceCategoryNone)
             _ = TrySilentDeviceConnectionAsync();
@@ -909,7 +914,8 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>
     /// Parameterless constructor used by the Avalonia XAML Designer and by the mobile (single-view)
     /// host, which has no owning Window. It wires the logger and services the same way as the desktop
-    /// constructor (so Results/Debug output flows), minus the Window-dependent startup.
+    /// constructor (so Results/Debug output flows), minus the Window-dependent startup. The phone
+    /// reconnects the saved device as the desktop does; the designer must not touch hardware.
     /// </summary>
     public MainWindowViewModel()
     {
@@ -922,6 +928,11 @@ public partial class MainWindowViewModel : ObservableObject
             ProgressPercent = percent * 100;
         };
         AddInitialLogMessages();
+
+        if (!Avalonia.Controls.Design.IsDesignMode)
+        {
+            ReconnectSavedDeviceAtStart();
+        }
     }
 
     // The saved settings, for the window to put itself back where it was and to remember where it is.
@@ -976,6 +987,8 @@ public partial class MainWindowViewModel : ObservableObject
         }
 
         string tempPath = Path.Combine(Path.GetTempPath(), $"pcm_read_{Guid.NewGuid():N}.bin");
+        bool saved = false;
+        bool destinationRemoved = false;
         try
         {
             bool success = await RunReadAsync(tempPath, useAutoPcmType, selectedPcmType);
@@ -998,6 +1011,10 @@ public partial class MainWindowViewModel : ObservableObject
                     catch (Exception ex)
                     {
                         _logger.AddUserMessage($"Failed to save read file: {ex.Message}");
+
+                        // That file is empty or half written, so it goes whether or not another place is chosen.
+                        await DeleteUnsavedReadFileAsync(destination);
+                        destinationRemoved = true;
                         bool again = await PcmFlasher.PromptForYesNo(
                             "The read could not be saved: " + ex.Message + Environment.NewLine +
                             "Do you want to choose another place to save it?",
@@ -1014,9 +1031,11 @@ public partial class MainWindowViewModel : ObservableObject
                         }
 
                         destination = other;
+                        destinationRemoved = false;
                     }
                 }
 
+                saved = true;
                 _logger.AddUserMessage($"Saved read to: {destination.Name}");
             }
         }
@@ -1027,6 +1046,14 @@ public partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
+            // The picker creates the file as soon as a place is chosen, before the read starts, so a read
+            // that fails or is cancelled would otherwise leave an empty file in the user's folder. (A save
+            // picker on Android always creates a new document, so this never removes one the user had.)
+            if (!saved && !destinationRemoved)
+            {
+                await DeleteUnsavedReadFileAsync(destination);
+            }
+
             try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { /* best effort cleanup */ }
         }
 #else
@@ -1043,6 +1070,25 @@ public partial class MainWindowViewModel : ObservableObject
         await RunReadAsync(selectedFilePath, useAutoPcmType, selectedPcmType);
 #endif
     }
+
+#if ANDROID
+    // Removes a read destination the read never reached. Best effort: a file that cannot be removed is
+    // only an empty file left behind, which is no reason to report the read itself as failing.
+    private async Task DeleteUnsavedReadFileAsync(Avalonia.Platform.Storage.IStorageFile file)
+    {
+        // The name is looked up from the document, so it has to be taken before the document is gone.
+        string name = file.Name;
+        try
+        {
+            await file.DeleteAsync();
+            _logger.AddDebugMessage($"Removed {name}, which the read did not reach.");
+        }
+        catch (Exception ex)
+        {
+            _logger.AddDebugMessage($"Could not remove {name}, which the read did not reach: {ex.Message}");
+        }
+    }
+#endif
 
     // Core read loop shared by desktop (writes straight to the chosen path) and Android (writes to a
     // temp path that is then streamed into the content:// destination). Returns whether the read

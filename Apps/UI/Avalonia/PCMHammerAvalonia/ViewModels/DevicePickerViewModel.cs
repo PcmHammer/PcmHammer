@@ -48,7 +48,15 @@ namespace PCMHammerAvalonia.ViewModels
         /// </summary>
         public bool IsJ2534Supported => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
-        public string? J2534UnsupportedTooltip => IsJ2534Supported ? null : "Not supported on Linux";
+        public string? J2534UnsupportedTooltip => IsJ2534Supported ? null
+            : OperatingSystem.IsAndroid() ? "Not supported on Android" : "Not supported on Linux";
+
+        // On Android the serial choice lists the phone's paired Bluetooth adapters, so it is named for them.
+        public string SerialCategoryLabel => OperatingSystem.IsAndroid() ? "Bluetooth" : "Serial Device";
+
+        public string SerialOptionsHeader => OperatingSystem.IsAndroid() ? "Bluetooth Options" : "Serial Device Options";
+
+        public string SerialPortLabel => OperatingSystem.IsAndroid() ? "Paired Adapter" : "Serial Port";
 
         /// <summary>
         /// The "buy one" link under the buttons, as in WinForms: shown when the shared device catalog flags a
@@ -477,6 +485,13 @@ namespace PCMHammerAvalonia.ViewModels
                 // Desktop: add native entries for paired OBDX and OBDLink Bluetooth adapters.
                 Task<List<SerialPortInfo>> portsTask = Task.Run(() => DesktopBluetoothPorts.AugmentPortList(PortDiscovery.GetPorts(logger), logger).ToList());
 #else
+                // Android lists the paired Bluetooth adapters, which needs a permission: ask for it first.
+                if (!await BluetoothSerialPort.EnsurePermissionAsync())
+                {
+                    StatusText = "Bluetooth permission was not allowed, so the paired adapters cannot be listed.";
+                    return;
+                }
+
                 Task<List<SerialPortInfo>> portsTask = Task.Run(() => PortDiscovery.GetPorts(logger).ToList());
 #endif
                 if (await portsTask.AwaitWithTimeout(TimeSpan.FromSeconds(5)))
@@ -484,6 +499,12 @@ namespace PCMHammerAvalonia.ViewModels
                     SerialPorts.Clear();
                     foreach (var port in portsTask.Result)
                         SerialPorts.Add(port);
+#if ANDROID
+                    if (SerialPorts.Count == 0)
+                    {
+                        StatusText = "No paired Bluetooth adapters. Pair your interface in Android's Bluetooth settings first.";
+                    }
+#endif
                 }
                 else
                 {

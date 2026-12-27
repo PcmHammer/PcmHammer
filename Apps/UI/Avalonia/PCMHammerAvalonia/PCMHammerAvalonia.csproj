@@ -40,9 +40,8 @@
 		<PackageReference Include="FluentAvaloniaUI" />
 	</ItemGroup>
 
-	<!-- The in-app Help/Credits browser (Avalonia.Controls.WebView) is desktop-only here; on Android
-	     the WebView code paths are compiled out (#if !ANDROID) and a placeholder is shown instead. -->
-	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) != 'android'">
+	<!-- The in-app Help/Credits browser. Android uses the system WebView, so the pages show there too. -->
+	<ItemGroup>
 		<PackageReference Include="Avalonia.Controls.WebView" />
 	</ItemGroup>
 

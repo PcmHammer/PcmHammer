@@ -26,7 +26,7 @@
                     <RadioButton x:Name="SerialDeviceRadioButton"
                                  Margin="0,0,10,0"
                                  GroupName="DeviceCategory"
-                                 Content="Serial Device"
+                                 Content="{Binding SerialCategoryLabel}"
                                  IsChecked="{Binding IsSerialDeviceSelected, Mode=TwoWay}"/>
                     <RadioButton x:Name="J2534DeviceRadioButton"
                                  Margin="0,0,10,0"
@@ -43,10 +43,10 @@
             </HeaderedContentControl>
 
             <!-- Serial Device Options -->
-            <HeaderedContentControl Header="Serial Device Options"
+            <HeaderedContentControl Header="{Binding SerialOptionsHeader}"
                                     IsVisible="{Binding #SerialDeviceRadioButton.IsChecked}">
                 <StackPanel Margin="5" Spacing="4">
-                    <Label Content="Serial Port"
+                    <Label Content="{Binding SerialPortLabel}"
                            Target="{Binding #SerialPortComboBox}"/>
                     <ComboBox x:Name="SerialPortComboBox"
                               Margin="0,0,0,8"

@@ -43,6 +43,22 @@ public class BluetoothSerialPort : IPort
         !OperatingSystem.IsAndroidVersionAtLeast(31)
         || Android.App.Application.Context.CheckSelfPermission(Android.Manifest.Permission.BluetoothConnect) == Android.Content.PM.Permission.Granted;
 
+    /// <summary>Shows Android's own Bluetooth permission prompt and returns whether it was granted.
+    /// MainActivity sets this: only an Activity can ask.</summary>
+    public static Func<Task<bool>>? RequestPermission { get; set; }
+
+    /// <summary>Asks Android for the Bluetooth permission if it is missing, so the device picker can list
+    /// the paired adapters. True when the permission is granted.</summary>
+    public static async Task<bool> EnsurePermissionAsync()
+    {
+        if (HasBluetoothPermission)
+        {
+            return true;
+        }
+
+        return RequestPermission != null && await RequestPermission();
+    }
+
     /// <summary>The paired (bonded) Bluetooth devices, for the mobile device picker.</summary>
     public static IReadOnlyList<(string Name, string Address)> GetPairedDevices()
     {
@@ -83,7 +99,17 @@ public class BluetoothSerialPort : IPort
 
         BluetoothAdapter adapter = GetAdapter()
             ?? throw new InvalidOperationException("No Bluetooth adapter on this device.");
-        adapter.CancelDiscovery();
+
+        // A scan in progress slows a connect down, so stop one if there is one. This app never scans,
+        // and on API 31+ this needs BLUETOOTH_SCAN, so a refusal must not stop the connect.
+        try
+        {
+            adapter.CancelDiscovery();
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"BluetoothSerialPort: CancelDiscovery failed: {exception.Message}");
+        }
 
         BluetoothDevice device = adapter.GetRemoteDevice(this.address)
             ?? throw new InvalidOperationException($"Bluetooth device {this.address} not found.");
@@ -97,52 +123,172 @@ public class BluetoothSerialPort : IPort
         _ = Task.Run(() => this.Receiver(this.cts.Token, config.DataReceived));
     }
 
-    // Android RFCOMM is finicky: the standard secure socket throws "read failed, socket might closed or
-    // timeout, read ret: -1" against many OBD adapters even when they are powered and paired. Try the
-    // secure socket first (works on most), then an insecure socket, then the long-standing reflection
-    // "createRfcommSocket(channel 1)" workaround for adapters whose SPP service-record lookup fails.
+    // How long one connect attempt may take before the next is tried. Android's connect() has no
+    // timeout of its own and waits about 30 s when the adapter does not answer. A paired adapter that
+    // is answering connects in one to three seconds, including the radio page.
+    private static readonly TimeSpan AttemptLimit = TimeSpan.FromSeconds(10);
+
+    // The method that last worked for each adapter is tried first next time, and kept in the app's
+    // preferences so a restart does not wait out a method that is known to hang. It counts as working
+    // once the adapter has sent something back, not when the socket opens: channel 1 on an adapter
+    // whose serial port is elsewhere opens onto another service, and remembering that would skip the
+    // lookup that finds the right one on every later connect. A failed connect does not forget it:
+    // the other methods are still tried after it, and whichever answers replaces it.
+    private const string PreferencesName = "BluetoothSerialPort";
+
+    private static Android.Content.ISharedPreferences? Preferences() =>
+        Android.App.Application.Context.GetSharedPreferences(PreferencesName, Android.Content.FileCreationMode.Private);
+
+    private static string? GetLastWorked(string address)
+    {
+        try
+        {
+            return Preferences()?.GetString(address.ToUpperInvariant(), null);
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"BluetoothSerialPort: could not read the remembered method: {exception.Message}");
+            return null;
+        }
+    }
+
+    private static void SetLastWorked(string address, string label)
+    {
+        try
+        {
+            Preferences()?.Edit()?.PutString(address.ToUpperInvariant(), label)?.Apply();
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"BluetoothSerialPort: could not remember the method: {exception.Message}");
+        }
+    }
+
+    // How this port connected, until the adapter's first reply has it remembered.
+    private string? connectedVia;
+
+    // Android RFCOMM is finicky, so there are three ways to connect, tried in turn:
+    //  - "secure SPP" looks up the adapter's Serial Port service (an SDP query) to find its channel. It
+    //    works on most adapters.
+    //  - "reflection channel 1" skips that lookup and connects straight to channel 1, where almost every
+    //    OBD adapter has its serial port. It is still authenticated and encrypted with the pairing key.
+    //  - "insecure SPP" does the same lookup without encryption, for adapters that refuse a secure socket.
+    // The OBDX Pro GT (an ESP32) stops answering the lookup once the first serial connection since it
+    // powered up has closed, however that connection was made. Pairing it again does not bring the
+    // lookup back; only a power cycle does. From then on both SPP attempts hang until Android gives up,
+    // about 30 s each, while channel 1 connects at once. Hence the limit on each attempt, channel 1
+    // before insecure SPP, and whichever method worked last going first.
     private BluetoothSocket ConnectWithFallback(BluetoothDevice device)
     {
+        List<(string Label, Func<BluetoothSocket?> Create)> methods = new()
+        {
+            ("secure SPP", () => device.CreateRfcommSocketToServiceRecord(SppUuid)),
+            ("reflection channel 1", () => CreateReflectionSocket(device)),
+            ("insecure SPP", () => device.CreateInsecureRfcommSocketToServiceRecord(SppUuid)),
+        };
+
+        string? previous = GetLastWorked(this.address);
+        if (previous != null)
+        {
+            int index = methods.FindIndex(method => method.Label == previous);
+            if (index > 0)
+            {
+                (string, Func<BluetoothSocket?>) first = methods[index];
+                methods.RemoveAt(index);
+                methods.Insert(0, first);
+            }
+        }
+
+        // An adapter that is not paired shows Android's pairing prompt during the connect, and the user
+        // needs longer than the limit to answer it.
+        TimeSpan? limit = device.BondState == Bond.Bonded ? AttemptLimit : null;
+
         List<string> failures = new();
-
-        if (TryConnect(() => device.CreateRfcommSocketToServiceRecord(SppUuid), "secure SPP", failures, out BluetoothSocket? s))
+        foreach ((string label, Func<BluetoothSocket?> create) in methods)
         {
-            return s!;
-        }
-
-        if (TryConnect(() => device.CreateInsecureRfcommSocketToServiceRecord(SppUuid), "insecure SPP", failures, out s))
-        {
-            return s!;
-        }
-
-        if (TryConnect(() => CreateReflectionSocket(device), "reflection channel 1", failures, out s))
-        {
-            return s!;
+            if (TryConnect(create, label, limit, failures, out BluetoothSocket? socket))
+            {
+                this.connectedVia = label;
+                return socket!;
+            }
         }
 
         throw new System.IO.IOException(
-            $"Could not open a Bluetooth connection to {this.address}. Tried {string.Join("; ", failures)}. "
-            + "Make sure the adapter is powered (plugged into the vehicle, key on) and paired.");
+            $"Could not open a Bluetooth connection to {this.address} ({Describe(device)}). Tried {string.Join("; ", failures)}. "
+            + "Make sure the adapter is powered (plugged into the vehicle, key on), paired, and not connected to another phone or computer.");
     }
 
-    private static bool TryConnect(Func<BluetoothSocket?> create, string label, List<string> failures, out BluetoothSocket? socket)
+    // What Android knows about the pairing, for the failure message. A connection here is classic
+    // Bluetooth (SPP), so a device Android has only as Bluetooth LE cannot be reached this way, and an
+    // adapter that is no longer bonded needs pairing again.
+    private static string Describe(BluetoothDevice device)
     {
-        socket = null;
         try
         {
-            socket = create() ?? throw new InvalidOperationException("socket was null");
-            socket.Connect();
-            Debug.WriteLine($"BluetoothSerialPort: connected via {label}.");
+            string type = device.Type switch
+            {
+                BluetoothDeviceType.Classic => "classic Bluetooth",
+                BluetoothDeviceType.Le => "Bluetooth LE only, which this connection cannot use",
+                BluetoothDeviceType.Dual => "classic Bluetooth and LE",
+                _ => "type unknown",
+            };
+            string bond = device.BondState == Bond.Bonded ? "paired" : "not paired";
+            return $"{device.Name ?? "no name"}, {type}, {bond}";
+        }
+        catch (Exception exception)
+        {
+            return "details unavailable: " + exception.Message;
+        }
+    }
+
+    // Connect, giving up after the limit (if there is one) by closing the socket, which makes the
+    // blocked connect() throw. The state settles a race between the two: 0 connecting, 1 connected,
+    // 2 timed out.
+    private static bool TryConnect(Func<BluetoothSocket?> create, string label, TimeSpan? limit, List<string> failures, out BluetoothSocket? socket)
+    {
+        socket = null;
+        int state = 0;
+        Stopwatch watch = Stopwatch.StartNew();
+        System.Threading.Timer? timer = null;
+        try
+        {
+            BluetoothSocket attempt = create() ?? throw new InvalidOperationException("socket was null");
+            socket = attempt;
+            if (limit is TimeSpan wait)
+            {
+                timer = new System.Threading.Timer(_ =>
+                {
+                    if (Interlocked.CompareExchange(ref state, 2, 0) == 0)
+                    {
+                        try { attempt.Close(); } catch { /* ignore */ }
+                    }
+                }, null, wait, Timeout.InfiniteTimeSpan);
+            }
+
+            attempt.Connect();
+            if (Interlocked.CompareExchange(ref state, 1, 0) != 0)
+            {
+                throw new TimeoutException("timed out");
+            }
+
+            Debug.WriteLine($"BluetoothSerialPort: connected via {label} in {watch.ElapsedMilliseconds} ms.");
             return true;
         }
         catch (Exception exception)
         {
-            failures.Add($"{label}: {exception.Message}");
-            Debug.WriteLine($"BluetoothSerialPort: {label} failed: {exception}");
+            string reason = Volatile.Read(ref state) == 2
+                ? $"no answer in {limit!.Value.TotalSeconds:0} s"
+                : exception.Message;
+            failures.Add($"{label}: {reason}");
+            Debug.WriteLine($"BluetoothSerialPort: {label} failed after {watch.ElapsedMilliseconds} ms: {reason}");
             try { socket?.Close(); } catch { /* ignore */ }
             try { socket?.Dispose(); } catch { /* ignore */ }
             socket = null;
             return false;
+        }
+        finally
+        {
+            timer?.Dispose();
         }
     }
 
@@ -171,6 +317,12 @@ public class BluetoothSerialPort : IPort
                 consecutiveErrors = 0;
                 if (read > 0)
                 {
+                    if (this.connectedVia != null)
+                    {
+                        SetLastWorked(this.address, this.connectedVia);
+                        this.connectedVia = null;
+                    }
+
                     if (dataReceived != null)
                     {
                         dataReceived(buffer, read);

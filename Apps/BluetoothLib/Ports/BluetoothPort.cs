@@ -70,58 +70,72 @@ namespace PcmHacking
             // bug was diagnosed against a real OBDX Pro VX) don't answer the SDP service search for
             // the SPP UUID with "An invalid argument was supplied", even though the adapter is powered,
             // paired, and reachable - confirmed here by the same adapter connecting fine from a phone.
-            // Mirror BluetoothSerialPort.Android.cs's secure -> insecure -> reflection-channel-1 chain:
-            // try the normal authenticated/encrypted SDP connect first (works for most adapters), then
-            // the same SDP lookup without authentication/encryption (Android's "insecure socket"), then
-            // finally a direct connect on the well-known SPP channel (1), which bypasses SDP entirely.
-            List<string> failures = new();
-
-            if (await TryConnectAsync(
-                client => client.ConnectAsync(_deviceInfo.DeviceAddress, BluetoothService.SerialPort),
-                "secure SDP service search", failures))
+            // The OBDX Pro GT (an ESP32) stops answering the search altogether once the first serial
+            // connection since it powered up has closed, and only a power cycle brings it back (proven
+            // from a phone; pairing again does not help). The search then hangs until the limit below,
+            // while a direct connect to channel 1 works at once.
+            // So, as BluetoothSerialPort.Android.cs does: the normal SDP connect first (works for most
+            // adapters), then the well-known SPP channel (1) directly, which skips the search, then the
+            // search without authentication or encryption (Android's "insecure socket") - and whichever
+            // of them last worked for this adapter goes first.
+            BluetoothAddress address = _deviceInfo.DeviceAddress;
+            List<(string Label, Func<BluetoothClient, Task> Connect)> methods = new()
             {
-                BeginReceiving();
-                return;
-            }
-
-            if (await TryConnectAsync(
-                client =>
+                ("secure SDP service search", client => client.ConnectAsync(address, BluetoothService.SerialPort)),
+                ("direct channel 1", client => Task.Run(() => client.Connect(new BluetoothEndPoint(address, BluetoothService.SerialPort, 1)))),
+                ("insecure SDP service search", client =>
                 {
                     client.Authenticate = false;
                     client.Encrypt = false;
-                    return client.ConnectAsync(_deviceInfo.DeviceAddress, BluetoothService.SerialPort);
-                },
-                "insecure SDP service search", failures))
+                    return client.ConnectAsync(address, BluetoothService.SerialPort);
+                }),
+            };
+
+            string? previous = BluetoothConnectMemory.Get(address.ToString());
+            int index = methods.FindIndex(method => method.Label == previous);
+            if (index > 0)
             {
-                BeginReceiving();
-                return;
+                (string, Func<BluetoothClient, Task>) first = methods[index];
+                methods.RemoveAt(index);
+                methods.Insert(0, first);
             }
 
-            if (await TryConnectAsync(
-                client => Task.Run(() => client.Connect(new BluetoothEndPoint(_deviceInfo.DeviceAddress, BluetoothService.SerialPort, 1))),
-                "direct channel 1", failures))
+            List<string> failures = new();
+            foreach ((string label, Func<BluetoothClient, Task> connect) in methods)
             {
-                BeginReceiving();
-                return;
+                if (await TryConnectAsync(connect, label, failures))
+                {
+                    _connectedVia = label;
+                    BeginReceiving();
+                    return;
+                }
             }
 
             throw new IOException(
                 $"Connecting to Bluetooth device {_deviceInfo.DeviceName} ({_deviceInfo.DeviceAddress}) failed. Tried {string.Join("; ", failures)}.");
         }
 
+        // How this port connected, until the adapter's first reply has it remembered. A method counts
+        // as working once the adapter answers over it, not when the socket opens: channel 1 on an
+        // adapter whose serial port is elsewhere opens onto another service, and remembering that would
+        // skip the search that finds the right one on every later connect.
+        private string? _connectedVia;
+
         /// <summary>
         /// Attempts one connection strategy with its own fresh <see cref="BluetoothClient"/> (a client
-        /// left behind by a failed attempt cannot be reused). Returns true and leaves
-        /// <see cref="_connectedDevice"/> set on success; on failure, disposes it, sets it back to null,
-        /// records a description in <paramref name="failures"/>, and returns false.
+        /// left behind by a failed attempt cannot be reused). Returns true and sets
+        /// <see cref="_connectedDevice"/> on success; on failure, closes the client, records a
+        /// description in <paramref name="failures"/>, and returns false.
         /// </summary>
         private async Task<bool> TryConnectAsync(Func<BluetoothClient, Task> connect, string label, List<string> failures)
         {
-            _connectedDevice = new BluetoothClient();
+            BluetoothClient client = new();
+            Task? connectTask = null;
+            Stopwatch watch = Stopwatch.StartNew();
             try
             {
                 Debug.WriteLine($"Attempting to connect to Bluetooth device {_deviceInfo.DeviceName} at address {_deviceInfo.DeviceAddress} via {label}...");
-                Task connectTask = connect(_connectedDevice);
+                connectTask = connect(client);
                 if (!await connectTask.AwaitWithTimeout(TimeSpan.FromMilliseconds(_connectionFailTimeout)))
                 {
                     // AwaitWithTimeout does not cancel connectTask; it is still running in the
@@ -131,11 +145,13 @@ namespace PcmHacking
                         $"no response within {_connectionFailTimeout} ms. It may be out of range, powered off, or already connected to another host.");
                 }
 
-                if (!_connectedDevice.Connected)
+                if (!client.Connected)
                 {
                     throw new IOException("did not report a connected socket after connecting.");
                 }
 
+                Debug.WriteLine($"Connected to Bluetooth device {_deviceInfo.DeviceName} via {label} in {watch.ElapsedMilliseconds} ms.");
+                _connectedDevice = client;
                 return true;
             }
             catch (Exception ex)
@@ -144,13 +160,19 @@ namespace PcmHacking
                 // generic "Connection attempt failed!" with no indication of why - undiagnosable outside
                 // a debugger. Surface the real reason (e.g. the SocketException Windows actually threw)
                 // in the message every caller already shows.
-                Debug.WriteLine($"Error connecting to Bluetooth device {_deviceInfo.DeviceName} via {label}: {ex}");
+                Debug.WriteLine($"Error connecting to Bluetooth device {_deviceInfo.DeviceName} via {label} after {watch.ElapsedMilliseconds} ms: {ex}");
                 failures.Add($"{label}: {ex.GetType().Name}: {ex.Message}");
 
-                // Leaving a failed, unconnected client behind would make the OpenAsync-already-open guard
-                // wrongly treat a later attempt (or retry) as already connected.
-                _connectedDevice?.Dispose();
-                _connectedDevice = null;
+                // Closing the client gives up an attempt that timed out and is still running, so it
+                // cannot connect later behind the next attempt, which an adapter that takes one serial
+                // link at a time would then refuse. Its eventual exception is observed, so it does not
+                // surface as an unobserved task exception.
+                connectTask?.ContinueWith(
+                    task => _ = task.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                try { client.Dispose(); } catch { /* ignore */ }
                 return false;
             }
         }
@@ -271,6 +293,12 @@ namespace PcmHacking
                         await Task.Delay(50);
                         continue;
                     }
+                    if (bytesRead > 0 && _connectedVia != null)
+                    {
+                        BluetoothConnectMemory.Set(_deviceInfo.DeviceAddress.ToString(), _connectedVia);
+                        _connectedVia = null;
+                    }
+
                     for (int i = 0; i < bytesRead; i++)
                     {
                         _incomingQueue.Enqueue(incomingData[i]);
