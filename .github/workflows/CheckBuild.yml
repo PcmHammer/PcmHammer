@@ -541,8 +541,15 @@ jobs:
 
     # Avalonia is where the front ends are heading, so unlike WPF it also builds on a
     # release tag, carrying the tag version. win-x86 for the same 32-bit J2534 reason as WPF.
+    # The APKs are signed with the project's key, so each build installs over the last one. Without
+    # it each run would sign with a new throwaway debug key, and Android refuses to update an app
+    # signed with a different key. Pull requests from forks are not given secrets, so they still
+    # get a debug key.
     - name: Publish Avalonia Windows + Android
       shell: pwsh
+      env:
+        ANDROID_SIGNING_KEYSTORE: ${{ secrets.ANDROID_SIGNING_KEYSTORE }}
+        ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
       run: |
         New-Item -ItemType Directory -Force -Path Kernels/build | Out-Null
         Copy-Item -Path "TemporaryArtifactStorage/Kernels/*.bin" -Destination "Kernels/build" -Force
@@ -556,9 +563,25 @@ jobs:
           dotnet publish "Apps/UI/Avalonia/$p/$p.csproj" -c Release -r win-x86 @versionArgs
           if ($LASTEXITCODE -ne 0) { throw "$p publish failed." }
         }
-        foreach ($p in 'PCMHammerAvalonia.Android', 'PCMLoggerAvalonia.Android') {
-          dotnet publish "Apps/UI/Avalonia/$p/$p.csproj" -c Release @versionArgs
-          if ($LASTEXITCODE -ne 0) { throw "$p publish failed." }
+        $signArgs = @()
+        $keystore = Join-Path $env:RUNNER_TEMP 'pcmhammer.keystore'
+        if ($env:ANDROID_SIGNING_KEYSTORE -and $env:ANDROID_SIGNING_PASSWORD) {
+          [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:ANDROID_SIGNING_KEYSTORE))
+          # "env:" makes the build read the password from the variable, so it is not on the command line.
+          $signArgs = @('-p:AndroidKeyStore=true', "-p:AndroidSigningKeyStore=$keystore",
+            '-p:AndroidSigningKeyAlias=pcmhammer',
+            '-p:AndroidSigningStorePass=env:ANDROID_SIGNING_PASSWORD',
+            '-p:AndroidSigningKeyPass=env:ANDROID_SIGNING_PASSWORD')
+        } else {
+          Write-Host "::warning::No Android signing key; the APKs are signed with a throwaway debug key and will not install over another build."
+        }
+        try {
+          foreach ($p in 'PCMHammerAvalonia.Android', 'PCMLoggerAvalonia.Android') {
+            dotnet publish "Apps/UI/Avalonia/$p/$p.csproj" -c Release @versionArgs @signArgs
+            if ($LASTEXITCODE -ne 0) { throw "$p publish failed." }
+          }
+        } finally {
+          Remove-Item $keystore -Force -ErrorAction SilentlyContinue
         }
 
     - name: Compute artifact names
