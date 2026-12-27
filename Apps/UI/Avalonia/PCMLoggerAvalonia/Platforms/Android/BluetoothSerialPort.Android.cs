@@ -43,6 +43,22 @@ public class BluetoothSerialPort : IPort
         !OperatingSystem.IsAndroidVersionAtLeast(31)
         || Android.App.Application.Context.CheckSelfPermission(Android.Manifest.Permission.BluetoothConnect) == Android.Content.PM.Permission.Granted;
 
+    /// <summary>Shows Android's own Bluetooth permission prompt and returns whether it was granted.
+    /// MainActivity sets this: only an Activity can ask.</summary>
+    public static Func<Task<bool>>? RequestPermission { get; set; }
+
+    /// <summary>Asks Android for the Bluetooth permission if it is missing, so the device picker can list
+    /// the paired adapters. True when the permission is granted.</summary>
+    public static async Task<bool> EnsurePermissionAsync()
+    {
+        if (HasBluetoothPermission)
+        {
+            return true;
+        }
+
+        return RequestPermission != null && await RequestPermission();
+    }
+
     /// <summary>The paired (bonded) Bluetooth devices, for the mobile device picker.</summary>
     public static IReadOnlyList<(string Name, string Address)> GetPairedDevices()
     {
@@ -83,7 +99,17 @@ public class BluetoothSerialPort : IPort
 
         BluetoothAdapter adapter = GetAdapter()
             ?? throw new InvalidOperationException("No Bluetooth adapter on this device.");
-        adapter.CancelDiscovery();
+
+        // A scan in progress slows a connect down, so stop one if there is one. This app never scans,
+        // and on API 31+ this needs BLUETOOTH_SCAN, so a refusal must not stop the connect.
+        try
+        {
+            adapter.CancelDiscovery();
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"BluetoothSerialPort: CancelDiscovery failed: {exception.Message}");
+        }
 
         BluetoothDevice device = adapter.GetRemoteDevice(this.address)
             ?? throw new InvalidOperationException($"Bluetooth device {this.address} not found.");
@@ -121,8 +147,31 @@ public class BluetoothSerialPort : IPort
         }
 
         throw new System.IO.IOException(
-            $"Could not open a Bluetooth connection to {this.address}. Tried {string.Join("; ", failures)}. "
+            $"Could not open a Bluetooth connection to {this.address} ({Describe(device)}). Tried {string.Join("; ", failures)}. "
             + "Make sure the adapter is powered (plugged into the vehicle, key on) and paired.");
+    }
+
+    // What Android knows about the pairing, for the failure message. A connection here is classic
+    // Bluetooth (SPP), so a device Android has only as Bluetooth LE cannot be reached this way, and an
+    // adapter that is no longer bonded needs pairing again.
+    private static string Describe(BluetoothDevice device)
+    {
+        try
+        {
+            string type = device.Type switch
+            {
+                BluetoothDeviceType.Classic => "classic Bluetooth",
+                BluetoothDeviceType.Le => "Bluetooth LE only, which this connection cannot use",
+                BluetoothDeviceType.Dual => "classic Bluetooth and LE",
+                _ => "type unknown",
+            };
+            string bond = device.BondState == Bond.Bonded ? "paired" : "not paired";
+            return $"{device.Name ?? "no name"}, {type}, {bond}";
+        }
+        catch (Exception exception)
+        {
+            return "details unavailable: " + exception.Message;
+        }
     }
 
     private static bool TryConnect(Func<BluetoothSocket?> create, string label, List<string> failures, out BluetoothSocket? socket)

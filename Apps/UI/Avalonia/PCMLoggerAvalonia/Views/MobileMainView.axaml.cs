@@ -178,6 +178,8 @@ public partial class MobileMainView : UserControl
     {
         if (this.DataContext is not MainWindowViewModel vm) return;
 
+        // Without the permission Android lists no paired adapters, so ask for it first.
+        bool permitted = await vm.EnsureBluetoothPermissionAsync();
         IReadOnlyList<MainWindowViewModel.AndroidDeviceChoice> devices = vm.GetAndroidDevices();
 
         ListBox list = new()
@@ -193,11 +195,11 @@ public partial class MobileMainView : UserControl
                 ? list
                 : new TextBlock
                 {
-                    Text = vm.HasBluetoothPermission
+                    Text = permitted
                         ? "No paired Bluetooth adapters or serial ports were found. "
                             + "Pair your OBD adapter in Android Settings first, then try again."
-                        : "PCM Logger does not have Bluetooth permission yet. Open Android Settings > Apps > "
-                            + "PCM Logger > Permissions > Nearby devices, allow it, then try again.",
+                        : "PCM Logger cannot list your Bluetooth adapters without Android's \"Nearby devices\" "
+                            + "permission, which was not allowed. Choose Select OBD2 Device again to be asked again.",
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 },
             PrimaryButtonText = "Connect",

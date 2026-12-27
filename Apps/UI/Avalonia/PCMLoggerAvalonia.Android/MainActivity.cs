@@ -21,47 +21,123 @@ namespace PCMLoggerAvalonia.Android;
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
 public class MainActivity : AvaloniaMainActivity
 {
+    private const int PermissionRequestCode = 100;
+
+    // The permission request Android is showing, if any. OnRequestPermissionsResult completes it.
+    private TaskCompletionSource<bool>? pendingRequest;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        _ = this.RequestAppPermissionsAsync();
+        PcmHacking.BluetoothSerialPort.RequestPermission = this.RequestBluetoothPermissionAsync;
+        _ = this.RequestPermissionsAsync(StartupPermissions());
     }
 
-    // Closes the loop after RequestPermissions above: if anything asked for didn't come back granted -
-    // declined once, or left in a partial/restricted state some Android versions use (e.g. a sideloaded
-    // app's Nearby devices permission not reaching a fully-allowed state on its own) - re-run the very
-    // same explain-then-request flow used everywhere else in this app. Android only refuses to show its
-    // own permission dialog again once the user has permanently denied it ("Don't ask again"); that one
-    // case cannot be resolved by any in-app API, so only then is the user pointed at this app's Settings
-    // page instead.
+    // Bluetooth needs a runtime permission on API 31+ to list the paired adapters and connect to one:
+    // CONNECT, and SCAN, which Android asks for in the same "Nearby devices" prompt. Below API 31 a
+    // paired adapter needs no runtime permission; location is only for scanning, which this app never does.
+    private static List<string> BluetoothPermissions()
+    {
+        List<string> permissions = new();
+        if (OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            permissions.Add(global::Android.Manifest.Permission.BluetoothConnect);
+            permissions.Add(global::Android.Manifest.Permission.BluetoothScan);
+        }
+
+        return permissions;
+    }
+
+    // At start-up Android asks for each of these in turn, with its own prompts. Notifications (API 33+)
+    // are for the notice the foreground service below shows while a logging session runs in the
+    // background. Declining one only loses that feature: no device list, or no notice.
+    private static List<string> StartupPermissions()
+    {
+        List<string> permissions = BluetoothPermissions();
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            permissions.Add(global::Android.Manifest.Permission.PostNotifications);
+        }
+
+        return permissions;
+    }
+
+    // The device picker calls this when the Bluetooth permission is missing. Once the user has declined
+    // twice, Android stops showing its prompt and refuses at once; only this app's settings page can
+    // allow it then, so offer to open that page.
+    private async Task<bool> RequestBluetoothPermissionAsync()
+    {
+        List<string> permissions = BluetoothPermissions();
+        if (await this.RequestPermissionsAsync(permissions))
+        {
+            return true;
+        }
+
+        if (!permissions.Exists(permission => this.ShouldShowRequestPermissionRationale(permission)))
+        {
+            await this.OfferAppSettingsAsync();
+        }
+
+        return false;
+    }
+
+    // Shows Android's own prompt for those not granted yet. True once all of them are granted.
+    private async Task<bool> RequestPermissionsAsync(List<string> permissions)
+    {
+        // Android shows one request at a time and cancels a second, so wait for one already showing.
+        while (this.pendingRequest != null)
+        {
+            await this.pendingRequest.Task;
+        }
+
+        string[] missing = permissions.FindAll(permission => this.CheckSelfPermission(permission) != Permission.Granted).ToArray();
+        if (missing.Length == 0)
+        {
+            return true;
+        }
+
+        TaskCompletionSource<bool> request = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        this.pendingRequest = request;
+        try
+        {
+            this.RequestPermissions(missing, PermissionRequestCode);
+            await request.Task;
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Debug.WriteLine("RequestPermissions failed: " + exception);
+        }
+        finally
+        {
+            if (this.pendingRequest == request)
+            {
+                this.pendingRequest = null;
+            }
+        }
+
+        return permissions.TrueForAll(permission => this.CheckSelfPermission(permission) == Permission.Granted);
+    }
+
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
 
-        if (Array.TrueForAll(grantResults, result => result == Permission.Granted))
+        if (requestCode == PermissionRequestCode)
         {
-            return;
-        }
-
-        bool canAskAgain = Array.Exists(permissions, permission => this.ShouldShowRequestPermissionRationale(permission));
-        if (canAskAgain)
-        {
-            _ = requestCode == 101 ? this.RequestNotificationPermissionAsync() : this.RequestBluetoothPermissionsAsync();
-        }
-        else
-        {
-            string label = requestCode == 101 ? "Notification" : "Bluetooth";
-            _ = this.OfferAppSettingsAsync(label);
+            TaskCompletionSource<bool>? request = this.pendingRequest;
+            this.pendingRequest = null;
+            request?.TrySetResult(true);
         }
     }
 
-    private async Task OfferAppSettingsAsync(string permissionLabel)
+    private async Task OfferAppSettingsAsync()
     {
         bool openSettings = await AlertPopup.AskYesNoAsync(
-            $"{permissionLabel} permission was permanently denied, so Android will not show its own " +
-            "request dialog again - only this app's settings can grant it now.\r\n\r\n" +
-            "Open Android settings for PCM Logger now?",
-            $"{permissionLabel} permission needed");
+            "PCM Logger needs Android's \"Nearby devices\" permission to list and connect to your " +
+            "Bluetooth interface. It was declined before, so Android will not ask again: it can only be " +
+            "allowed on PCM Logger's settings page, under Permissions.\r\n\r\n" +
+            "Open that page now?",
+            "Bluetooth permission");
         if (!openSettings)
         {
             return;
@@ -110,95 +186,6 @@ public class MainActivity : AvaloniaMainActivity
         catch (Exception exception)
         {
             System.Diagnostics.Debug.WriteLine("SetHold failed: " + exception);
-        }
-    }
-
-    // Explains, then requests, each permission PCM Logger needs: Bluetooth to reach the OBD2 interface,
-    // then (API 33+) notifications for the progress notice the foreground service above shows while a
-    // logging session keeps running in the background. Each is skippable - declining just means that
-    // one feature degrades (no device list, or no progress notice) rather than the whole app being
-    // blocked.
-    private async Task RequestAppPermissionsAsync()
-    {
-        await this.RequestBluetoothPermissionsAsync();
-        await this.RequestNotificationPermissionAsync();
-    }
-
-    // Bluetooth needs runtime permission: SCAN/CONNECT on API 31+, otherwise location (required to
-    // enumerate Bluetooth devices on older Android). Prompting here is enough; the picker works once
-    // granted.
-    private async Task RequestBluetoothPermissionsAsync()
-    {
-        List<string> permissions = new();
-        if (OperatingSystem.IsAndroidVersionAtLeast(31))
-        {
-            permissions.Add(global::Android.Manifest.Permission.BluetoothConnect);
-            permissions.Add(global::Android.Manifest.Permission.BluetoothScan);
-        }
-        else
-        {
-            permissions.Add(global::Android.Manifest.Permission.AccessFineLocation);
-        }
-
-        // Already granted - e.g. a prior launch, or the user accepted last time - so there is nothing
-        // to ask about. Without this check the explanatory dialog below re-appeared on every launch.
-        if (permissions.TrueForAll(permission => this.CheckSelfPermission(permission) == Permission.Granted))
-        {
-            return;
-        }
-
-        bool proceed = await AlertPopup.AskYesNoAsync(
-            "PCM Logger talks to your OBD2 interface over Bluetooth. Android calls this \"Nearby devices\" " +
-            "access. It is used only to list and connect to your paired interface.\r\n\r\n" +
-            "Continue to the permission request?",
-            "Bluetooth permission");
-        if (!proceed)
-        {
-            return;
-        }
-
-        try
-        {
-            this.RequestPermissions(permissions.ToArray(), 100);
-        }
-        catch (Exception exception)
-        {
-            System.Diagnostics.Debug.WriteLine("RequestBluetoothPermissions failed: " + exception);
-        }
-    }
-
-    // Notifications are API 33+; below that, the foreground service's notification shows with no prompt.
-    private async Task RequestNotificationPermissionAsync()
-    {
-        if (!OperatingSystem.IsAndroidVersionAtLeast(33))
-        {
-            return;
-        }
-
-        // Already granted - skip the dialog so it does not re-appear on every launch.
-        if (this.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) == Permission.Granted)
-        {
-            return;
-        }
-
-        bool proceed = await AlertPopup.AskYesNoAsync(
-            "A logging session keeps running in a background service so it can continue even if the " +
-            "screen turns off or the app is backgrounded. Android requires a notification while that " +
-            "service runs, and this one shows progress.\r\n\r\n" +
-            "Continue to the permission request?",
-            "Notification permission");
-        if (!proceed)
-        {
-            return;
-        }
-
-        try
-        {
-            this.RequestPermissions(new[] { global::Android.Manifest.Permission.PostNotifications }, 101);
-        }
-        catch (Exception exception)
-        {
-            System.Diagnostics.Debug.WriteLine("RequestNotificationPermission failed: " + exception);
         }
     }
 }
