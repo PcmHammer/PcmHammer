@@ -207,7 +207,7 @@ public partial class DeviceSelectDialog : Window
         try
         {
             // Bound the scan: a defunct or busy port can make the open / probe sequence hang.
-            Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(portName, _logger);
+            Task<Device?> detectTask = DesktopBluetoothPorts.AutoDetectSerialDevice(portName, _logger);
             if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
             {
                 DisposeWhenFinished(detectTask);
@@ -308,7 +308,7 @@ public partial class DeviceSelectDialog : Window
             {
                 if (autoDetect)
                 {
-                    Task<Device?> detectTask = DeviceFactory.AutoDetectSerialDevice(portName!, _logger);
+                    Task<Device?> detectTask = DesktopBluetoothPorts.AutoDetectSerialDevice(portName!, _logger);
                     if (!await detectTask.AwaitWithTimeout(TimeSpan.FromSeconds(30)))
                     {
                         DisposeWhenFinished(detectTask);
@@ -326,7 +326,7 @@ public partial class DeviceSelectDialog : Window
                 }
                 else
                 {
-                    device = DeviceFactory.CreateSerialDevice(portName, type, _logger);
+                    device = await DesktopBluetoothPorts.CreateSerialDevice(portName, type, _logger);
                 }
             }
             else
