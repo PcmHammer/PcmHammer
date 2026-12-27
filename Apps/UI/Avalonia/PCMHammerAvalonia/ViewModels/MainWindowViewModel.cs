@@ -870,8 +870,13 @@ public partial class MainWindowViewModel : ObservableObject
             _settingsService.SaveSettings();
         }
 
-        // As in WinForms, the device chosen last time is used again at every start.
-        // "None" was chosen on purpose: stay disconnected, with no attempt and no "select another device".
+        ReconnectSavedDeviceAtStart();
+    }
+
+    // As in WinForms, the device chosen last time is used again at every start.
+    // "None" was chosen on purpose: stay disconnected, with no attempt and no "select another device".
+    private void ReconnectSavedDeviceAtStart()
+    {
         if (!string.IsNullOrEmpty(_settingsService.Settings.SavedDeviceType)
             && _settingsService.Settings.SavedDeviceType != DeviceConfiguration.Constants.DeviceCategoryNone)
             _ = TrySilentDeviceConnectionAsync();
@@ -909,7 +914,8 @@ public partial class MainWindowViewModel : ObservableObject
     /// <summary>
     /// Parameterless constructor used by the Avalonia XAML Designer and by the mobile (single-view)
     /// host, which has no owning Window. It wires the logger and services the same way as the desktop
-    /// constructor (so Results/Debug output flows), minus the Window-dependent startup.
+    /// constructor (so Results/Debug output flows), minus the Window-dependent startup. The phone
+    /// reconnects the saved device as the desktop does; the designer must not touch hardware.
     /// </summary>
     public MainWindowViewModel()
     {
@@ -922,6 +928,11 @@ public partial class MainWindowViewModel : ObservableObject
             ProgressPercent = percent * 100;
         };
         AddInitialLogMessages();
+
+        if (!Avalonia.Controls.Design.IsDesignMode)
+        {
+            ReconnectSavedDeviceAtStart();
+        }
     }
 
     // The saved settings, for the window to put itself back where it was and to remember where it is.
