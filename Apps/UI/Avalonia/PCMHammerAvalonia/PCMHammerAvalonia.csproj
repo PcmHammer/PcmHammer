@@ -21,9 +21,11 @@
 	</ItemGroup>
 
 	<!-- Shared custom title-bar window (ChromeWindow), used by both PcmHammer and PcmLogger so the two
-	     apps share one house style. Lives in Apps/UI/Avalonia/Shared and is linked into each app. -->
+			 apps share one house style. Lives in Apps/UI/Avalonia/Shared and is linked into each app. -->
 	<ItemGroup>
 		<Compile Include="..\Shared\ChromeWindow.cs" Link="Chrome\ChromeWindow.cs" />
+		<!-- Desktop-only (compiles out on Android via #if !ANDROID); see the file for why. -->
+		<Compile Include="..\Shared\DesktopBluetoothPorts.cs" Link="Bluetooth\DesktopBluetoothPorts.cs" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -75,8 +77,10 @@
 	<ItemGroup Condition="'$(TargetPlatformIdentifier)' != 'android'">
 		<ProjectReference Include="..\..\..\J2534DotNet\J2534DotNet\J2534DotNet.csproj" />
 		<ProjectReference Include="..\..\..\PcmLibraryWindowsApi\PcmLibraryWindowsApi.csproj" />
-		<!-- InTheHand.Net.Bluetooth (via PcmLibraryWindowsApi) pulls in Tmds.DBus 0.20.0, which has a
-		     known vulnerability (NU1903); pin the fixed version, as BluetoothLib does. -->
+		<!-- Native paired-Bluetooth-device support (DesktopBluetoothPorts); see that file for why. -->
+		<ProjectReference Include="..\..\..\BluetoothLib\BluetoothLib.csproj" />
+		<!-- InTheHand.Net.Bluetooth (via PcmLibraryWindowsApi and BluetoothLib) pulls in Tmds.DBus 0.20.0,
+				 which has a known vulnerability (NU1903); pin the fixed version, as BluetoothLib does. -->
 		<PackageReference Include="Tmds.DBus" />
 	</ItemGroup>
 

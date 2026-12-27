@@ -2,6 +2,13 @@
 
   <PropertyGroup>
     <TargetFrameworks>net10.0;net10.0-windows10.0.26100.0</TargetFrameworks>
+    <!-- net10.0-windows10.0.26100.0 needs the Windows SDK targeting pack, which the Linux CI runner
+         publishing the Avalonia Linux heads (PCMHammerAvalonia.Linux, PCMLoggerAvalonia.Desktop,
+         both of which now reference this project - see DesktopBluetoothPorts.cs) does not have,
+         failing with NETSDK1100. There is no TFM-specific source in this project - both targets
+         compile the exact same code - so just drop the Windows-only TFM on a non-Windows host
+         instead of requiring EnableWindowsTargeting to fake-build it. -->
+    <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('Windows'))">net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>PcmHacking</RootNamespace>

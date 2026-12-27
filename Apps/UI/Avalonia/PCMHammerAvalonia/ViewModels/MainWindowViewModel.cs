@@ -148,14 +148,23 @@ public partial class MainWindowViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RecoveryWriteCommand))]
     public partial bool IsOperationRunning { get; set; }
 
-    // Keep the screen on for the length of an operation; Android sleeping mid-transfer drops the adapter.
+    // Keeps the device awake for the length of an operation: PcmLibrary's AwayMode holds off sleep on
+    // Windows and Linux, and on Android the activity's AwayMode.PlatformHold keeps the screen on and runs a
+    // foreground service, so a backgrounded app is not suspended part-way through a write.
+    private AwayMode? _awayMode;
+
     // As WinForms' EnableUserInput (MainForm.cs:1270): returning to the interactive state resets the
     // status bar, so a stage that aborts part-way does not leave its text stuck there.
     partial void OnIsOperationRunningChanged(bool value)
     {
-        Services.KeepAwake.Set(value);
-        if (!value)
+        if (value)
         {
+            _awayMode ??= new AwayMode(_logger);
+        }
+        else
+        {
+            _awayMode?.Dispose();
+            _awayMode = null;
             _logger.StatusUpdateReset();
         }
     }
@@ -1744,7 +1753,11 @@ public partial class MainWindowViewModel : ObservableObject
 
         if (saved.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategorySerial)
         {
+#if !ANDROID
+            device = await DesktopBluetoothPorts.CreateSerialDevice(saved.SavedSerialPort, saved.SavedSerialDevice, _logger);
+#else
             device = DeviceFactory.CreateSerialDevice(saved.SavedSerialPort, saved.SavedSerialDevice, _logger);
+#endif
         }
 #if !LINUX_CLI && !ANDROID
         else if (saved.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategoryJ2534)

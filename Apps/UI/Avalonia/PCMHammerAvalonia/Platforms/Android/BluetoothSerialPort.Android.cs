@@ -147,12 +147,20 @@ public class BluetoothSerialPort : IPort
 
     private async Task Receiver(CancellationToken token, Action<byte[], int>? dataReceived)
     {
+        // A single read failure used to end this loop for good, leaving the socket open but silently
+        // dead - every later operation just timed out with nothing in the log to explain why. One
+        // failed read is usually transient; only a run of them means the link is really gone. Mirrors
+        // the same fix applied to BluetoothLib.BluetoothPort.ReceiverTask.
+        const int maxConsecutiveErrors = 10;
+        int consecutiveErrors = 0;
+
         byte[] buffer = new byte[256];
         while (!token.IsCancellationRequested && this.input != null)
         {
             try
             {
                 int read = await this.input.ReadAsync(buffer, 0, buffer.Length, token);
+                consecutiveErrors = 0;
                 if (read > 0)
                 {
                     if (dataReceived != null)
@@ -170,8 +178,16 @@ public class BluetoothSerialPort : IPort
             }
             catch (Exception exception) when (!token.IsCancellationRequested)
             {
-                Debug.WriteLine("BluetoothSerialPort.Receiver: " + exception);
-                break;
+                consecutiveErrors++;
+                Debug.WriteLine($"BluetoothSerialPort.Receiver ({consecutiveErrors}/{maxConsecutiveErrors}): {exception}");
+
+                if (consecutiveErrors >= maxConsecutiveErrors)
+                {
+                    Debug.WriteLine("BluetoothSerialPort.Receiver: giving up after too many consecutive read failures.");
+                    break;
+                }
+
+                await Task.Delay(50, CancellationToken.None);
             }
             catch
             {

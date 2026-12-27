@@ -18,6 +18,12 @@ namespace PCMLoggerAvalonia.Views;
 
 public partial class MainView : UserControl
 {
+    /// <summary>
+    /// The live view, so the (Window-less) Android activity can reach a TopLevel to host overlay
+    /// dialogs (e.g. permission explanations). Null on desktop, where a Window owns dialogs.
+    /// </summary>
+    public static MainView? Current { get; private set; }
+
     // Gauge drag-to-reposition state.
     private GaugeTile? _dragTile;
     private DashboardPanel? _dragPanel;
@@ -39,6 +45,7 @@ public partial class MainView : UserControl
     public MainView()
     {
         InitializeComponent();
+        Current = this;
 
         // Re-evaluate the responsive layout when the view is resized or the view model changes.
         this.SizeChanged += (_, _) => this.UpdateResponsiveLayout();
@@ -426,8 +433,11 @@ public partial class MainView : UserControl
                 ? list
                 : new TextBlock
                 {
-                    Text = "No paired Bluetooth adapters or serial ports were found. "
-                        + "Pair your OBD adapter in Android Settings first, then try again.",
+                    Text = vm.HasBluetoothPermission
+                        ? "No paired Bluetooth adapters or serial ports were found. "
+                            + "Pair your OBD adapter in Android Settings first, then try again."
+                        : "PCM Logger does not have Bluetooth permission yet. Open Android Settings > Apps > "
+                            + "PCM Logger > Permissions > Nearby devices, allow it, then try again.",
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 },
             PrimaryButtonText = "Connect",
