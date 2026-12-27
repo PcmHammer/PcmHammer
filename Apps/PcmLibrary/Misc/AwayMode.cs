@@ -17,23 +17,48 @@ namespace PcmHacking
     /// </summary>
     public class AwayMode : IDisposable
     {
-        [FlagsAttribute]
-        public enum EXECUTION_STATE : uint
+        // Windows power requests. Unlike SetThreadExecutionState, which this class used before, a request
+        // belongs to its handle rather than to the calling thread, so an AwayMode can be disposed on another
+        // thread than the one that created it, as happens when a read or write awaits on the thread pool.
+        // With SetThreadExecutionState the creating thread kept the computer awake until the app exited.
+        private enum POWER_REQUEST_TYPE
         {
-            ES_SYSTEM_REQUIRED = 0x00000001,
-            ES_DISPLAY_REQUIRED = 0x00000002,
-            // Legacy flag, should not be used.
-            // ES_USER_PRESENT   = 0x00000004,
-            ES_AWAYMODE_REQUIRED = 0x00000040,
-            ES_CONTINUOUS = 0x80000000,
+            PowerRequestDisplayRequired = 0,
+            PowerRequestSystemRequired = 1,
+            PowerRequestAwayModeRequired = 2,
         }
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        private static extern EXECUTION_STATE SetThreadExecutionState(EXECUTION_STATE esFlags);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct REASON_CONTEXT
+        {
+            public uint Version;
+            public uint Flags;
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string SimpleReasonString;
+        }
 
-        private EXECUTION_STATE previousState;
+        private const uint POWER_REQUEST_CONTEXT_VERSION = 0;
+        private const uint POWER_REQUEST_CONTEXT_SIMPLE_STRING = 0x1;
+        private static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
 
-        // SetThreadExecutionState is kernel32, so calling it anywhere but Windows would throw.
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr PowerCreateRequest(ref REASON_CONTEXT context);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool PowerSetRequest(IntPtr powerRequest, POWER_REQUEST_TYPE requestType);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool PowerClearRequest(IntPtr powerRequest, POWER_REQUEST_TYPE requestType);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        private IntPtr powerRequest = IntPtr.Zero;
+
+        // The power request functions are kernel32, so calling them anywhere but Windows would throw.
         private static readonly bool IsWindows =
             RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
@@ -67,11 +92,7 @@ namespace PcmHacking
 
             if (IsWindows)
             {
-                this.previousState = SetThreadExecutionState(
-                    EXECUTION_STATE.ES_CONTINUOUS
-                    | EXECUTION_STATE.ES_DISPLAY_REQUIRED
-                    | EXECUTION_STATE.ES_SYSTEM_REQUIRED
-                    | EXECUTION_STATE.ES_AWAYMODE_REQUIRED);
+                this.StartPowerRequest();
             }
             else if (IsLinux)
             {
@@ -85,6 +106,51 @@ namespace PcmHacking
                     this.CallPlatformHold(true);
                 }
             }
+        }
+
+        // The same requests SetThreadExecutionState made before: the system and the display stay on, and
+        // where the computer supports away mode, sleeping enters it instead.
+        private void StartPowerRequest()
+        {
+            REASON_CONTEXT reason = new REASON_CONTEXT
+            {
+                Version = POWER_REQUEST_CONTEXT_VERSION,
+                Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+                SimpleReasonString = "Talking to the vehicle",
+            };
+
+            IntPtr handle = PowerCreateRequest(ref reason);
+            if (handle == IntPtr.Zero || handle == INVALID_HANDLE_VALUE)
+            {
+                this.Warn("PowerCreateRequest failed, error " + Marshal.GetLastWin32Error());
+                return;
+            }
+
+            this.powerRequest = handle;
+            if (!PowerSetRequest(handle, POWER_REQUEST_TYPE.PowerRequestSystemRequired))
+            {
+                this.Warn("PowerSetRequest failed, error " + Marshal.GetLastWin32Error());
+            }
+
+            // Not essential; a computer without away mode can refuse it.
+            PowerSetRequest(handle, POWER_REQUEST_TYPE.PowerRequestDisplayRequired);
+            PowerSetRequest(handle, POWER_REQUEST_TYPE.PowerRequestAwayModeRequired);
+        }
+
+        // Safe from the finalizer: only the handle is touched.
+        private void EndPowerRequest()
+        {
+            IntPtr handle = this.powerRequest;
+            this.powerRequest = IntPtr.Zero;
+            if (handle == IntPtr.Zero)
+            {
+                return;
+            }
+
+            PowerClearRequest(handle, POWER_REQUEST_TYPE.PowerRequestSystemRequired);
+            PowerClearRequest(handle, POWER_REQUEST_TYPE.PowerRequestDisplayRequired);
+            PowerClearRequest(handle, POWER_REQUEST_TYPE.PowerRequestAwayModeRequired);
+            CloseHandle(handle);
         }
 
         // systemd holds the lock for as long as the command it runs. "cat" runs until its input closes,
@@ -114,7 +180,7 @@ namespace PcmHacking
             }
             catch (Win32Exception exception)
             {
-                this.Warn(exception.Message);
+                this.Warn("systemd-inhibit: " + exception.Message);
             }
         }
 
@@ -125,7 +191,7 @@ namespace PcmHacking
             process.WaitForExit();
             if (!this.released && process.ExitCode != 0)
             {
-                this.Warn(error.Trim());
+                this.Warn("systemd-inhibit: " + error.Trim());
             }
 
             process.Dispose();
@@ -135,7 +201,7 @@ namespace PcmHacking
         {
             this.logger?.AddUserMessage(
                 "Unable to stop this computer sleeping. Turn off sleep before a long read or write.");
-            this.logger?.AddDebugMessage("systemd-inhibit: " + detail);
+            this.logger?.AddDebugMessage("AwayMode: " + detail);
         }
 
         // A failure to keep something awake must never stop a read or a write.
@@ -187,7 +253,7 @@ namespace PcmHacking
 
                 if (IsWindows)
                 {
-                    SetThreadExecutionState(this.previousState);
+                    this.EndPowerRequest();
                 }
 
                 disposedValue = true;
