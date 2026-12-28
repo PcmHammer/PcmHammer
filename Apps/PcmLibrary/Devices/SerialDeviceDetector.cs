@@ -56,11 +56,65 @@ namespace PcmHacking
         }
 
         /// <summary>
+        /// The longest the probes of one port may take. When nothing on the port answers, the probes
+        /// take about 16 s: the AVT reset, every text probe, then the USB-CAN loopback.
+        /// </summary>
+        public static readonly TimeSpan DetectTimeLimit = TimeSpan.FromSeconds(30);
+
+        /// <summary>
         /// Identify the device on an open port by probing it; null if nothing was identified. The
         /// caller MUST dispose the port on a null result, or the next attempt on it fails with
         /// UnauthorizedAccessException. portName only serves to recognise the mock port.
         /// </summary>
-        public static async Task<Device?> Detect(IPort port, string? portName, ILogger logger)
+        public static Task<Device?> Detect(IPort port, string? portName, ILogger logger)
+        {
+            return Detect(port, portName, logger, DetectTimeLimit);
+        }
+
+        /// <summary>
+        /// As <see cref="Detect(IPort, string, ILogger)"/>, giving up on the port after
+        /// <paramref name="timeLimit"/>.
+        /// </summary>
+        /// <remarks>
+        /// A call into the serial driver can fail to return. On 2026-12-29, detection on a USB serial
+        /// port whose device answered none of the probes took 100 s to get through the text probes,
+        /// then never finished, and the process could not be stopped until the driver let it go. The
+        /// probes call the port synchronously and sleep between steps, so they run off the caller's
+        /// thread: a call that never returns holds only that thread. Once the limit passes the probe
+        /// is abandoned and the caller disposes the port, as for a port with nothing on it.
+        /// </remarks>
+        public static async Task<Device?> Detect(IPort port, string? portName, ILogger logger, TimeSpan timeLimit)
+        {
+            Task<Device?> probe = Task.Run(() => DetectOnPort(port, portName, logger));
+            if (await Task.WhenAny(probe, Task.Delay(timeLimit)) == probe)
+            {
+                return await probe;
+            }
+
+            logger.AddUserMessage(
+                $"The device on {portName} did not finish answering the detection probes within " +
+                $"{timeLimit.TotalSeconds:0} seconds. It may be unpowered or stuck: unplug it, plug it back in, " +
+                "and try again.");
+
+            // A device the abandoned probe builds later shares the port the caller disposes, and an
+            // exception it throws once the port is gone must not go unobserved.
+            _ = probe.ContinueWith(
+                abandoned =>
+                {
+                    if (abandoned.Status == TaskStatus.RanToCompletion)
+                    {
+                        abandoned.Result?.Dispose();
+                    }
+                    else
+                    {
+                        _ = abandoned.Exception;
+                    }
+                },
+                TaskScheduler.Default);
+            return null;
+        }
+
+        private static async Task<Device?> DetectOnPort(IPort port, string? portName, ILogger logger)
         {
             if (string.Equals(MockPort.PortName, portName))
             {
