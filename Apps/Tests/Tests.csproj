@@ -102,6 +102,7 @@
     <Compile Include="TestScenarios.cs" />
     <Compile Include="ReplyMatchingTests.cs" />
     <Compile Include="ScanToolTests.cs" />
+    <Compile Include="SerialDetectTimeLimitTests.cs" />
     <Compile Include="SlaveLibraryArchiveTests.cs" />
     <Compile Include="MathTests.cs" />
     <Compile Include="PackageFormatTests.cs" />
