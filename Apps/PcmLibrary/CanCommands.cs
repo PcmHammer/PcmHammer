@@ -7,11 +7,10 @@ using System.Threading.Tasks;
 namespace PcmHacking
 {
     /// <summary>
-    /// GMLAN/CAN command set for GM CAN PCMs. Messages are built and parsed by <see cref="Gmlan"/>.
-    /// Every exchange runs through <see cref="Query{T}"/>, which clears the device queue before each
-    /// send and loops on the parser's result: Success ends the exchange, Error aborts, anything else
-    /// keeps reading. Response-pending (7F .. 78) keepalives are handled once, generically, in
-    /// <see cref="Device.ReceiveMessage"/>, so no parser here needs to special-case them.
+    /// GMLAN/CAN command set for GM CAN PCMs. Messages are built and parsed by <see cref="GMLAN"/>.
+    /// Every exchange runs through <see cref="Protocol.Request{T}"/>: the exchange check decides from <see cref="GMLAN.Commands"/> which message is the reply or a
+    /// refusal, and the parser decodes it. Response-pending (7F .. 78) replies are waited through
+    /// there, so no parser here needs to special-case them.
     /// </summary>
     public class CanCommands : IPcmCommands
     {
@@ -27,8 +26,8 @@ namespace PcmHacking
         /// <summary>Seed and key length, in bytes, for PCMs with 40-bit external security.</summary>
         private const int SeedKeyLength40 = 5;
 
-        private readonly Device device;
-        private readonly Gmlan gmlan;
+        private readonly Protocol protocol;
+        private readonly GMLAN gmlan;
         private readonly ILogger logger;
 
         // A user-supplied unlock key (0x0000-0xFFFF), or -1 when none is set. Used instead of the
@@ -40,10 +39,10 @@ namespace PcmHacking
         private readonly SecurityKeyProvider? securityKeyProvider;
         private readonly SecurityKeyStore keyStore = SecurityKeyStore.Default();
 
-        public CanCommands(Device device, ILogger logger, int userDefinedKey = -1, SecurityKeyProvider? securityKeyProvider = null)
+        public CanCommands(Protocol protocol, ILogger logger, int userDefinedKey = -1, SecurityKeyProvider? securityKeyProvider = null)
         {
-            this.device = device;
-            this.gmlan = new Gmlan();
+            this.protocol = protocol;
+            this.gmlan = protocol.GMLAN;
             this.logger = logger;
             this.userDefinedKey = userDefinedKey;
             this.securityKeyProvider = securityKeyProvider;
@@ -66,14 +65,14 @@ namespace PcmHacking
         private static readonly Func<Message, Predicate<Message>> AcceptMode3D = _ => (m =>
         {
             byte[] bytes = m?.GetBytes() ?? Array.Empty<byte>();
-            return bytes.Length > 0 && (bytes[0] == Gmlan.Mode3DResponse || bytes[0] == Gmlan.NegativeResponse);
+            return bytes.Length > 0 && (bytes[0] == GMLAN.Mode3DResponse || bytes[0] == GMLAN.NegativeResponse);
         });
 
         // Flash-write replies are the 0x76 ack or 0x7F only.
         private static readonly Func<Message, Predicate<Message>> AcceptWriteAck = _ => (m =>
         {
             byte[] bytes = m?.GetBytes() ?? Array.Empty<byte>();
-            return bytes.Length > 0 && (bytes[0] == Gmlan.NonExecChunkAck || bytes[0] == Gmlan.NegativeResponse);
+            return bytes.Length > 0 && (bytes[0] == GMLAN.NonExecChunkAck || bytes[0] == GMLAN.NegativeResponse);
         });
 
         // ---- Unlock (security access 0x27) --------------------------------------------------------
@@ -86,7 +85,7 @@ namespace PcmHacking
         /// </summary>
         public async Task<bool> Unlock(OSIDInfo pcmInfo, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadProperty);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
 
             for (int seedAttempt = 1; seedAttempt <= 2; seedAttempt++)
             {
@@ -145,12 +144,11 @@ namespace PcmHacking
 
             this.logger.AddDebugMessage(string.Format("seed=0x{0:X4} key=0x{1:X4}", seed, key));
 
-            Query<bool> unlock = this.MakeQuery(
-                () => this.gmlan.CreateUnlockRequest(key),
+            Response<bool> result = await this.RequestFromAny(
+                this.gmlan.CreateUnlockRequest(key),
                 this.gmlan.ParseUnlockResponse,
                 cancellationToken,
                 maxTimeouts: 5);
-            Response<bool> result = await unlock.Execute();
             if (result.Status == ResponseStatus.Success && result.Value)
             {
                 return true;
@@ -216,12 +214,11 @@ namespace PcmHacking
 
             this.logger.AddDebugMessage("seed=" + seedHex + " key=" + key.ToHex(string.Empty));
 
-            Query<bool> unlock = this.MakeQuery(
-                () => this.gmlan.CreateUnlockRequest40(key),
+            Response<bool> result = await this.RequestFromAny(
+                this.gmlan.CreateUnlockRequest40(key),
                 this.gmlan.ParseUnlockResponse,
                 cancellationToken,
                 maxTimeouts: 5);
-            Response<bool> result = await unlock.Execute();
             if (result.Status == ResponseStatus.Success && result.Value)
             {
                 string? saveError = this.keyStore.Save(pcmInfo.HardwareType, seedBytes, key);
@@ -285,19 +282,18 @@ namespace PcmHacking
         /// </summary>
         private async Task<Response<T>> SeedQuery<T>(Func<Message, Response<T>> parser, T refusedValue, CancellationToken cancellationToken)
         {
-            Query<T> query = new Query<T>(
-                this.device,
-                () => this.gmlan.CreateSeedRequest(),
+            return await this.protocol.Request(
+                this.gmlan.CreateSeedRequest(),
                 (message) =>
                 {
                     byte[] bytes = message?.GetBytes() ?? Array.Empty<byte>();
-                    if (bytes.Length >= 3 && bytes[0] == Gmlan.NegativeResponse && bytes[2] == Gmlan.NrcSecurityDelay)
+                    if (bytes.Length >= 3 && bytes[0] == GMLAN.NegativeResponse && bytes[2] == GMLAN.NrcSecurityDelay)
                         return Response.Create(ResponseStatus.Refused, refusedValue);
                     return parser(message!);
                 },
-                this.logger, cancellationToken, notifier: null, acceptInbound: AcceptAll);
-            query.MaxTimeouts = 5;
-            return await query.Execute();
+                cancellationToken,
+                maxTimeouts: 5,
+                accept: AcceptAll);
         }
 
         // ---- Brute-force security access (ISecurityAccess) ----------------------------------------
@@ -307,54 +303,55 @@ namespace PcmHacking
         /// <summary>Request a single security-access seed.</summary>
         public async Task<BruteForceSeedResult> RequestSeedForBruteForce(CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.Detect);
-            Query<BruteForceSeedResult> query = new Query<BruteForceSeedResult>(
-                this.device,
-                () => this.gmlan.CreateSeedRequest(),
+            await this.protocol.SetTimeout(TimeoutScenario.Detect);
+            Response<BruteForceSeedResult> result = await this.protocol.Request(
+                this.gmlan.CreateSeedRequest(),
                 (message) =>
                 {
                     byte[] bytes = message?.GetBytes() ?? Array.Empty<byte>();
                     // Lockout (7F 27 37): Locked, without consuming a key attempt.
-                    if (bytes.Length >= 3 && bytes[0] == Gmlan.NegativeResponse && bytes[2] == Gmlan.NrcSecurityDelay)
+                    if (bytes.Length >= 3 && bytes[0] == GMLAN.NegativeResponse && bytes[2] == GMLAN.NrcSecurityDelay)
                         return Response.Create(ResponseStatus.Success, BruteForceSeedResult.Locked());
                     // Seed: 67 01 hi lo.
-                    if (bytes.Length >= 4 && bytes[0] == Gmlan.SecurityAccessResponse && bytes[1] == 0x01)
+                    if (bytes.Length >= 4 && bytes[0] == GMLAN.SecurityAccessResponse && bytes[1] == 0x01)
                         return Response.Create(ResponseStatus.Success, BruteForceSeedResult.Ok((ushort)((bytes[2] << 8) | bytes[3])));
                     return Response.Create(ResponseStatus.UnexpectedResponse, default(BruteForceSeedResult));
                 },
-                this.logger, cancellationToken, notifier: null, acceptInbound: AcceptResponses);
-            query.MaxTimeouts = 2;
-            Response<BruteForceSeedResult> result = await query.Execute();
+                cancellationToken,
+                maxTimeouts: 2,
+                accept: AcceptResponses);
             return result.Status == ResponseStatus.Success ? result.Value : BruteForceSeedResult.Failure();
         }
 
-        /// <summary>Tester-present (0x3E) to keep the session alive. Best effort; any reply is left
-        /// for the next query's queue clear.</summary>
-        public async Task SendKeepAlive(CancellationToken cancellationToken)
+        /// <summary>
+        /// Keep the session alive with tester present (3E), or stop. The protocol core sends it
+        /// before a request whenever one is due; the module's reply is dropped by that request's
+        /// exchange check.
+        /// </summary>
+        public void KeepSessionAlive(bool on)
         {
-            try
+            if (on)
             {
-                await this.device.SendMessage(this.gmlan.CreateTesterPresentRequest());
+                this.protocol.StartKeepAlive();
             }
-            catch
+            else
             {
-                // A missed keep-alive is not fatal.
+                this.protocol.StopKeepAlive();
             }
         }
 
         /// <summary>Send a single candidate key and classify the PCM's response.</summary>
         public async Task<SecurityUnlockResult> SendKeyForBruteForce(UInt16 key, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.Detect);
-            Query<SecurityUnlockResult> query = new Query<SecurityUnlockResult>(
-                this.device,
-                () => this.gmlan.CreateUnlockRequest(key),
+            await this.protocol.SetTimeout(TimeoutScenario.Detect);
+            Response<SecurityUnlockResult> result = await this.protocol.Request(
+                this.gmlan.CreateUnlockRequest(key),
                 (message) =>
                 {
                     byte[] bytes = message?.GetBytes() ?? Array.Empty<byte>();
-                    if (bytes.Length >= 2 && bytes[0] == Gmlan.SecurityAccessResponse && bytes[1] == 0x02)
+                    if (bytes.Length >= 2 && bytes[0] == GMLAN.SecurityAccessResponse && bytes[1] == 0x02)
                         return Response.Create(ResponseStatus.Success, SecurityUnlockResult.Unlocked);
-                    if (bytes.Length >= 3 && bytes[0] == Gmlan.NegativeResponse && bytes[1] == 0x27)
+                    if (bytes.Length >= 3 && bytes[0] == GMLAN.NegativeResponse && bytes[1] == 0x27)
                     {
                         switch (bytes[2])
                         {
@@ -367,9 +364,9 @@ namespace PcmHacking
                     }
                     return Response.Create(ResponseStatus.UnexpectedResponse, SecurityUnlockResult.NoResponse);
                 },
-                this.logger, cancellationToken, notifier: null, acceptInbound: AcceptResponses);
-            query.MaxTimeouts = 2;
-            Response<SecurityUnlockResult> result = await query.Execute();
+                cancellationToken,
+                maxTimeouts: 2,
+                accept: AcceptResponses);
             return result.Status == ResponseStatus.Success ? result.Value : SecurityUnlockResult.NoResponse;
         }
 
@@ -384,7 +381,7 @@ namespace PcmHacking
         /// </summary>
         public async Task<bool> EnterProgrammingMode(CancellationToken cancellationToken, OSIDInfo? unlockInSession = null)
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadProperty);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
 
             bool unlockBeforeSession = unlockInSession != null && unlockInSession.HardwareType == PcmType.E98;
             if (unlockBeforeSession)
@@ -400,18 +397,20 @@ namespace PcmHacking
             {
                 // ProgrammingSession (0x10 0x02), entered before the upload so the OS CAN comms are in
                 // the state the launched kernel expects. Best-effort; answer is 0x50.
-                await this.MakeQuery(
-                    () => this.gmlan.CreateProgrammingSessionRequest(),
+                await this.RequestFromAny(
+                    this.gmlan.CreateProgrammingSessionRequest(),
                     this.Confirm(b => b[0] == 0x50),
-                    cancellationToken, maxTimeouts: 2).Execute();
+                    cancellationToken,
+                    maxTimeouts: 2);
 
                 // Optional: some PCMs answer 0x68/0x60, others reject it; programming mode is tried next regardless.
-                await this.MakeQuery(
-                    () => this.gmlan.CreateDisableNormalCommunicationRequest(),
+                await this.RequestFromAny(
+                    this.gmlan.CreateDisableNormalCommunicationRequest(),
                     this.Confirm(b => b[0] == 0x68 || b[0] == 0x60),
-                    cancellationToken, maxTimeouts: 2).Execute();
+                    cancellationToken,
+                    maxTimeouts: 2);
 
-                await this.device.SendMessage(this.gmlan.CreateTesterPresentRequest());
+                await this.protocol.SendMessage(this.gmlan.CreateTesterPresentRequest());
             }
 
             // Security access is per-session: unlock AFTER ProgrammingSession (0x10 0x02), not before,
@@ -429,10 +428,11 @@ namespace PcmHacking
             using (this.BroadcastToAllNodes())
             {
                 this.logger.AddUserMessage("Requesting programming mode.");
-                Response<bool> progMode = await this.MakeQuery(
-                    () => this.gmlan.CreateProgrammingModeRequest(),
+                Response<bool> progMode = await this.RequestFromAny(
+                    this.gmlan.CreateProgrammingModeRequest(),
                     this.gmlan.ParseProgrammingModeResponse,
-                    cancellationToken, maxTimeouts: 5).Execute();
+                    cancellationToken,
+                    maxTimeouts: 5);
                 if (progMode.Status != ResponseStatus.Success)
                 {
                     this.logger.AddUserMessage("Programming mode rejected (" + progMode.Status + ").");
@@ -442,11 +442,11 @@ namespace PcmHacking
                 // After A5 01 the PCM is not ready immediately; A5 03 and RequestDownload fired
                 // back-to-back get 7F 34 22. Wait ~2s with TesterPresent so it has entered programming
                 // mode first.
-                await this.device.SendMessage(this.gmlan.CreateTesterPresentRequest());
+                await this.protocol.SendMessage(this.gmlan.CreateTesterPresentRequest());
                 await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
 
                 // A5 03 enableProgrammingMode has no positive response by design (GMW3110 8.17).
-                await this.device.SendMessage(this.gmlan.CreateProgrammingModeStep3Request());
+                await this.protocol.SendMessage(this.gmlan.CreateProgrammingModeStep3Request());
                 await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
             }
 
@@ -461,7 +461,7 @@ namespace PcmHacking
         /// </summary>
         private CanTargetScope BroadcastToAllNodes()
         {
-            if (!(this.device is ICanTarget target) || !target.SupportsExtendedAddressing)
+            if (!(this.protocol.CanTarget is ICanTarget target) || !target.SupportsExtendedAddressing)
             {
                 this.logger.AddDebugMessage("Programming mode addressed to the PCM directly; this interface cannot frame extended addressing.");
                 return CanTargetScope.None;
@@ -496,7 +496,7 @@ namespace PcmHacking
                 return false;
             }
 
-            int maxBlockSize = this.device.MaxCanKernelBlockSize;
+            int maxBlockSize = this.protocol.MaxCanKernelBlockSize;
 
             CanKernelUpload upload = protocol.BuildUpload(
                 this.gmlan, payload, loadAddress, runAddress, maxBlockSize);
@@ -512,14 +512,15 @@ namespace PcmHacking
             // Long receive window for the whole download: the executing block's ack only comes once the
             // kernel has launched (a few hundred ms). Any 7F..78 "pending" keepalives are swallowed
             // generically in Device.ReceiveMessage.
-            await this.device.SetTimeout(TimeoutScenario.ReadCrc);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadCrc);
 
             this.logger.AddDebugMessage(string.Format(
                 "RequestDownload, then {0} block(s), {1} bytes.", upload.Blocks.Count, bytesToSend));
-            Response<bool> reqDownload = await this.MakeQuery(
-                () => upload.RequestDownload,
+            Response<bool> reqDownload = await this.RequestFromAny(
+                upload.RequestDownload,
                 this.gmlan.ParseRequestDownloadResponse,
-                cancellationToken, maxTimeouts: 5).Execute();
+                cancellationToken,
+                maxTimeouts: 5);
             if (reqDownload.Status != ResponseStatus.Success)
             {
                 this.logger.AddUserMessage("RequestDownload refused (" + reqDownload.Status + ").");
@@ -538,10 +539,11 @@ namespace PcmHacking
                     "Uploading block {0}/{1} ({2} bytes, {3}).",
                     index + 1, upload.Blocks.Count, block.Message.GetBytes().Length, isExec ? "execute" : "copy"));
 
-                Response<bool> ack = await this.MakeQuery(
-                    () => block.Message,
+                Response<bool> ack = await this.RequestFromAny(
+                    block.Message,
                     m => this.IsBlockAck(m, protocol, isExec) ? Response.Create(ResponseStatus.Success, true) : Response.Create(ResponseStatus.UnexpectedResponse, false),
-                    cancellationToken, maxTimeouts: isExec ? 8 : 5).Execute();
+                    cancellationToken,
+                    maxTimeouts: isExec ? 8 : 5);
                 if (ack.Status != ResponseStatus.Success)
                 {
                     // The kernel announces its launch with a single frame that can be lost in the boot
@@ -576,7 +578,7 @@ namespace PcmHacking
             byte[] bytes = message?.GetBytes() ?? Array.Empty<byte>();
             return isExec
                 ? protocol.IsExecutingBlockAck(bytes)
-                : (bytes.Length > 0 && bytes[0] == Gmlan.NonExecChunkAck);
+                : (bytes.Length > 0 && bytes[0] == GMLAN.NonExecChunkAck);
         }
 
         // Confirm the kernel is actually running when its launch announce was missed: a running kernel
@@ -595,19 +597,17 @@ namespace PcmHacking
         /// </summary>
         public async Task<Response<byte[]>> ReadMemoryBlock(uint address, int length, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadMemoryBlock);
-            Query<byte[]> query = new Query<byte[]>(
-                this.device,
-                () => this.gmlan.CreateMemoryReadRequest(address, length),
+            await this.protocol.SetTimeout(TimeoutScenario.ReadMemoryBlock);
+            return await this.protocol.Request(
+                this.gmlan.CreateMemoryReadRequest(address, length),
                 m => this.gmlan.ParseMemoryBlock(m, length),
-                this.logger, cancellationToken, notifier: null,
-                acceptInbound: _ => (m =>
+                cancellationToken,
+                maxTimeouts: 5,
+                accept: _ => (m =>
                 {
                     byte[] bytes = m?.GetBytes() ?? Array.Empty<byte>();
-                    return bytes.Length > 0 && bytes[0] == Gmlan.MemoryBlockResponse;
+                    return bytes.Length > 0 && bytes[0] == GMLAN.MemoryBlockResponse;
                 }));
-            query.MaxTimeouts = 5;
-            return await query.Execute();
         }
 
         // ---- Kernel queries (mode 0x3D) -----------------------------------------------------------
@@ -618,13 +618,13 @@ namespace PcmHacking
         /// PCM type byte.
         /// </summary>
         public Task<Response<ulong>> GetKernelVersion(CancellationToken cancellationToken)
-            => this.KernelQuery(() => this.gmlan.CreateKernelVersionRequest(), this.gmlan.ParseKernelVersionResponse, cancellationToken);
+            => this.KernelQuery(this.gmlan.CreateKernelVersionRequest, this.gmlan.ParseKernelVersionResponse, cancellationToken);
 
         public Task<Response<uint>> GetFlashId(CancellationToken cancellationToken)
-            => this.KernelQuery(() => this.gmlan.CreateFlashIdRequest(), this.gmlan.ParseFlashIdResponse, cancellationToken);
+            => this.KernelQuery(this.gmlan.CreateFlashIdRequest, this.gmlan.ParseFlashIdResponse, cancellationToken);
 
         public Task<Response<uint>> GetCanStatus(CancellationToken cancellationToken)
-            => this.KernelQuery(() => this.gmlan.CreateCanStatusRequest(), this.gmlan.ParseCanStatusResponse, cancellationToken);
+            => this.KernelQuery(this.gmlan.CreateCanStatusRequest, this.gmlan.ParseCanStatusResponse, cancellationToken);
 
         /// <summary>CRC-32 of [address, address+length) from the kernel. A large range can take several
         /// seconds, so allow more receive cycles.</summary>
@@ -632,12 +632,11 @@ namespace PcmHacking
             => this.KernelQuery(() => this.gmlan.CreateCrcRequest(address, length), this.gmlan.ParseCrcResponse, cancellationToken, maxTimeouts: 8);
 
         // Kernel info/CRC replies are not instant (compute + watchdog), so use the long ReadCrc timeout.
-        private async Task<Response<T>> KernelQuery<T>(Func<Message> generator, Func<Message, Response<T>> parser, CancellationToken cancellationToken, int maxTimeouts = 5)
+        // The request is built after the timeout is set, as before.
+        private async Task<Response<T>> KernelQuery<T>(Func<Message> build, Func<Message, Response<T>> decode, CancellationToken cancellationToken, int maxTimeouts = Protocol.DefaultMaxTimeouts)
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadCrc);
-            Query<T> query = new Query<T>(this.device, generator, parser, this.logger, cancellationToken, notifier: null, acceptInbound: AcceptMode3D);
-            query.MaxTimeouts = maxTimeouts;
-            return await query.Execute();
+            await this.protocol.SetTimeout(TimeoutScenario.ReadCrc);
+            return await this.protocol.Request(build(), decode, cancellationToken, maxTimeouts, accept: AcceptMode3D);
         }
 
         // ---- ReadDataByIdentifier (properties, GMLAN 0x1A) ----------------------------------------
@@ -648,22 +647,21 @@ namespace PcmHacking
         /// </summary>
         public async Task<Response<byte[]>> ReadDataByIdentifier(byte did, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.Detect);
-            Query<byte[]> query = new Query<byte[]>(
-                this.device,
-                () => this.gmlan.CreateReadByIdRequest(did),
+            await this.protocol.SetTimeout(TimeoutScenario.Detect);
+            return await this.protocol.Request(
+                this.gmlan.CreateReadByIdRequest(did),
                 (message) =>
                 {
                     byte[] bytes = message?.GetBytes() ?? Array.Empty<byte>();
-                    if (bytes.Length >= 2 && bytes[0] == Gmlan.ReadDataByIdentifierResponse && bytes[1] == did)
+                    if (bytes.Length >= 2 && bytes[0] == GMLAN.ReadDataByIdentifierResponse && bytes[1] == did)
                         return Response.Create(ResponseStatus.Success, bytes);
-                    if (bytes.Length >= 2 && bytes[0] == Gmlan.NegativeResponse && bytes[1] == Gmlan.ReadDataByIdentifier)
+                    if (bytes.Length >= 2 && bytes[0] == GMLAN.NegativeResponse && bytes[1] == GMLAN.ReadDataByIdentifier)
                         return Response.Create(ResponseStatus.Success, bytes);   // negative, for NRC display
                     return Response.Create(ResponseStatus.UnexpectedResponse, Array.Empty<byte>());
                 },
-                this.logger, cancellationToken, notifier: null, acceptInbound: AcceptResponses);
-            query.MaxTimeouts = 2;
-            return await query.Execute();
+                cancellationToken,
+                maxTimeouts: 2,
+                accept: AcceptResponses);
         }
 
         /// <summary>
@@ -672,14 +670,13 @@ namespace PcmHacking
         /// </summary>
         public async Task<bool> WriteDataByIdentifier(byte did, byte[] data, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadCrc);
-            Query<bool> query = new Query<bool>(
-                this.device,
-                () => this.gmlan.CreateWriteByIdRequest(did, data),
+            await this.protocol.SetTimeout(TimeoutScenario.ReadCrc);
+            Response<bool> result = await this.protocol.Request(
+                this.gmlan.CreateWriteByIdRequest(did, data),
                 message => this.gmlan.ParseWriteByIdResponse(message, did),
-                this.logger, cancellationToken, notifier: null, acceptInbound: AcceptResponses);
-            query.MaxTimeouts = 3;
-            Response<bool> result = await query.Execute();
+                cancellationToken,
+                maxTimeouts: 3,
+                accept: AcceptResponses);
             return result.Status == ResponseStatus.Success && result.Value;
         }
 
@@ -694,7 +691,7 @@ namespace PcmHacking
         /// buffer small.
         /// </summary>
         public int MaxFlashWriteBlockSize =>
-            Math.Min(this.device.MaxCanKernelBlockSize - (Gmlan.WriteBlockHeaderLength + 2), TransferPageSize);
+            Math.Min(this.protocol.MaxCanKernelBlockSize - (GMLAN.WriteBlockHeaderLength + 2), TransferPageSize);
 
         /// <summary>
         /// Erase the flash sector containing <paramref name="address"/> (GMLAN 0x3D 0x05); reply is
@@ -702,14 +699,13 @@ namespace PcmHacking
         /// </summary>
         public async Task<Response<byte>> EraseFlashSector(uint address, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.EraseMemoryBlock);
-            Query<byte> query = new Query<byte>(
-                this.device,
-                () => this.gmlan.CreateFlashEraseRequest(address),
+            await this.protocol.SetTimeout(TimeoutScenario.EraseMemoryBlock);
+            return await this.protocol.Request(
+                this.gmlan.CreateFlashEraseRequest(address),
                 this.gmlan.ParseFlashEraseResponse,
-                this.logger, cancellationToken, notifier: null, acceptInbound: AcceptMode3D);
-            query.MaxTimeouts = 3;
-            return await query.Execute();
+                cancellationToken,
+                maxTimeouts: 3,
+                accept: AcceptMode3D);
         }
 
         /// <summary>
@@ -720,10 +716,10 @@ namespace PcmHacking
         public async Task<Response<bool>> WriteFlashBlock(byte[] image, int offset, int length, uint address, bool isTest, CancellationToken cancellationToken)
         {
             // Long receive window: validating/programming a block on a small interface runs well past
-            // the short WriteMemoryBlock window. Query still returns the instant the 0x76 ack arrives,
+            // the short WriteMemoryBlock window. The request still returns the instant the 0x76 ack arrives,
             // so this only prevents a premature timeout re-sending the block (which would leave a
             // duplicate ack and desync the next exchange).
-            await this.device.SetTimeout(TimeoutScenario.ReadCrc);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadCrc);
             BlockCopyType copyType = isTest ? BlockCopyType.TestWrite : BlockCopyType.Copy;
             int retryCount = 0;
 
@@ -734,13 +730,14 @@ namespace PcmHacking
                     return Response.Create(ResponseStatus.Cancelled, false, retryCount);
                 }
 
-                Query<bool> query = new Query<bool>(
-                    this.device,
-                    () => this.gmlan.CreateWriteBlockMessage(image, offset, length, address, copyType),
+                // One receive window before the request's own resend; this loop owns the retries
+                // after that.
+                Response<bool> result = await this.protocol.Request(
+                    this.gmlan.CreateWriteBlockMessage(image, offset, length, address, copyType),
                     this.gmlan.ParseWriteBlockResponse,
-                    this.logger, cancellationToken, notifier: null, acceptInbound: AcceptWriteAck);
-                query.MaxTimeouts = 1;   // one send per attempt; this loop owns the retries
-                Response<bool> result = await query.Execute();
+                    cancellationToken,
+                    maxTimeouts: 1,
+                    accept: AcceptWriteAck);
                 if (result.Status == ResponseStatus.Success && result.Value)
                 {
                     return Response.Create(ResponseStatus.Success, true, retryCount);
@@ -764,19 +761,20 @@ namespace PcmHacking
                 this.logger.AddUserMessage("Returning to normal mode.");
             }
 
-            await this.device.SetTimeout(TimeoutScenario.Detect);
+            await this.protocol.SetTimeout(TimeoutScenario.Detect);
 
             // Discard anything already queued before we send, so a leftover unsolicited marker cannot
             // be mistaken for the reboot ack. 0x98 ("end of programming / leaving boot loader") is a
             // GM CAN status marker broadcast unsolicited, and a stale one used to false-match here in
             // ~2ms - leaving the kernel running because the real reboot never happened. The genuine ack
             // to ReturnToNormal is 0x60, which the kernel sends immediately before it software-resets.
-            this.device.ClearMessageQueue();
+            this.protocol.ClearMessageQueue();
 
-            Response<bool> result = await this.MakeQuery(
-                () => this.gmlan.CreateReturnToNormalRequest(),
+            Response<bool> result = await this.RequestFromAny(
+                this.gmlan.CreateReturnToNormalRequest(),
                 this.Confirm(b => b[0] == 0x60),
-                cancellationToken, maxTimeouts: 3).Execute();
+                cancellationToken,
+                maxTimeouts: 3);
 
             return result.Status == ResponseStatus.Success;
         }
@@ -788,7 +786,7 @@ namespace PcmHacking
         /// </summary>
         public async Task ClearDiagnosticCodes(CancellationToken cancellationToken, bool announce = true)
         {
-            if (!(this.device is ICanTarget target))
+            if (!(this.protocol.CanTarget is ICanTarget target))
             {
                 return; // not a CAN-capable device
             }
@@ -805,13 +803,13 @@ namespace PcmHacking
                 // previous exchange left set.
                 using (CanTargetScope.Retarget(target, CanId.OBD2Functional, IsoTpAddressing.Normal))
                 {
-                    await this.device.SetTimeout(TimeoutScenario.Detect);
+                    await this.protocol.SetTimeout(TimeoutScenario.Detect);
 
                     Message clear = this.gmlan.CreateClearDiagnosticsRequest();
                     for (int attempt = 0; attempt < 2; attempt++)
                     {
-                        this.device.ClearMessageQueue();
-                        await this.device.SendMessage(clear);
+                        this.protocol.ClearMessageQueue();
+                        await this.protocol.SendMessage(clear);
                         await Task.Delay(250, cancellationToken);
                     }
                 }
@@ -843,11 +841,10 @@ namespace PcmHacking
 
         // ---- Helpers ------------------------------------------------------------------------------
 
-        private Query<bool> MakeQuery(Func<Message> generator, Func<Message, Response<bool>> parser, CancellationToken cancellationToken, int maxTimeouts)
+        /// <summary>A request whose replies are not filtered by content (<see cref="AcceptAll"/>).</summary>
+        private Task<Response<bool>> RequestFromAny(Message request, Func<Message, Response<bool>> decode, CancellationToken cancellationToken, int maxTimeouts)
         {
-            Query<bool> query = new Query<bool>(this.device, generator, parser, this.logger, cancellationToken, notifier: null, acceptInbound: AcceptAll);
-            query.MaxTimeouts = maxTimeouts;
-            return query;
+            return this.protocol.Request(request, decode, cancellationToken, maxTimeouts, accept: AcceptAll);
         }
 
         // Positive per predicate; 7F is a hard error, anything else keeps reading. (Response-pending
@@ -858,7 +855,7 @@ namespace PcmHacking
                 byte[] bytes = message?.GetBytes() ?? Array.Empty<byte>();
                 if (bytes.Length < 1) return Response.Create(ResponseStatus.UnexpectedResponse, false);
                 if (isPositive(bytes)) return Response.Create(ResponseStatus.Success, true);
-                if (bytes[0] == Gmlan.NegativeResponse)
+                if (bytes[0] == GMLAN.NegativeResponse)
                 {
                     return Response.Create(ResponseStatus.Error, false);
                 }
@@ -868,31 +865,30 @@ namespace PcmHacking
         // ---- Boot loader download -----------------------------------------------------------------
 
         /// <summary>
-        /// Send one message of a boot loader download and return the reply. Long receive window: the
-        /// boot loader programs flash as the download streams, so a message can take a while to answer.
-        /// </summary>
-        /// <summary>
         /// Send a boot loader message without waiting for an answer, for the ones that may not get one.
         /// </summary>
         public async Task SendBootLoaderNotification(Message message)
         {
-            await this.device.SendMessage(message);
+            await this.protocol.SendMessage(message);
         }
 
+        /// <summary>
+        /// Send one message of a boot loader download and return the reply. Long receive window: the
+        /// boot loader programs flash as the download streams, so a message can take a while to answer.
+        /// </summary>
         public async Task<Response<byte[]>> SendBootLoaderMessage(Message message, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.EraseMemoryBlock);
+            await this.protocol.SetTimeout(TimeoutScenario.EraseMemoryBlock);
 
-            Query<byte[]> query = new Query<byte[]>(
-                this.device,
-                () => message,
+            return await this.protocol.Request(
+                message,
                 m =>
                 {
                     byte[] bytes = m?.GetBytes() ?? Array.Empty<byte>();
 
                     // A flash burn can send more response-pending keepalives than Device.ReceiveMessage
                     // waits through, so keep reading when one reaches this far.
-                    if (bytes.Length >= 3 && bytes[0] == Gmlan.NegativeResponse && bytes[2] == Gmlan.NrcResponsePending)
+                    if (bytes.Length >= 3 && bytes[0] == GMLAN.NegativeResponse && bytes[2] == GMLAN.NrcResponsePending)
                     {
                         return Response.Create(ResponseStatus.UnexpectedResponse, (byte[])null!);
                     }
@@ -901,9 +897,9 @@ namespace PcmHacking
                         ? Response.Create(ResponseStatus.Success, bytes)
                         : Response.Create(ResponseStatus.UnexpectedResponse, (byte[])null!);
                 },
-                this.logger, cancellationToken, notifier: null, acceptInbound: AcceptResponses);
-            query.MaxTimeouts = 8;
-            return await query.Execute();
+                cancellationToken,
+                maxTimeouts: 8,
+                accept: AcceptResponses);
         }
     }
 }

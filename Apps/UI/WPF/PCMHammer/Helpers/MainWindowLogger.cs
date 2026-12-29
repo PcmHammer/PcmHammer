@@ -4,7 +4,8 @@ using System.Windows;
 
 namespace PCMHammer.Helpers;
 
-public class MainWindowLogger : ILogger, IDisposable
+// ILinkLogger: the Results and Debug panes show links (LogListBehaviors.LinkText).
+public class MainWindowLogger : ILinkLogger, IDisposable
 {
     private readonly MainWindowViewModel _viewModel;
 
@@ -34,16 +35,22 @@ public class MainWindowLogger : ILogger, IDisposable
     /// <summary>Bound by the Debug pane and read by the log save commands.</summary>
     public LogLinesSource DebugLog => _debugLog;
 
-    // Fast, non-blocking enqueue
+    // Fast, non-blocking enqueue. A user message goes into the debug pane too, so the debug log reads
+    // as one story; both lines carry the same stamp (Docs/logging.md).
     public void AddUserMessage(string message)
     {
-        _resultsLog.Append($"[{DateTime.Now:HH:mm:ss}] {message}");
+        string line = Stamp() + message;
+        _resultsLog.Append(line);
+        _debugLog.Append(line);
     }
 
     public void AddDebugMessage(string message)
     {
-        _debugLog.Append($"[{DateTime.Now:HH:mm:ss.fff}] {message}");
+        _debugLog.Append(Stamp() + message);
     }
+
+    // The same stamp as the WinForms and Avalonia apps.
+    private static string Stamp() => $"[{DateTime.Now:HH:mm:ss.fff}]  ";
 
     /// <summary>
     /// Force any queued messages into the buffers now instead of waiting for the next timer tick.

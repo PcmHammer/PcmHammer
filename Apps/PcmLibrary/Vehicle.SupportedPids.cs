@@ -34,21 +34,21 @@ namespace PcmHacking
 
             // The replies are functionally addressed, like the trouble-code lists, so the usual
             // filters would drop them.
-            await this.device.SetBusFilters(BusFilters.VPWDiagnostics);
+            await this.protocol.SetBusFilters(BusFilters.VPWDiagnostics);
 
             try
             {
                 HashSet<uint> supported = new HashSet<uint>();
                 bool anyBlockAnswered = false;
 
-                foreach (byte block in Protocol.SupportedPidBlocks)
+                foreach (byte block in VPW.SupportedPidBlocks)
                 {
                     if (cancellationToken.IsCancellationRequested)
                     {
                         break;
                     }
 
-                    uint? mask = await this.ReadSupportedPidBlock(block);
+                    uint? mask = await this.ReadSupportedPidBlock(block, cancellationToken);
                     if (mask == null)
                     {
                         break;
@@ -58,13 +58,13 @@ namespace PcmHacking
 
                     for (uint pid = (uint)block + 1; pid <= block + 32; pid++)
                     {
-                        if (Protocol.MaskIncludes(block, mask.Value, pid))
+                        if (VPW.MaskIncludes(block, mask.Value, pid))
                         {
                             supported.Add(pid);
                         }
                     }
 
-                    if (!Protocol.MaskPromisesNextBlock(block, mask.Value))
+                    if (!VPW.MaskPromisesNextBlock(block, mask.Value))
                     {
                         break;
                     }
@@ -89,29 +89,37 @@ namespace PcmHacking
             }
             finally
             {
-                await this.device.RestoreBusFilters();
+                await this.protocol.RestoreBusFilters();
             }
         }
 
-        private async Task<uint?> ReadSupportedPidBlock(byte block)
+        /// <summary>
+        /// The most messages read for one block of the supported PID mask, dropped ones included.
+        /// </summary>
+        private const int MaxSupportedPidReads = 5;
+
+        private async Task<uint?> ReadSupportedPidBlock(byte block, CancellationToken cancellationToken)
         {
-            if (!await this.device.SendMessage(this.protocol.CreateSupportedPidsRequest(block)))
-            {
-                return null;
-            }
+            Response<uint> Decode(Message message) =>
+                this.vpw.TryParseSupportedPids(message, block, out uint mask)
+                    ? Response.Create(ResponseStatus.Success, mask)
+                    : Response.Create(ResponseStatus.UnexpectedResponse, 0u);
 
-            // Several reads: the request is functional, so other modules may answer first.
-            for (int attempt = 0; attempt < 5; attempt++)
-            {
-                Message response = await this.ReceiveMessage();
-                if (response == null)
-                {
-                    return null;
-                }
+            // The request is functional, so other modules may answer first; the first mask ends it.
+            // A refusal does not: it may be another module's.
+            Response<IReadOnlyList<Response<uint>>> replies = await this.protocol.RequestAll(
+                this.vpw.CreateSupportedPidsRequest(block),
+                Decode,
+                cancellationToken,
+                isLast: reply => reply.Status == ResponseStatus.Success,
+                maxReads: MaxSupportedPidReads,
+                clearInterface: false);
 
-                if (this.protocol.TryParseSupportedPids(response, block, out uint mask))
+            foreach (Response<uint> reply in replies.Value)
+            {
+                if (reply.Status == ResponseStatus.Success)
                 {
-                    return mask;
+                    return reply.Value;
                 }
             }
 

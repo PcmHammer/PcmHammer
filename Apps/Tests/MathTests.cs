@@ -47,8 +47,7 @@ namespace Tests
             //Vehicle vehicle = new Vehicle(
             //    new MockDevice(),
             //    new Protocol(),
-            //    mockLogger,
-            //    new ToolPresentNotifier(mockDevice, mockLogger));
+            //    mockLogger);
             //Logger logger = new Logger(vehicle, profile, mathValueConfiguration);
 
             //MathValueConfigurationLoader loader = new MathValueConfigurationLoader();

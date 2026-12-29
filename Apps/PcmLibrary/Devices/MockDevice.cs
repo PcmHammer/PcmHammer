@@ -54,7 +54,7 @@ namespace PcmHacking
         /// <summary>
         /// Not needed.
         /// </summary>
-        public override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
+        protected internal override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
             return Task.FromResult(this.currentTimeoutScenario);
         }
@@ -62,7 +62,7 @@ namespace PcmHacking
         /// <summary>
         /// Send a message, do not expect a response.
         /// </summary>
-        public override Task<bool> SendMessage(Message message)
+        protected internal override Task<bool> SendMessage(Message message)
         {
             Thread.Sleep(100);
 
@@ -124,7 +124,7 @@ namespace PcmHacking
         /// <summary>
         /// Purse any messages in the incoming-message buffer.
         /// </summary>
-        public override void ClearMessageBuffer()
+        protected internal override void ClearMessageBuffer()
         {
             if (this.port is MockPort)
             {
@@ -132,7 +132,7 @@ namespace PcmHacking
             }
         }
 
-        public override Task<byte?> ReadBroadcastState(byte command)
+        protected internal override Task<byte?> ReadBroadcastState(byte command)
         {
             return Task.FromResult<byte?>(null);
         }

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -15,6 +16,11 @@ namespace PcmHacking
     /// Producers append from any thread via a lock-free queue (no UI work); a UI timer flushes them
     /// in batches. Painted directly (not a ListView) so line pitch equals the font height - a themed
     /// ListView forces ~4px of extra padding per row that can't be removed.
+    /// <para>
+    /// A line can hold links (<c>[text](address)</c>, see <see cref="LogText"/>). They are kept as
+    /// written; the view shows the link text underlined, opens the address on a click, and copies and
+    /// saves the plain text with the address after it.
+    /// </para>
     /// </summary>
     public class LogListView : Control
     {
@@ -33,6 +39,12 @@ namespace PcmHacking
         private int charWidth;
         private int maxLineChars;
         private IntPtr fontHandle;
+
+        // Link text is drawn in this font (the view's font, underlined).
+        private Font linkFont;
+
+        // The link pressed on, so a click opens it only when the button comes up on the same link.
+        private string? linkAtMouseDown;
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         // tabStops is nullable: passing null with a tabCount of 0 tells Windows to use the default
@@ -77,6 +89,7 @@ namespace PcmHacking
 
             this.lineHeight = Math.Max(1, this.Font.Height);
             this.charWidth = Math.Max(1, TextRenderer.MeasureText("0123456789", this.Font).Width / 10);
+            this.linkFont = new Font(this.Font, FontStyle.Underline);
             this.UpdateFontHandle();
 
             this.vbar = new VScrollBar();
@@ -141,6 +154,7 @@ namespace PcmHacking
                 this.flushTimer.Dispose();
                 this.matchBrush.Dispose();
                 this.currentMatchBrush.Dispose();
+                this.linkFont.Dispose();
             }
 
             if (this.fontHandle != IntPtr.Zero)
@@ -157,6 +171,8 @@ namespace PcmHacking
             base.OnFontChanged(e);
             this.lineHeight = Math.Max(1, this.Font.Height);
             this.charWidth = Math.Max(1, TextRenderer.MeasureText("0123456789", this.Font).Width / 10);
+            this.linkFont.Dispose();
+            this.linkFont = new Font(this.Font, FontStyle.Underline);
             this.UpdateFontHandle();
             this.UpdateScrollBars();
             this.Invalidate();
@@ -201,9 +217,10 @@ namespace PcmHacking
             // it; as before, a trim never shrinks it back.
             for (int i = Math.Max(0, this.lines.Count - result.AddedCount); i < this.lines.Count; i++)
             {
-                if (this.lines[i].Length > this.maxLineChars)
+                int length = this.Shown(i).Length;
+                if (length > this.maxLineChars)
                 {
-                    this.maxLineChars = this.lines[i].Length;
+                    this.maxLineChars = length;
                 }
             }
 
@@ -301,13 +318,80 @@ namespace PcmHacking
                     this.PaintMatchHighlights(e.Graphics, i, y, xOffset);
                 }
 
+                this.DrawLine(e.Graphics, i, y, xOffset, selected);
+            }
+        }
+
+        // The text a line shows: its links' text, without the addresses.
+        private string Shown(int index) => LogText.ToDisplayText(this.lines[index]);
+
+        private void DrawLine(Graphics g, int index, int y, int xOffset, bool selected)
+        {
+            string line = this.lines[index];
+            Color color = selected ? SystemColors.HighlightText : this.ForeColor;
+            if (!LogText.HasLinks(line))
+            {
+                TextRenderer.DrawText(g, line, this.Font, new Point(-xOffset, y), color, TextFlags);
+                return;
+            }
+
+            // Each run is drawn where the text before it ends, so the line reads as one.
+            string shown = LogText.ToDisplayText(line);
+            int position = 0;
+            foreach (LogTextSpan span in LogText.Parse(line))
+            {
+                bool link = span.Address != null;
                 TextRenderer.DrawText(
-                    e.Graphics,
-                    this.lines[i],
-                    this.Font,
-                    new Point(-xOffset, y),
-                    selected ? SystemColors.HighlightText : this.ForeColor,
+                    g,
+                    span.Text,
+                    link ? this.linkFont : this.Font,
+                    new Point(-xOffset + this.MeasureWidth(g, shown, position), y),
+                    link && !selected ? SystemColors.HotTrack : color,
                     TextFlags);
+                position += span.Text.Length;
+            }
+        }
+
+        // The address of the link under a point in the view, or null.
+        private string? LinkAt(Point point)
+        {
+            if (point.X < 0 || point.Y < 0 || point.X >= this.TextAreaWidth || point.Y >= this.TextAreaHeight)
+            {
+                return null;
+            }
+
+            int index = this.vbar.Value + point.Y / this.lineHeight;
+            if (index >= this.lines.Count || !LogText.HasLinks(this.lines[index]))
+            {
+                return null;
+            }
+
+            string shown = this.Shown(index);
+            int x = point.X + this.hbar.Value;
+            using (Graphics g = this.CreateGraphics())
+            {
+                foreach (LogTextLink link in LogText.FindLinks(this.lines[index]))
+                {
+                    if (x >= this.MeasureWidth(g, shown, link.Start) &&
+                        x < this.MeasureWidth(g, shown, link.Start + link.Length))
+                    {
+                        return link.Address;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static void OpenLink(string address)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
+            }
+            catch (Exception exception) when (exception is Win32Exception || exception is InvalidOperationException)
+            {
+                // No browser to open it with. The address is in the copied and saved text.
             }
         }
 
@@ -328,6 +412,7 @@ namespace PcmHacking
                 int line = this.LineAt(e.Y);
                 this.selAnchor = this.selCaret = line;
                 this.selecting = line >= 0;
+                this.linkAtMouseDown = this.LinkAt(e.Location);
                 this.Invalidate();
             }
         }
@@ -340,12 +425,23 @@ namespace PcmHacking
                 this.selCaret = this.LineAt(e.Y);
                 this.Invalidate();
             }
+            else
+            {
+                this.Cursor = this.LinkAt(e.Location) != null ? Cursors.Hand : Cursors.Default;
+            }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
             this.selecting = false;
+
+            if (e.Button == MouseButtons.Left && this.linkAtMouseDown != null && this.LinkAt(e.Location) == this.linkAtMouseDown)
+            {
+                OpenLink(this.linkAtMouseDown);
+            }
+
+            this.linkAtMouseDown = null;
         }
 
         // Map a Y pixel to a line index, clamped to the populated range.
@@ -484,7 +580,7 @@ namespace PcmHacking
             {
                 for (int i = 0; i < this.lines.Count; i++)
                 {
-                    if (this.lines[i].IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (this.Shown(i).IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         this.matchLines.Add(i);
                         this.matchSet.Add(i);
@@ -518,12 +614,13 @@ namespace PcmHacking
             this.SetVValue(line - this.VisibleLines / 2);
 
             // Centre the match horizontally too, so a hit in a long line isn't scrolled off-screen.
-            int idx = this.searchTerm.Length > 0 ? this.lines[line].IndexOf(this.searchTerm, StringComparison.OrdinalIgnoreCase) : -1;
+            string shown = this.Shown(line);
+            int idx = this.searchTerm.Length > 0 ? shown.IndexOf(this.searchTerm, StringComparison.OrdinalIgnoreCase) : -1;
             if (idx >= 0)
             {
                 using (Graphics g = this.CreateGraphics())
                 {
-                    int matchCentre = (this.MeasureWidth(g, this.lines[line], idx) + this.MeasureWidth(g, this.lines[line], idx + this.searchTerm.Length)) / 2;
+                    int matchCentre = (this.MeasureWidth(g, shown, idx) + this.MeasureWidth(g, shown, idx + this.searchTerm.Length)) / 2;
                     this.SetHValue(matchCentre - this.TextAreaWidth / 2);
                 }
             }
@@ -540,7 +637,7 @@ namespace PcmHacking
                 return;
             }
 
-            string line = this.lines[lineIndex];
+            string line = this.Shown(lineIndex);
             Brush brush = this.currentMatch >= 0 && this.matchLines[this.currentMatch] == lineIndex
                 ? this.currentMatchBrush
                 : this.matchBrush;
@@ -608,7 +705,7 @@ namespace PcmHacking
             StringBuilder builder = new StringBuilder();
             for (int i = lo; i <= hi && i < this.lines.Count; i++)
             {
-                builder.AppendLine(this.lines[i]);
+                builder.AppendLine(LogText.ToPlainText(this.lines[i]));
             }
 
             if (builder.Length > 0)

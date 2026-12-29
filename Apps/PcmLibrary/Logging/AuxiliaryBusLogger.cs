@@ -22,6 +22,10 @@ namespace PcmHacking
     /// is polled for the parameters it is told to report; everything here is broadcast by other
     /// modules whether anyone listens or not, and is identified by the message it arrives in rather
     /// than by a PID. That is why this is a separate class from the PCM logger and not a mode of it.
+    ///
+    /// The second interface gets a protocol core of its own, as the first does, since only a core
+    /// talks to a device (step 7 of Docs/comms-layer-design.md). The device still belongs to whoever
+    /// opened it, so that core is never disposed here.
     /// </remarks>
     public class AuxiliaryBusLogger : IDisposable
     {
@@ -77,7 +81,7 @@ namespace PcmHacking
         private Dictionary<UInt32, Dictionary<string, List<ParameterAndValue>>> messages =
             new Dictionary<UInt32, Dictionary<string, List<ParameterAndValue>>>();
 
-        private Device? device;
+        private Protocol? core;
         private BusProtocol protocol;
         private CancellationTokenSource? cancellation;
         private Task? readLoop;
@@ -115,21 +119,22 @@ namespace PcmHacking
                 return;
             }
 
-            if (protocol == BusProtocol.Can500k && !(device is IRawCanMonitor))
+            Protocol core = new Protocol(device, this.logger);
+            if (protocol == BusProtocol.Can500k && !core.StreamsRawCanFrames)
             {
                 this.logger.AddUserMessage(
                     device.ToString() + " cannot stream raw CAN frames, so the auxiliary bus will not be read.");
                 return;
             }
 
-            if (!await device.BeginMonitor(protocol))
+            if (!await core.BeginMonitor(protocol))
             {
                 this.logger.AddUserMessage(
                     "Unable to monitor " + protocol + " on " + device.ToString() + ".");
                 return;
             }
 
-            this.device = device;
+            this.core = core;
             this.protocol = protocol;
             this.cancellation = new CancellationTokenSource();
 
@@ -194,11 +199,11 @@ namespace PcmHacking
                 this.cancellation = null;
             }
 
-            if (this.device != null)
+            if (this.core != null)
             {
                 try
                 {
-                    await this.device.EndMonitor();
+                    await this.core.EndMonitor();
                 }
                 catch (Exception exception)
                 {
@@ -206,7 +211,7 @@ namespace PcmHacking
                     this.logger.AddDebugMessage("Unable to end auxiliary bus monitoring: " + exception.Message);
                 }
 
-                this.device = null;
+                this.core = null;
             }
         }
 
@@ -218,8 +223,7 @@ namespace PcmHacking
                 {
                     if (this.protocol == BusProtocol.Can500k)
                     {
-                        IRawCanMonitor monitor = (IRawCanMonitor)this.device!;
-                        (uint id, byte[] frame) = await monitor.ReceiveCanFrame();
+                        (uint id, byte[] frame) = await this.core!.ReceiveCanFrame();
                         if (frame.Length > 0)
                         {
                             this.Record(id, frame);
@@ -228,7 +232,7 @@ namespace PcmHacking
                         continue;
                     }
 
-                    Message? message = await this.device!.ReceiveMessage();
+                    Message? message = await this.core!.Listen();
                     if (message == null)
                     {
                         continue;

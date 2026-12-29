@@ -79,13 +79,21 @@ namespace PcmHacking
         public const string ObdxProPurchaseUrl = "https://obdxpro.com/?ref=pcmhacking";
 
         /// <summary>
+        /// The recommended interface, for a user message sent with
+        /// <see cref="LoggerExtensions.AddUserMessageWithLinks"/>: both names link to the referral link.
+        /// </summary>
+        public static readonly string RecommendedDeviceLinks =
+            LogText.Link("OBDX Pro VX or GT", ObdxProPurchaseUrl) + " from " + LogText.Link("OBDXPro.com", ObdxProPurchaseUrl);
+
+        /// <summary>
         /// Formats a protocol set as the bracketed suffix a device picker appends to a name, e.g.
         /// "(VPW, CAN)". Both the serial catalog and the J2534 listing use this so the labels match.
         /// </summary>
         public static string FormatProtocols(IEnumerable<BusProtocol> protocols) =>
             "(" + string.Join(", ", protocols.Select(ProtocolLabel)) + ")";
 
-        private static string ProtocolLabel(BusProtocol protocol) => protocol switch
+        /// <summary>A bus's name as the user sees it: "VPW", "CAN".</summary>
+        public static string ProtocolLabel(BusProtocol protocol) => protocol switch
         {
             BusProtocol.VPW => "VPW",
             BusProtocol.Can500k => "CAN",
@@ -93,8 +101,10 @@ namespace PcmHacking
         };
 
         /// <summary>
-        /// Serial device types, in picker order. Protocols here drive both the display name and the
-        /// runtime protocol gate (see the device SetProtocol overrides).
+        /// Serial device types, in picker order. The protocols are the buses each type is offered for,
+        /// shown in its display name; each device's SetProtocol is what accepts or refuses a bus, and
+        /// these lists must agree with it. The ELM-based interfaces are VPW only: PCM Hammer does not
+        /// support them on CAN, and <see cref="ElmDevice"/> refuses it.
         /// </summary>
         public static IReadOnlyList<DeviceDescriptor> SerialDevices { get; } = new[]
         {
@@ -143,15 +153,5 @@ namespace PcmHacking
         /// <summary>The descriptor for a device-type key, or null if it is not a catalog serial device.</summary>
         public static DeviceDescriptor? Find(string? key) =>
             key == null ? null : SerialDevices.FirstOrDefault(d => d.Key == key);
-
-        /// <summary>
-        /// Whether a device type advertises a protocol - the single source the device SetProtocol
-        /// overrides gate on. Unknown device types default to VPW-only.
-        /// </summary>
-        public static bool Supports(string? key, BusProtocol protocol)
-        {
-            DeviceDescriptor? descriptor = Find(key);
-            return descriptor != null ? descriptor.Supports(protocol) : protocol == BusProtocol.VPW;
-        }
     }
 }

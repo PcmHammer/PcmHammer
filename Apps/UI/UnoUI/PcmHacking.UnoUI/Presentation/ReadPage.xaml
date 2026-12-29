@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:PcmHacking.UnoUI.Presentation"
+    xmlns:utils="using:PcmHacking.UnoUI.Utilities"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
@@ -68,7 +69,7 @@
               IsEnabled="{Binding CancelEnabled}"/>
 
         <ScrollViewer Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Name="UserLogScrollViewer" Margin="0, 10, 0, 0">
-            <TextBlock Margin="10" FontFamily="Courier New" Text="{Binding UserLog}"/>
+            <TextBlock Margin="10" FontFamily="Courier New" utils:LogLinks.Text="{Binding UserLog}"/>
         </ScrollViewer>
 
         <ProgressBar Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2" Margin="5" Height="20" Value="{Binding Progress}" Minimum="0" Maximum="100" Name="ProgressBar" />

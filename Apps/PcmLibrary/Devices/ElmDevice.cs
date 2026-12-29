@@ -13,8 +13,20 @@ namespace PcmHacking
     /// specific ELM device that is attached. After detecting the device is acts as a facade, with
     /// a device-specific class implementing device-specific functionality.
     /// </summary>
-    public class ElmDevice : SerialDevice, ICanTarget
+    /// <remarks>
+    /// VPW only. PCM Hammer does not support ELM-based interfaces (ELM, AllPro, ScanTool) on CAN, so
+    /// a request for CAN is refused and the user is told which interface to use instead.
+    /// </remarks>
+    public class ElmDevice : SerialDevice
     {
+        /// <summary>
+        /// What the user is told when the app asks for CAN, with the recommended interface linked
+        /// (<see cref="DeviceCatalog.RecommendedDeviceLinks"/>).
+        /// </summary>
+        internal static readonly string CanNotSupportedMessage =
+            "ELM, allpro and Scantool devices are not supported for CAN protocol by PCM Hammer. " +
+            "The recommended device is " + DeviceCatalog.RecommendedDeviceLinks;
+
         /// <summary>
         /// Device type for use in the Device Picker dialog box, and for internal comparisons.
         /// </summary>
@@ -34,80 +46,35 @@ namespace PcmHacking
             this.SupportsSingleDpidLogging = false;
         }
 
-        // ICanTarget: forwarded to the connected implementation. Only the ScanTool (STN) family is
-        // supprted for CAN in this application.
-        /// <summary>CAN id used when transmitting (tool to module).</summary>
-        public uint TxCanId
-        {
-            get => (this.implementation as ScanToolDeviceImplementation)?.TxCanId ?? CanId.PcmPhysicalRequest;
-            set { if (this.implementation is ScanToolDeviceImplementation scanTool) scanTool.TxCanId = value; }
-        }
+        /// <summary>
+        /// The ScanTool waits for the count it is given, so it can take one row from a stream; the
+        /// AllPro listens until the bus is quiet, which a running stream never is.
+        /// </summary>
+        public override bool SupportsRowFromStream => this.implementation?.TakesReplyPlans ?? false;
 
-        /// <summary>CAN id accepted when receiving (module to tool).</summary>
-        public uint RxCanId
-        {
-            get => (this.implementation as ScanToolDeviceImplementation)?.RxCanId ?? CanId.PcmPhysicalResponse;
-            set { if (this.implementation is ScanToolDeviceImplementation scanTool) scanTool.RxCanId = value; }
-        }
-
-        /// <summary>ISO-TP addressing for transmitted frames.</summary>
-        public IsoTpAddressing TxAddressing { get; set; } = IsoTpAddressing.Normal;
-
-        /// <summary>ISO-TP addressing for received frames.</summary>
-        public IsoTpAddressing RxAddressing { get; set; } = IsoTpAddressing.Normal;
+        // True once the user has been told this device cannot use CAN.
+        private bool canRefusalReported;
 
         /// <summary>
-        /// The STN firmware owns the ISO-TP framing and this implementation never programs an
-        /// address extension (AT CEA), so extended-addressed conversations are not available here.
+        /// Select the bus the device communicates on. VPW is the only one: the device never leaves
+        /// it, and a request for any other bus is refused. The first refusal tells the user why
+        /// (<see cref="CanNotSupportedMessage"/>). Detection asks again at every connection poll, and
+        /// the reason is only worth stating once, as <c>Vehicle.ReportUnusableBus</c> does.
         /// </summary>
-        public bool SupportsExtendedAddressing => false;
-
-        private BusProtocol currentProtocol = BusProtocol.VPW;
-
-        /// <summary>
-        /// The ScanTool (STN) family has a small CAN message buffer, so a kernel must be uploaded in
-        /// blocks of that size; other ELM-based devices use the default.
-        /// </summary>
-        public override int MaxCanKernelBlockSize =>
-            this.implementation is ScanToolDeviceImplementation ? ScanToolDeviceImplementation.CanMaxMessageSize : base.MaxCanKernelBlockSize;
-
-        /// <summary>
-        /// Select the bus the device communicates on. The ScanTool (STN) family also supports CAN
-        /// (native ISO 15765); other ELM-based devices (AllPro) are supported for VPW only.
-        /// </summary>
-        public override async Task<bool> SetProtocol(BusProtocol protocol)
+        protected internal override Task<bool> SetProtocol(BusProtocol protocol)
         {
-            // The catalog is the single source for the buses this device type offers (ObdLink / AllPro
-            // are VPW only). Gating here keeps the picker label and what the device accepts in step;
-            // re-enabling CAN is a one-line change in DeviceCatalog.SerialDevices.
-            if (!DeviceCatalog.Supports(ElmDevice.DeviceType, protocol))
+            if (protocol == BusProtocol.VPW)
             {
-                return false;
+                return Task.FromResult(true);
             }
 
-            if (this.implementation is ScanToolDeviceImplementation scanTool)
+            if (!this.canRefusalReported)
             {
-                bool ok = await scanTool.SetBusProtocol(protocol);
-                if (ok)
-                {
-                    // The implementation's copy is protected, and the filter commands here are
-                    // VPW-only, so the facade keeps its own.
-                    this.currentProtocol = protocol;
-
-                    // The per-bus send/receive limits differ; keep the facade in step with the implementation.
-                    this.MaxSendSize = scanTool.MaxSendSize;
-                    this.MaxReceiveSize = scanTool.MaxReceiveSize;
-                    this.Supports4X = scanTool.Supports4X;
-
-                    // Selecting a protocol (STP) resets the STN's request timeout to that bus's
-                    // default, so force the next SetTimeout to re-apply our value rather than skip it
-                    // as unchanged.
-                    this.currentTimeoutScenario = TimeoutScenario.Undefined;
-                }
-                return ok;
+                this.canRefusalReported = true;
+                this.Logger.AddUserMessageWithLinks(CanNotSupportedMessage);
             }
 
-            return protocol == BusProtocol.VPW;
+            return Task.FromResult(false);
         }
 
         /// <summary>
@@ -214,7 +181,7 @@ namespace PcmHacking
         /// <summary>
         /// Set the amount of time that we'll wait for a message to arrive.
         /// </summary>
-        public override async Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
+        protected internal override async Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
             if(this.implementation == null)
             {
@@ -260,9 +227,40 @@ namespace PcmHacking
         /// <summary>
         /// Send a message, do not expect a response.
         /// </summary>
-        public override async Task<bool> SendMessage(Message message)
+        protected internal override async Task<bool> SendMessage(Message message)
         {
             return await this.implementation!.SendMessage(message);
+        }
+
+        /// <summary>
+        /// Send a message, with what the core expects back.
+        /// </summary>
+        /// <remarks>
+        /// The ScanTool takes the plan as STPX <c>R:n</c>. An interface that cannot (the AllPro)
+        /// listens for its whole timeout after every send, so for a send that gets no reply the
+        /// timeout is cut to the minimum and put back after, as the tool-present notifier did before
+        /// step 6.
+        /// </remarks>
+        protected internal override async Task<bool> SendMessage(Message message, ReplyPlan plan)
+        {
+            if (this.implementation!.TakesReplyPlans || !plan.ExpectsNoReply)
+            {
+                return await this.implementation.SendMessage(message, plan);
+            }
+
+            TimeoutScenario previous = await this.SetTimeout(TimeoutScenario.Minimum);
+            try
+            {
+                return await this.implementation.SendMessage(message, plan);
+            }
+            finally
+            {
+                // Undefined means no scenario was in effect yet, so there is nothing to put back.
+                if (previous != TimeoutScenario.Undefined)
+                {
+                    await this.SetTimeout(previous);
+                }
+            }
         }
 
         /// <summary>
@@ -301,12 +299,12 @@ namespace PcmHacking
         /// <summary>
         /// Discard any messages in the recevied-message queue.
         /// </summary>
-        public override void ClearMessageBuffer()
+        protected internal override void ClearMessageBuffer()
         {
             this.Port.DiscardBuffers();
         }
 
-        public override Task<byte?> ReadBroadcastState(byte command)
+        protected internal override Task<byte?> ReadBroadcastState(byte command)
         {
             return this.implementation?.ReadBroadcastState(command) ?? Task.FromResult<byte?>(null);
         }
@@ -320,9 +318,9 @@ namespace PcmHacking
         /// back on (AT AR) and the device delivers what the request implies - wider than asked for,
         /// which costs the caller some traffic to skip past but never hides a reply.
         /// </remarks>
-        public override async Task<bool> SetBusFilters(IReadOnlyList<BusFilter> filters)
+        protected internal override async Task<bool> SetBusFilters(IReadOnlyList<BusFilter> filters)
         {
-            if (this.implementation == null || this.currentProtocol != BusProtocol.VPW)
+            if (this.implementation == null)
             {
                 return false;
             }
@@ -341,11 +339,9 @@ namespace PcmHacking
             return await this.implementation.SendAndVerify("AT AR", "OK");
         }
 
-        public override Task<bool> RestoreBusFilters()
+        protected internal override Task<bool> RestoreBusFilters()
         {
-            return this.currentProtocol == BusProtocol.VPW
-                ? this.SetBusFilters(BusFilters.VPW)
-                : Task.FromResult(true);
+            return this.SetBusFilters(BusFilters.VPW);
         }
 
         public override async Task<bool> CheckDeviceConnection()

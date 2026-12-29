@@ -4,6 +4,7 @@
         Width="400" SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
+        Icon="/Assets/pcmlogger_256px.ico"
         Title="Select OBD2 Device">
 
     <StackPanel Margin="16" Spacing="8">

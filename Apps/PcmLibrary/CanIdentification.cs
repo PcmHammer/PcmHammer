@@ -113,7 +113,7 @@ namespace PcmHacking
                 Response<byte[]> response = await commands.ReadDataByIdentifier(id.Did, cancellationToken);
                 if (response.Status == ResponseStatus.Success
                     && response.Value.Length >= 2
-                    && response.Value[0] == Gmlan.ReadDataByIdentifierResponse)
+                    && response.Value[0] == GMLAN.ReadDataByIdentifierResponse)
                 {
                     responses[id.Did] = response.Value;
                 }
@@ -126,11 +126,11 @@ namespace PcmHacking
             // answers but leaves the slot empty (all zeroes or all ones) falls through to the next.
             // The caller formats the OSID/Type header from this value; here we only derive it.
             uint operatingSystemId = 0;
-            foreach (byte did in Gmlan.OperatingSystemDids)
+            foreach (byte did in GMLAN.OperatingSystemDids)
             {
                 if (responses.TryGetValue(did, out byte[] osid)
                     && TryGetUint32(osid, out uint osidValue)
-                    && Gmlan.IsUsableOsid(osidValue))
+                    && GMLAN.IsUsableOsid(osidValue))
                 {
                     operatingSystemId = osidValue;
                     break;

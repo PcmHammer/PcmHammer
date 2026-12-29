@@ -118,7 +118,7 @@ namespace PcmHacking
         /// Select the bus protocol. CAN 500k configures the adapter for normal operation; anything
         /// else (VPW) is unsupported, so detection skips this device for those buses.
         /// </summary>
-        public override async Task<bool> SetProtocol(BusProtocol protocol)
+        protected internal override async Task<bool> SetProtocol(BusProtocol protocol)
         {
             if (protocol != BusProtocol.Can500k)
             {
@@ -142,12 +142,12 @@ namespace PcmHacking
         /// Monitoring needs nothing special: the adapter has no acceptance filter, so every frame on
         /// the bus already arrives.
         /// </summary>
-        public override async Task<bool> BeginMonitor(BusProtocol protocol)
+        protected internal override async Task<bool> BeginMonitor(BusProtocol protocol)
         {
             return await this.SetProtocol(protocol);
         }
 
-        public override async Task<bool> SendMessage(Message message)
+        protected internal override async Task<bool> SendMessage(Message message)
         {
             if (!this.canChannelReady)
             {
@@ -155,7 +155,7 @@ namespace PcmHacking
             }
 
             // Log the whole payload once; the individual ISO-TP frames are plumbing.
-            this.Logger.AddDebugMessage($"TX: {this.TxCanId:X3} {message.GetBytes().ToHex()}");
+            this.LogSentCan(message);
             return await this.isoTp.SendMessage(message);
         }
 
@@ -176,15 +176,15 @@ namespace PcmHacking
                     return;
                 }
 
-                if (this.Enqueue(assembled, logReceived: false))
+                if (this.Enqueue(assembled, this.DescribeReceivedCan))
                 {
-                    this.Logger.AddDebugMessage($"RX: {this.RxCanId:X3} {assembled.GetBytes().ToHex()}");
                     return;
                 }
             }
         }
 
-        public override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
+
+        protected internal override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
             TimeoutScenario previous = this.currentTimeoutScenario;
             this.currentTimeoutScenario = scenario;
@@ -192,7 +192,7 @@ namespace PcmHacking
             return Task.FromResult(previous);
         }
 
-        public override void ClearMessageBuffer()
+        protected internal override void ClearMessageBuffer()
         {
             this.Port.DiscardBuffers();
         }
@@ -203,7 +203,7 @@ namespace PcmHacking
             return Task.FromResult(false);
         }
 
-        public override Task<byte?> ReadBroadcastState(byte command)
+        protected internal override Task<byte?> ReadBroadcastState(byte command)
         {
             // CAN PCMs answer a $A2 request with $E2 rather than broadcasting unprompted, so this
             // passive listen cannot find them.

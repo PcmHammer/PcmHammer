@@ -48,7 +48,7 @@ namespace PcmHacking
         /// <summary>RequestDownload data format identifier: 0x00 as-is, 0x10 compressed.</summary>
         public byte DataFormat { get; }
 
-        public FlashModule(string name, byte[] data, int headerLength = 0, byte dataFormat = Gmlan.DataFormatUncompressed)
+        public FlashModule(string name, byte[] data, int headerLength = 0, byte dataFormat = GMLAN.DataFormatUncompressed)
         {
             this.Name = name;
             this.Data = data ?? throw new ArgumentNullException(nameof(data));
@@ -108,7 +108,7 @@ namespace PcmHacking
                     Buffer.BlockCopy(masterImage, segment.Start, module, headerLength, segment.Length);
                     modules.Add(new FlashModule(segment.Name, module, headerLength));
                 }
-                else if (pcmInfo.BootLoaderModuleDataFormat == Gmlan.DataFormatCompressed)
+                else if (pcmInfo.BootLoaderModuleDataFormat == GMLAN.DataFormatCompressed)
                 {
                     modules.Add(new FlashModule(
                         segment.Name, Compress(masterImage, segment), 0, pcmInfo.BootLoaderModuleDataFormat));
@@ -141,7 +141,7 @@ namespace PcmHacking
             {
                 string name = i < pcmInfo.SlaveModules.Count ? pcmInfo.SlaveModules[i].Target : "slave module " + (i + 1);
                 modules.Add(E92ModuleCodec.IsWrapped(slaveImages[i])
-                    ? new FlashModule(name, slaveImages[i], 0, Gmlan.DataFormatCompressed)
+                    ? new FlashModule(name, slaveImages[i], 0, GMLAN.DataFormatCompressed)
                     : new FlashModule(name, slaveImages[i], i == 0 ? pcmInfo.BootLoaderSlaveHeaderLength : 0));
             }
 

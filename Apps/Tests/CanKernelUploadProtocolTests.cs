@@ -16,7 +16,7 @@ namespace Tests
     [TestClass]
     public class CanKernelUploadProtocolTests
     {
-        private static readonly Gmlan Gmlan = new Gmlan();
+        private static readonly GMLAN Builder = new GMLAN();
 
         // ---- Selection ----
 
@@ -42,7 +42,7 @@ namespace Tests
             var protocol = new E38KernelUploadProtocol();
             byte[] payload = { 0xBE, 0xEF };
 
-            CanKernelUpload upload = protocol.BuildUpload(Gmlan, payload, 0x003FC430, 0x003FC434, maxBlockSize: 4096);
+            CanKernelUpload upload = protocol.BuildUpload(Builder,payload, 0x003FC430, 0x003FC434, maxBlockSize: 4096);
 
             Assert.AreEqual(1, upload.Blocks.Count);
             Assert.IsTrue(upload.Blocks[0].IsExecuting);
@@ -61,7 +61,7 @@ namespace Tests
             // blockSize = maxBlockSize - 10 = 4. 10 bytes -> two full blocks + a 2-byte tail.
             byte[] payload = Enumerable.Range(0, 10).Select(i => (byte)i).ToArray();
 
-            CanKernelUpload upload = protocol.BuildUpload(Gmlan, payload, 0x00FF8000, 0x00FF8000, maxBlockSize: 14);
+            CanKernelUpload upload = protocol.BuildUpload(Builder,payload, 0x00FF8000, 0x00FF8000, maxBlockSize: 14);
 
             Assert.AreEqual(3, upload.Blocks.Count);
 
@@ -91,7 +91,7 @@ namespace Tests
             var protocol = new P05cKernelUploadProtocol();
             byte[] payload = { 0xDE, 0xAD, 0xBE, 0xEF, 0x01 };
 
-            CanKernelUpload upload = protocol.BuildUpload(Gmlan, payload, 0x00FF6000, 0x00FF6000, maxBlockSize: 4096);
+            CanKernelUpload upload = protocol.BuildUpload(Builder,payload, 0x00FF6000, 0x00FF6000, maxBlockSize: 4096);
 
             Assert.AreEqual(2, upload.Blocks.Count);
 
@@ -113,7 +113,7 @@ namespace Tests
             // blockSize = maxBlockSize - 6 = 4. 10 bytes -> 4 + 4 + 2, then the bare execute frame.
             byte[] payload = Enumerable.Range(0, 10).Select(i => (byte)i).ToArray();
 
-            CanKernelUpload upload = protocol.BuildUpload(Gmlan, payload, 0x00FF6000, 0x00FF6000, maxBlockSize: 10);
+            CanKernelUpload upload = protocol.BuildUpload(Builder,payload, 0x00FF6000, 0x00FF6000, maxBlockSize: 10);
 
             Assert.AreEqual(4, upload.Blocks.Count);
             AssertCopyBlock(upload.Blocks[0], 0x00FF6000, new byte[] { 0, 1, 2, 3 });

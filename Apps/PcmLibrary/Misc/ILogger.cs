@@ -46,4 +46,28 @@ namespace PcmHacking
 
         void StatusUpdateReset();
     }
+
+    /// <summary>
+    /// A logger whose views can show links. User messages with links (<c>[text](address)</c>, see
+    /// <see cref="LogText"/>) reach it as written; every other logger gets them as plain text.
+    /// </summary>
+    /// <remarks>
+    /// A logger opts in only when every view its messages reach can show links, or turns the ones
+    /// that cannot into plain text with <see cref="LogText.ToPlainText"/>.
+    /// </remarks>
+    public interface ILinkLogger : ILogger
+    {
+    }
+
+    public static class LoggerExtensions
+    {
+        /// <summary>
+        /// Add a user message that has links. A logger that can show them gets the message as written;
+        /// any other gets the plain text, with each address once at the end.
+        /// </summary>
+        public static void AddUserMessageWithLinks(this ILogger logger, string message)
+        {
+            logger.AddUserMessage(logger is ILinkLogger ? message : LogText.ToPlainText(message));
+        }
+    }
 }

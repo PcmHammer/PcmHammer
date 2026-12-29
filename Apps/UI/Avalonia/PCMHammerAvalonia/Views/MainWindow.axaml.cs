@@ -145,7 +145,7 @@ public partial class MainWindow : ChromeWindow
     {
         SelectableTextBlock log = ActiveLogText;
         string? query = SearchBox.Text;
-        var matches = LogSearch.FindLines(log.Text, query);
+        var matches = LogSearch.FindLines(PcmHacking.UI.LogLinks.GetShownText(log), query);
         if (matches.Count == 0)
         {
             log.ClearSelection();

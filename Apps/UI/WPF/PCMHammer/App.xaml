@@ -44,7 +44,7 @@
                 <Setter Property="ItemTemplate">
                     <Setter.Value>
                         <DataTemplate>
-                            <TextBlock Text="{Binding}" TextWrapping="NoWrap"/>
+                            <TextBlock helpers:LogListBehaviors.LinkText="{Binding}" TextWrapping="NoWrap"/>
                         </DataTemplate>
                     </Setter.Value>
                 </Setter>

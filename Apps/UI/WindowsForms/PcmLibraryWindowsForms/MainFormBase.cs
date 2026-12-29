@@ -197,12 +197,10 @@ namespace PcmHacking
                 this.SetSelectedDeviceText("Connecting, please wait...");
             });
 
-            Protocol protocol = new Protocol();
+            Protocol protocol = new Protocol(device, this);
             this.vehicle = new Vehicle(
-                device,
                 protocol,
                 this,
-                new ToolPresentNotifier(device, protocol, this),
                 string.Empty); //Logic will treat an empty string as a trigger method to fetch path.
 
             // Prompt for the key of a PCM with external 40-bit security (e.g. E92): the library shows

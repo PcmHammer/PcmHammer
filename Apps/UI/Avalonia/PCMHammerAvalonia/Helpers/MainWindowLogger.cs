@@ -7,7 +7,8 @@ using System.Text;
 
 namespace PCMHammerAvalonia.Helpers;
 
-public class MainWindowLogger : ILogger, IDisposable
+// ILinkLogger: the Results and Debug panes show links (LogLinks), and copy and save give plain text.
+public class MainWindowLogger : ILinkLogger, IDisposable
 {
     private readonly MainWindowViewModel _viewModel;
 

@@ -9,6 +9,7 @@
         mc:Ignorable="d"
         WindowStartupLocation="CenterOwner"
         Width="640" Height="520" MinWidth="420" MinHeight="320"
+        Icon="/Assets/0411_256px.ico"
         Title="Bus Monitor">
     <views:BusMonitorView/>
 </Window>

@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace PcmHacking
@@ -57,7 +58,14 @@ namespace PcmHacking
         public static readonly Message AVT_BLOCK_TX_ACK         = new Message(new byte[] { 0xF3, 0x60 }); // F3 60
 
         /// <summary>Current bus protocol; drives the send/receive format in this class.</summary>
-        protected BusProtocol CurrentProtocol { get; private set; } = BusProtocol.VPW;
+        /// <remarks>Volatile underneath because the background reader reads it.</remarks>
+        protected BusProtocol CurrentProtocol
+        {
+            get => this.currentProtocol;
+            private set => this.currentProtocol = value;
+        }
+
+        private volatile BusProtocol currentProtocol = BusProtocol.VPW;
 
         // CAN target addresses. Default to the standard OBD2 PCM IDs (from the shared CanId
         // constants), but are settable so the command layer can address a different module or ID.
@@ -79,16 +87,44 @@ namespace PcmHacking
         /// <summary>No-progress wait the ISO-TP transport applies (the same budget ReadAVTPacket uses).</summary>
         public int ReceiveTimeoutMilliseconds => this.receiveTimeoutMs;
 
-        // Serial bytes drained from the port but not yet parsed into whole AVT CAN packets. The CAN
-        // receive path reads the port in bulk and slices frames out of this, so it pays the serial
-        // round-trip once per burst rather than per frame. Only the CAN path uses it; VPW reads still
-        // go through ReadAVTPacket.
-        private readonly List<byte> canRxBuffer = new List<byte>();
-
         // Software ISO-TP over this device's raw CAN frames. The AVT firmware can do ISO-TP itself
         // (ISO-15765 mode) but only delivered the first frame of a multi-frame response, so we run
         // it in raw-frame mode and reassemble here, presenting whole payloads like every device.
         private readonly IsoTpTransport isoTp;
+
+        // ---- Background reader ----
+        //
+        // Once the device is set up the reader is the only thing that reads the port. It reads in
+        // bulk and splits the stream into AVT packets, which are framed the same way on VPW and CAN:
+        // data packets are bus traffic and go to the message queue (through ISO-TP on CAN), and the
+        // rest - the device's own replies and notifications - go to deviceReplies, where
+        // ReadAVTPacket takes them.
+
+        // Bytes read from the port that do not yet make a whole packet.
+        private readonly List<byte> rxBuffer = new List<byte>();
+
+        // When the last byte arrived, as a Stopwatch timestamp.
+        private long lastByteTimestamp;
+
+        // How long an incomplete packet waits for the rest, as the old packet read did.
+        private const int PacketBodyTimeoutMilliseconds = 2000;
+
+        // How long one pass of the reader waits for bytes before checking whether it should stop.
+        private const int ReaderWaitMilliseconds = 50;
+
+        private readonly AsyncQueue<Response<Message>> deviceReplies = new AsyncQueue<Response<Message>>(64);
+
+        // While monitoring CAN, every frame goes here, whatever its id, for ReceiveCanFrame.
+        private readonly AsyncQueue<(uint id, byte[] frame)> monitoredFrames = new AsyncQueue<(uint id, byte[] frame)>(4096);
+        private volatile bool monitoring;
+
+        // Set while a CAN configuration command waits for its acknowledgement to finish arriving.
+        // The reader drops what it reads unparsed meanwhile, as the configuration code always has.
+        private volatile bool drainingConfigAck;
+
+        // One packet on the wire at a time: the reader sends Flow Control while a send may be in
+        // progress, and a packet goes out in several writes.
+        private readonly SemaphoreSlim writeLock = new SemaphoreSlim(1, 1);
 
         public AvtDevice(IPort port, ILogger logger) : base(port, logger)
         {
@@ -97,7 +133,10 @@ namespace PcmHacking
             this.Supports4X = true;
             this.SupportsSingleDpidLogging = true;
             this.SupportsStreamLogging = true;
-            this.isoTp = new IsoTpTransport(this);
+
+            // The reader hands every frame to the transport, so it never reads the port itself.
+            this.isoTp = new IsoTpTransport(this, pushed: true, log: this.Logger.AddDebugMessage);
+            this.WatchForLostReplies(this.isoTp);
         }
 
         public override string GetDeviceType()
@@ -108,6 +147,13 @@ namespace PcmHacking
         public override async Task<bool> Initialize()
         {
             this.Logger.AddDebugMessage("Initializing " + this.ToString());
+
+            // Initializing resets the device and reads its replies directly, so a reader from an
+            // earlier initialization stops first.
+            this.StopReader();
+            this.rxBuffer.Clear();
+            this.deviceReplies.Clear();
+            this.monitoring = false;
 
             Response<Message> m;
 
@@ -164,6 +210,8 @@ namespace PcmHacking
 
             await AVTSetup();
 
+            // From here on the reader is the only thing that reads the port.
+            this.StartReader();
             return true;
         }
 
@@ -171,7 +219,7 @@ namespace PcmHacking
         {
             Response<Message> m;
             this.Logger.AddDebugMessage("Sending 'reset' message.");
-            await this.Port.Send(AvtDevice.AVT_RESET.GetBytes());
+            await this.WriteCommand(AvtDevice.AVT_RESET.GetBytes());
             m = await ReadAVTPacket();
             if (m.Status == ResponseStatus.Success)
             {
@@ -213,7 +261,7 @@ namespace PcmHacking
         /// only the scan-probe budget (Detect) differs from the existing 1000 ms default, so normal
         /// operations are unchanged.
         /// </summary>
-        public override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
+        protected internal override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
             TimeoutScenario previous = this.currentTimeoutScenario;
             this.currentTimeoutScenario = scenario;
@@ -248,6 +296,13 @@ namespace PcmHacking
         /// </summary>
         async private Task<Response<Message>> ReadAVTPacket()
         {
+            if (this.ReaderRunning)
+            {
+                // The reader has already split the stream: bus traffic is in the message queue, and
+                // this takes the device's next reply.
+                (bool ok, Response<Message> reply) = await this.deviceReplies.DequeueAsync(this.receiveTimeoutMs);
+                return ok ? reply : Response.Create(ResponseStatus.Timeout, (Message)null!);
+            }
 
             //this.Logger.AddDebugMessage("Trace: ReadAVTPacket");
             int length = 0;
@@ -308,7 +363,7 @@ namespace PcmHacking
                             length = rx[0] & 0x0F;
                             byte[] r = new byte[length];
                             await this.Port.Receive(r, 0, 1);
-                            this.Logger.AddDebugMessage("RX: Invalid command. Packet that began with  " + r.ToHex() + " was rejected by the AVT");
+                            this.Logger.AddDebugMessage("AVT: invalid command. Packet that began with  " + r.ToHex() + " was rejected by the AVT");
                             return Response.Create(ResponseStatus.Error, new Message(r));
                         case 0x6: // avt filter
                             length = rx[0] & 0x0F;
@@ -328,7 +383,7 @@ namespace PcmHacking
                             status = false;
                             break;
                         default:
-                            this.Logger.AddDebugMessage("RX: Unhandled packet type " + type + ". Add support to ReadAVTPacket()");
+                            this.Logger.AddDebugMessage("AVT: unhandled packet type " + type + ". Add support to ReadAVTPacket()");
                             status = false; // all non-zero high nibble type bytes have no status
                             break;
                     }
@@ -347,7 +402,7 @@ namespace PcmHacking
             {
                 length--;
                 await this.Port.Receive(rx, 0, 1);
-                if (rx[0] != 0) this.Logger.AddDebugMessage("RX: bad packet status: " + rx[0].ToString("X2"));
+                if (rx[0] != 0) this.Logger.AddDebugMessage("AVT: bad packet status: " + rx[0].ToString("X2"));
             }
 
             if (length <= 0) {
@@ -383,30 +438,39 @@ namespace PcmHacking
             byte[] txb = { 0x12 };
             int length = message.GetBytes().Length;
 
-            if (length > 0xFF)
+            await this.writeLock.WaitAsync();
+            try
             {
-                await this.Port.Send(txb);
-                txb[0] = unchecked((byte)(length >> 8));
-                await this.Port.Send(txb);
-                txb[0] = unchecked((byte)(length & 0xFF));
-                await this.Port.Send(txb);
+                if (length > 0xFF)
+                {
+                    await this.Port.Send(txb);
+                    txb[0] = unchecked((byte)(length >> 8));
+                    await this.Port.Send(txb);
+                    txb[0] = unchecked((byte)(length & 0xFF));
+                    await this.Port.Send(txb);
+                }
+                else if (length > 0x0F)
+                {
+                    txb[0] = (byte)(0x11);
+                    await this.Port.Send(txb);
+                    txb[0] = unchecked((byte)(length & 0xFF));
+                    await this.Port.Send(txb);
+                }
+                else
+                {
+                    txb[0] = unchecked((byte)(length & 0x0F));
+                    await this.Port.Send(txb);
+                }
+
+                //this.Logger.AddDebugMessage("send: " + message.GetBytes().ToHex());
+                await this.Port.Send(message.GetBytes());
+                this.NotePortActivity();
             }
-            else if (length > 0x0F)
+            finally
             {
-                txb[0] = (byte)(0x11);
-                await this.Port.Send(txb);
-                txb[0] = unchecked((byte)(length & 0xFF));
-                await this.Port.Send(txb);
-            }
-            else
-            {
-                txb[0] = unchecked((byte)(length & 0x0F));
-                await this.Port.Send(txb);
+                this.writeLock.Release();
             }
 
-            //this.Logger.AddDebugMessage("send: " + message.GetBytes().ToHex());
-            await this.Port.Send(message.GetBytes());
-            
             return Response.Create(ResponseStatus.Success, message);
         }
 
@@ -418,7 +482,7 @@ namespace PcmHacking
             //this.Logger.AddDebugMessage("AVTSetup called");
 
             this.Logger.AddDebugMessage("Disable AVT Acks");
-            await this.Port.Send(AVT_DISABLE_TX_ACK.GetBytes());
+            await this.WriteCommand(AVT_DISABLE_TX_ACK.GetBytes());
             Response<Message> m = await this.FindResponse(AVT_DISABLE_TX_ACK_OK);
             if (m.Status == ResponseStatus.Success)
             {
@@ -432,7 +496,7 @@ namespace PcmHacking
             }
 
             this.Logger.AddDebugMessage("Configure AVT filter");
-            await this.Port.Send(AVT_FILTER_DEST.GetBytes());
+            await this.WriteCommand(AVT_FILTER_DEST.GetBytes());
             m = await this.FindResponse(AVT_FILTER_DEST_OK);
             if (m.Status == ResponseStatus.Success)
             {
@@ -451,53 +515,249 @@ namespace PcmHacking
         /// <summary>
         /// Send a message, wait for a response, return the response.
         /// </summary>
-        public override async Task<bool> SendMessage(Message message)
+        protected internal override async Task<bool> SendMessage(Message message)
         {
             if (this.CurrentProtocol == BusProtocol.Can500k)
             {
                 // Log the whole payload once; the individual ISO-TP frames are plumbing.
-                this.Logger.AddDebugMessage($"TX: {this.TxCanId:X3} {message.GetBytes().ToHex()}");
+                this.LogSentCan(message);
                 return await this.isoTp.SendMessage(message);
             }
 
-            this.Logger.AddDebugMessage("TX: " + message.GetBytes().ToHex());
+            this.LogSent(message);
             await SendAVTPacket(message);
             return true;
         }
 
+        /// <summary>
+        /// Only before the reader starts, which is before any CAN traffic: read one VPW packet and
+        /// queue it.
+        /// </summary>
         protected async override Task Receive()
         {
-            if (this.CurrentProtocol == BusProtocol.Can500k)
-            {
-                // Keep reassembling until the active inbound filter accepts one (the reply we are
-                // waiting for) or the bus goes quiet, so a burst of off-conversation traffic is
-                // filtered out without being mistaken for silence.
-                while (true)
-                {
-                    Message? assembled = await this.isoTp.ReceiveMessage();
-                    if (assembled == null)
-                    {
-                        return;
-                    }
-
-                    // Report the reassembled payload once; the ISO-TP frames are hidden.
-                    if (this.Enqueue(assembled, logReceived: false))
-                    {
-                        this.Logger.AddDebugMessage($"RX: {this.RxCanId:X3} {assembled.GetBytes().ToHex()}");
-                        return;
-                    }
-                }
-            }
-
             Response<Message> response = await ReadAVTPacket();
             if (response.Status == ResponseStatus.Success)
             {
-                this.Logger.AddDebugMessage("RX: " + response.Value.GetBytes().ToHex());
                 this.Enqueue(response.Value);
                 return;
             }
 
             this.Logger.AddDebugMessage("AVT: no message waiting.");
+        }
+
+        /// <inheritdoc/>
+        protected override int ReaderReceiveTimeoutMilliseconds => this.receiveTimeoutMs;
+
+        /// <summary>
+        /// One pass of the background reader: take whatever bytes have arrived and handle each
+        /// whole packet.
+        /// </summary>
+        protected override async Task ReadOnce(CancellationToken cancellationToken)
+        {
+            int available = await this.WaitForBytes(ReaderWaitMilliseconds, cancellationToken);
+            if (available > 0)
+            {
+                byte[] buffer = new byte[available];
+                int read = await this.Port.Receive(buffer, 0, available);
+                if (read > 0)
+                {
+                    Interlocked.Exchange(ref this.lastByteTimestamp, Stopwatch.GetTimestamp());
+
+                    if (this.drainingConfigAck)
+                    {
+                        // A CAN configuration acknowledgement is arriving: see SendCanConfig.
+                        this.rxBuffer.Clear();
+                        return;
+                    }
+
+                    for (int i = 0; i < read; i++)
+                    {
+                        this.rxBuffer.Add(buffer[i]);
+                    }
+                }
+            }
+
+            while (this.TryTakePacket(out byte header, out byte[] payload, out bool isData))
+            {
+                await this.HandlePacket(header, payload, isData);
+            }
+
+            if (this.rxBuffer.Count == 0)
+            {
+                return;
+            }
+
+            long sinceLastByte = Stopwatch.GetTimestamp() - Interlocked.Read(ref this.lastByteTimestamp);
+            if (sinceLastByte * 1000 / Stopwatch.Frequency > PacketBodyTimeoutMilliseconds)
+            {
+                this.Logger.AddDebugMessage($"AVT: dropped {this.rxBuffer.Count} bytes of an incomplete packet: {this.rxBuffer.ToArray().ToHex()}");
+                this.rxBuffer.Clear();
+            }
+            else
+            {
+                // A packet is part way in: the conversation is still moving.
+                this.NoteProgress();
+            }
+        }
+
+        /// <summary>
+        /// Take one whole packet from the front of <see cref="rxBuffer"/>. Returns false until the
+        /// whole packet has arrived.
+        /// </summary>
+        private bool TryTakePacket(out byte header, out byte[] payload, out bool isData)
+        {
+            header = 0;
+            payload = Array.Empty<byte>();
+            isData = false;
+
+            if (this.rxBuffer.Count == 0 ||
+                !this.TryDecodePacketLength(out int headerLength, out int payloadLength, out isData))
+            {
+                return false;
+            }
+
+            int total = headerLength + payloadLength;
+            if (this.rxBuffer.Count < total)
+            {
+                return false;
+            }
+
+            header = this.rxBuffer[0];
+            payload = new byte[payloadLength];
+            this.rxBuffer.CopyTo(headerLength, payload, 0, payloadLength);
+            this.rxBuffer.RemoveRange(0, total);
+            return true;
+        }
+
+        /// <summary>
+        /// Sort one packet: bus traffic goes to the message queue (through ISO-TP on CAN), and the
+        /// device's own replies and notifications go to <see cref="deviceReplies"/>.
+        /// </summary>
+        private async Task HandlePacket(byte header, byte[] payload, bool isData)
+        {
+            if (!isData)
+            {
+                this.deviceReplies.Enqueue(this.DescribeDeviceReply(header, payload));
+                return;
+            }
+
+            if (this.CurrentProtocol == BusProtocol.Can500k)
+            {
+                await this.HandleCanFrame(payload);
+                return;
+            }
+
+            // VPW: the first byte is the receive status, which is zero for a clean frame.
+            if (payload.Length > 0 && payload[0] != 0)
+            {
+                this.Logger.AddDebugMessage("AVT: bad packet status: " + payload[0].ToString("X2"));
+            }
+
+            if (payload.Length < 2)
+            {
+                this.Logger.AddDebugMessage("Not reading " + (payload.Length - 1) + " byte packet");
+                return;
+            }
+
+            byte[] frame = new byte[payload.Length - 1];
+            Buffer.BlockCopy(payload, 1, frame, 0, frame.Length);
+            this.Enqueue(new Message(frame));
+        }
+
+        /// <summary>
+        /// The reply ReadAVTPacket hands back for a packet that is not bus traffic, with the same
+        /// log lines it has always written.
+        /// </summary>
+        private Response<Message> DescribeDeviceReply(byte header, byte[] payload)
+        {
+            int type = header >> 4;
+            switch (type)
+            {
+                case 0x3:
+                    this.Logger.AddDebugMessage("AVT: invalid command. Packet that began with  " + payload.ToHex() + " was rejected by the AVT");
+                    return Response.Create(ResponseStatus.Error, new Message(payload));
+
+                case 0x2:
+                case 0x6:
+                case 0x8:
+                case 0x9:
+                case 0xC:
+                    break;
+
+                default:
+                    this.Logger.AddDebugMessage("AVT: unhandled packet type " + type + ". Add support to the AVT reader");
+                    break;
+            }
+
+            if (payload.Length == 0)
+            {
+                this.Logger.AddDebugMessage("Not reading 0 byte packet");
+                return Response.Create(ResponseStatus.Error, (Message)null!);
+            }
+
+            // Rare outside setup, and the only record of what the interface said.
+            this.Logger.AddDebugMessage($"AVT: {header:X2} {payload.ToHex()}");
+            return Response.Create(ResponseStatus.Success, new Message(payload));
+        }
+
+        /// <summary>
+        /// One received CAN frame, as [flags|channel][id_hi][id_lo][data]: to the monitor, or to
+        /// ISO-TP and then the queue.
+        /// </summary>
+        private async Task HandleCanFrame(byte[] payload)
+        {
+            if (payload.Length < 3)
+            {
+                // Too short to carry an id: a transmit ack, or a runt.
+                this.CountDropped();
+                return;
+            }
+
+            uint id = (uint)(((payload[1] << 8) | payload[2]) & 0x7FF);
+            byte[] frame = new byte[payload.Length - 3];
+            Buffer.BlockCopy(payload, 3, frame, 0, frame.Length);
+
+            if (this.monitoring)
+            {
+                this.monitoredFrames.Enqueue((id, frame));
+                return;
+            }
+
+            // The address check by CAN id happens here, frame by frame, before anything is put
+            // together.
+            (bool ours, Message? message) = await this.isoTp.OnFrame(id, frame);
+            if (!ours)
+            {
+                this.CountDropped();
+                return;
+            }
+
+            if (message == null)
+            {
+                // Part of a message, or flow control for a send: the conversation is still moving.
+                this.NoteProgress();
+                return;
+            }
+
+            // Report the reassembled payload once; the ISO-TP frames are hidden.
+            this.Enqueue(message, this.DescribeReceivedCan);
+        }
+
+        /// <summary>
+        /// Send interface command bytes as they are, one command on the wire at a time.
+        /// </summary>
+        private async Task WriteCommand(byte[] command)
+        {
+            await this.writeLock.WaitAsync();
+            try
+            {
+                await this.Port.Send(command);
+                this.NotePortActivity();
+            }
+            finally
+            {
+                this.writeLock.Release();
+            }
         }
         
         /// <summary>
@@ -512,29 +772,37 @@ namespace PcmHacking
             if (newSpeed == VPWSpeed.Standard)
             {
                 this.Logger.AddDebugMessage("AVT setting VPW 1X");
-                await this.Port.Send(AvtDevice.AVT_1X_SPEED.GetBytes());
+                await this.WriteCommand(AvtDevice.AVT_1X_SPEED.GetBytes());
                 await ReadAVTPacket(); // C1 00 (switched to 1x)
             }
             else
             {
                 await ReadAVTPacket(); // 23 83 00 20 AVT generated response from generic PCM switch high speed command in Vehicle.cs
                 this.Logger.AddDebugMessage("AVT setting VPW 4X");
-                await this.Port.Send(AvtDevice.AVT_4X_SPEED.GetBytes());
+                await this.WriteCommand(AvtDevice.AVT_4X_SPEED.GetBytes());
                 await ReadAVTPacket(); // C1 01 (switched to 4x)
             }
 
             return true;
         }
 
-        public override void ClearMessageBuffer()
+        protected internal override void ClearMessageBuffer()
         {
-            this.canRxBuffer.Clear();
+            if (this.ReaderRunning)
+            {
+                // The reader owns the port and keeps it empty; discarding under it would cut a
+                // packet in half. Stale device replies are what is left to clear.
+                this.deviceReplies.Clear();
+                return;
+            }
+
+            this.rxBuffer.Clear();
             this.Port.DiscardBuffers();
             System.Threading.Thread.Sleep(50);
         }
 
         // This needs testing, but in theory should work.
-        public override async Task<byte?> ReadBroadcastState(byte command)
+        protected internal override async Task<byte?> ReadBroadcastState(byte command)
         {
             this.ClearMessageQueue();
             Message incoming = await ReceiveMessage();
@@ -559,7 +827,7 @@ namespace PcmHacking
         /// Begin monitoring. The destination filter set at startup only passes frames addressed to
         /// the tool, so a passive monitor would see its own conversation rather than the bus.
         /// </summary>
-        public override async Task<bool> BeginMonitor(BusProtocol protocol)
+        protected internal override async Task<bool> BeginMonitor(BusProtocol protocol)
         {
             if (!await this.SetProtocol(protocol))
             {
@@ -580,13 +848,20 @@ namespace PcmHacking
                 // and permanently so if anything interrupts the pair.
                 await SendCanConfig(AVT_CAN0_MASK0_ANY.GetBytes(), "CAN0 mask0 any 11-bit id");
                 await SendCanConfig(AVT_CAN0_ACCEPT_ANY.GetBytes(), "CAN0 accept any id");
+
+                // From here every frame goes to ReceiveCanFrame rather than ISO-TP.
+                this.monitoredFrames.Clear();
+                this.monitoring = true;
             }
 
             return true;
         }
 
-        public override async Task EndMonitor()
+        protected internal override async Task EndMonitor()
         {
+            this.monitoring = false;
+            this.monitoredFrames.Clear();
+
             if (this.CurrentProtocol == BusProtocol.VPW)
             {
                 await this.RestoreBusFilters();
@@ -609,7 +884,7 @@ namespace PcmHacking
         /// There is a source match byte alongside it (5C), AND'ed with this one. Nothing here sets
         /// it, so it stays at its don't-care default.
         /// </remarks>
-        public override async Task<bool> SetBusFilters(IReadOnlyList<BusFilter> filters)
+        protected internal override async Task<bool> SetBusFilters(IReadOnlyList<BusFilter> filters)
         {
             // Null once disposed, and this runs on paths that can outlive the window closing.
             if (this.CurrentProtocol != BusProtocol.VPW || this.Port == null)
@@ -624,7 +899,7 @@ namespace PcmHacking
                 destination = destinations[0];
             }
 
-            await this.Port.Send(new byte[] { 0x52, 0x5B, destination });
+            await this.WriteCommand(new byte[] { 0x52, 0x5B, destination });
 
             Response<Message> confirmation =
                 await this.FindResponse(new Message(new byte[] { 0x5B, destination }));
@@ -642,7 +917,7 @@ namespace PcmHacking
             return true;
         }
 
-        public override Task<bool> RestoreBusFilters()
+        protected internal override Task<bool> RestoreBusFilters()
         {
             return this.CurrentProtocol == BusProtocol.VPW
                 ? this.SetBusFilters(BusFilters.VPW)
@@ -650,11 +925,22 @@ namespace PcmHacking
         }
 
         /// <summary>
+        /// What the user is told when the app asks an AVT 838 for CAN, with the recommended interface
+        /// linked (<see cref="DeviceCatalog.RecommendedDeviceLinks"/>).
+        /// </summary>
+        internal static readonly string Avt838CanNotSupportedMessage =
+            "The AVT 838 is VPW only and cannot be used with CAN-bus PCMs. For CAN, use an AVT 842 or 852, " +
+            "or the recommended device, " + DeviceCatalog.RecommendedDeviceLinks;
+
+        // True once the user has been told this AVT 838 cannot use CAN.
+        private bool canRefusalReported;
+
+        /// <summary>
         /// Select the bus protocol the device communicates on. For CAN the AVT enters CAN mode and
         /// is configured for 500 kbaud raw frames; software ISO-TP (IsoTpTransport) does the
         /// segmentation and reassembly.
         /// </summary>
-        public override async Task<bool> SetProtocol(BusProtocol protocol)
+        protected internal override async Task<bool> SetProtocol(BusProtocol protocol)
         {
             if (protocol == this.CurrentProtocol)
             {
@@ -665,15 +951,29 @@ namespace PcmHacking
             {
                 // The 838 is VPW-only hardware; only the 842 and 852 have a CAN transceiver. Fail with
                 // a clear reason rather than sending a CAN command the 838 cannot honour and relying on
-                // it to reject it.
+                // it to reject it. Detection asks again at every connection poll, so the reason is
+                // given once, as the ELM's is.
                 if (this.Model == 838)
                 {
-                    this.Logger.AddUserMessage("The AVT 838 is VPW only and cannot be used with CAN-bus PCMs; an AVT 842 or 852 is required.");
+                    if (!this.canRefusalReported)
+                    {
+                        this.canRefusalReported = true;
+                        this.Logger.AddUserMessageWithLinks(Avt838CanNotSupportedMessage);
+                    }
+
                     return false;
                 }
 
-                await this.Port.DiscardBuffers();
-                await this.Port.Send(AVT_ENTER_CAN_MODE.GetBytes());
+                if (this.ReaderRunning)
+                {
+                    this.deviceReplies.Clear();
+                }
+                else
+                {
+                    await this.Port.DiscardBuffers();
+                }
+
+                await this.WriteCommand(AVT_ENTER_CAN_MODE.GetBytes());
                 Response<Message> m = await ReadAVTPacket();
                 if (m.Status != ResponseStatus.Success)
                 {
@@ -701,7 +1001,7 @@ namespace PcmHacking
             {
                 if (this.Model != 838)
                 {
-                    await this.Port.Send(AVT_ENTER_VPW_MODE.GetBytes());
+                    await this.WriteCommand(AVT_ENTER_VPW_MODE.GetBytes());
                     Response<Message> m = await FindResponse(AVT_VPW);
                     if (m.Status != ResponseStatus.Success)
                     {
@@ -745,6 +1045,36 @@ namespace PcmHacking
                 return;
             }
 
+            if (this.ReaderRunning)
+            {
+                // The reader drops what it reads until the line has been quiet as long as below.
+                this.drainingConfigAck = true;
+                try
+                {
+                    Interlocked.Exchange(ref this.lastByteTimestamp, Stopwatch.GetTimestamp());
+                    await this.WriteCommand(command);
+
+                    Stopwatch drain = Stopwatch.StartNew();
+                    while (drain.ElapsedMilliseconds < 1000)
+                    {
+                        long quiet = Stopwatch.GetTimestamp() - Interlocked.Read(ref this.lastByteTimestamp);
+                        if (quiet * 1000 / Stopwatch.Frequency >= 150)
+                        {
+                            break;
+                        }
+
+                        await Task.Delay(10);
+                    }
+                }
+                finally
+                {
+                    this.drainingConfigAck = false;
+                }
+
+                this.Logger.AddDebugMessage("AVT CAN config: " + description);
+                return;
+            }
+
             await port.Send(command);
 
             byte[] scratch = new byte[1];
@@ -782,96 +1112,31 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Read one raw CAN frame from the AVT. Receive format (timestamps off) is
+        /// Take one raw CAN frame while monitoring. Receive format (timestamps off) is
         /// [flags|channel][id_hi][id_lo][data]. Returns (0, empty) on timeout.
         /// </summary>
         /// <remarks>
-        /// Unlike the VPW path (ReadAVTPacket, one packet per call with a serial read per field), this
-        /// drains the whole serial buffer in one read into <see cref="canRxBuffer"/> and slices frames
-        /// out of memory. A streaming CAN read is hundreds of thousands of frames, so paying the serial
-        /// round-trip once per burst instead of ~twice per frame is what makes the read fast.
+        /// The background reader splits the stream and, while monitoring, queues every frame here.
+        /// ISO-TP does not call this: the reader hands frames to it directly.
         /// </remarks>
         public async Task<(uint id, byte[] frame)> ReceiveCanFrame()
         {
-            Stopwatch stopwatch = Stopwatch.StartNew();
-            while (true)
+            if (!this.ReaderRunning)
             {
-                // Hand back any whole frame already buffered before touching the port again.
-                if (TryDequeueCanFrame(out uint id, out byte[] frame))
-                {
-                    return (id, frame);
-                }
-
-                if (stopwatch.ElapsedMilliseconds >= this.receiveTimeoutMs)
-                {
-                    return (0u, Array.Empty<byte>());
-                }
-
-                int available = await this.Port.GetReceiveQueueSize();
-                if (available > 0)
-                {
-                    byte[] buffer = new byte[available];
-                    int read = await this.Port.Receive(buffer, 0, available);
-                    for (int i = 0; i < read; i++)
-                    {
-                        this.canRxBuffer.Add(buffer[i]);
-                    }
-                }
+                // CAN is only reachable through SetProtocol, after initialization starts the reader.
+                return (0u, Array.Empty<byte>());
             }
+
+            (bool ok, (uint id, byte[] frame) received) = await this.monitoredFrames.DequeueAsync(this.receiveTimeoutMs);
+            return ok ? received : (0u, Array.Empty<byte>());
         }
 
         /// <summary>
-        /// Pull one whole CAN data frame from the front of <see cref="canRxBuffer"/>. In CAN mode a
-        /// data frame is the short form 0x0L followed by L bytes of [flags|channel][id_hi][id_lo][data],
-        /// so a single- and multi-byte frame (including a Flow Control) are the same shape, just a
-        /// different L. Non-data packets (acks, notifications, runts) are dropped. Returns false when
-        /// the buffer does not yet hold a complete packet.
-        /// </summary>
-        private bool TryDequeueCanFrame(out uint id, out byte[] frame)
-        {
-            id = 0u;
-            frame = Array.Empty<byte>();
-
-            while (this.canRxBuffer.Count > 0)
-            {
-                if (!TryDecodePacketLength(out int headerLength, out int payloadLength, out bool isData))
-                {
-                    // The length prefix is present but the full payload has not arrived yet.
-                    return false;
-                }
-
-                int total = headerLength + payloadLength;
-                if (this.canRxBuffer.Count < total)
-                {
-                    return false;
-                }
-
-                // A CAN frame needs at least flags + id_hi + id_lo. In CAN mode there is no VPW status
-                // byte, so the payload is the CAN frame verbatim.
-                if (isData && payloadLength >= 3)
-                {
-                    id = (uint)(((this.canRxBuffer[headerLength + 1] << 8) | this.canRxBuffer[headerLength + 2]) & 0x7FF);
-                    int frameLength = payloadLength - 3;
-                    frame = new byte[frameLength];
-                    for (int i = 0; i < frameLength; i++)
-                    {
-                        frame[i] = this.canRxBuffer[headerLength + 3 + i];
-                    }
-                    this.canRxBuffer.RemoveRange(0, total);
-                    return true;
-                }
-
-                // Ack / notification / too-short to be a frame: consume it and look at the next packet.
-                this.canRxBuffer.RemoveRange(0, total);
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Decode the AVT length prefix at the front of <see cref="canRxBuffer"/>, mirroring the framing
-        /// rules in ReadAVTPacket. Reports the header byte count, the payload byte count, and whether the
-        /// packet carries data. Returns false when too few bytes are buffered to know the full length.
+        /// Decode the AVT length prefix at the front of <see cref="rxBuffer"/>, using the framing
+        /// rules ReadAVTPacket uses. Reports the header byte count, the payload byte count, and
+        /// whether the packet is bus traffic. In CAN mode a data packet is
+        /// [flags|channel][id_hi][id_lo][data]; on VPW it is a status byte and the frame. Returns
+        /// false when too few bytes are buffered to know the full length.
         /// </summary>
         private bool TryDecodePacketLength(out int headerLength, out int payloadLength, out bool isData)
         {
@@ -879,20 +1144,20 @@ namespace PcmHacking
             payloadLength = 0;
             isData = false;
 
-            byte first = this.canRxBuffer[0];
+            byte first = this.rxBuffer[0];
             switch (first)
             {
                 case 0x11: // length in the next byte
-                    if (this.canRxBuffer.Count < 2) return false;
+                    if (this.rxBuffer.Count < 2) return false;
                     headerLength = 2;
-                    payloadLength = this.canRxBuffer[1];
+                    payloadLength = this.rxBuffer[1];
                     isData = true;
                     return true;
 
                 case 0x12: // length in the next two bytes
-                    if (this.canRxBuffer.Count < 3) return false;
+                    if (this.rxBuffer.Count < 3) return false;
                     headerLength = 3;
-                    payloadLength = (this.canRxBuffer[1] << 8) | this.canRxBuffer[2];
+                    payloadLength = (this.rxBuffer[1] << 8) | this.rxBuffer[2];
                     isData = true;
                     return true;
 

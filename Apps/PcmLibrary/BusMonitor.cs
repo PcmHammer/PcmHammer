@@ -35,12 +35,12 @@ namespace PcmHacking
         // bus back to standard speed. Watched alongside the idle timeout so we follow it down immediately.
         private const byte ReturnToStandardSpeed = 0x06;
 
-        private readonly Device device;
+        private readonly Protocol protocol;
         private readonly ILogger logger;
 
-        public BusMonitor(Device device, ILogger logger)
+        public BusMonitor(Protocol protocol, ILogger logger)
         {
-            this.device = device;
+            this.protocol = protocol;
             this.logger = logger;
         }
 
@@ -48,7 +48,7 @@ namespace PcmHacking
         /// True if this run will follow a switch to VPW 4X. Requires both device support and the 4X
         /// config to be enabled; the caller checks this before starting and warns/refuses as needed.
         /// </summary>
-        public bool WillFollowFourX => this.device.Supports4X && this.device.Enable4xReadWrite;
+        public bool WillFollowFourX => this.protocol.Supports4X && this.protocol.Enable4xReadWrite;
 
         /// <summary>
         /// The two diagnostic request/response pairs plus the all-node request: 7E0/7E8 (tool to and
@@ -112,10 +112,14 @@ namespace PcmHacking
         /// frame stream somewhere an error message does not belong. The 4X transition markers stay in
         /// the stream because their value is positional: they say where in the capture the speed changed.
         /// </para>
+        /// <para>
+        /// The run holds the core's gate from start to end (<see cref="Protocol.BeginMonitor"/>), so a
+        /// request made meanwhile waits for the monitor to stop.
+        /// </para>
         /// </summary>
         public async Task RunAsync(BusProtocol protocol, IReadOnlyCollection<uint>? canAcceptIds, Action<string> onLine, CancellationToken token)
         {
-            if (!await this.device.BeginMonitor(protocol))
+            if (!await this.protocol.BeginMonitor(protocol))
             {
                 this.logger.AddUserMessage("Could not start monitoring on " + protocol + ".");
                 return;
@@ -123,8 +127,8 @@ namespace PcmHacking
 
             try
             {
-                await this.device.SetTimeout(TimeoutScenario.Detect);
-                this.device.ClearMessageQueue();
+                await this.protocol.SetTimeout(TimeoutScenario.Detect);
+                this.protocol.ClearMessageQueue();
 
                 if (protocol == BusProtocol.Can500k)
                 {
@@ -137,7 +141,7 @@ namespace PcmHacking
             }
             finally
             {
-                await this.device.EndMonitor();
+                await this.protocol.EndMonitor();
             }
         }
 
@@ -149,7 +153,7 @@ namespace PcmHacking
 
             while (!token.IsCancellationRequested)
             {
-                Message message = await this.device.ReceiveMessage();
+                Message? message = await this.protocol.Listen();
                 if (message == null)
                 {
                     if (follow && speed == VPWSpeed.FourX && (DateTime.UtcNow - lastFrame) > FourXIdleRevert)
@@ -184,13 +188,13 @@ namespace PcmHacking
         // device and restores its normal (narrow) acceptance filter, which would hide most traffic.
         private async Task SetMonitorSpeed(VPWSpeed speed)
         {
-            await this.device.SetVPWSpeed(speed);
-            await this.device.BeginMonitor(BusProtocol.VPW);
+            await this.protocol.SetVPWSpeed(speed);
+            await this.protocol.BeginMonitor(BusProtocol.VPW);
         }
 
         private async Task RunCan(IReadOnlyCollection<uint>? canAcceptIds, Action<string> onLine, CancellationToken token)
         {
-            if (!(this.device is IRawCanMonitor channel))
+            if (!this.protocol.StreamsRawCanFrames)
             {
                 this.logger.AddUserMessage("This device cannot stream raw CAN frames.");
                 return;
@@ -200,7 +204,7 @@ namespace PcmHacking
 
             while (!token.IsCancellationRequested)
             {
-                (uint id, byte[] frame) = await channel.ReceiveCanFrame();
+                (uint id, byte[] frame) = await this.protocol.ReceiveCanFrame();
                 if (frame.Length == 0)
                 {
                     continue;

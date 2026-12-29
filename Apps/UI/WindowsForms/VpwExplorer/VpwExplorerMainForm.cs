@@ -172,10 +172,7 @@ namespace PcmHacking
                 }
 
                 this.AddUserMessage("Sending " + bytes.ToArray().ToHex());
-                await this.Vehicle.SendMessage(new Message(bytes.ToArray()));
-
-                Message responseMessage;
-                while ((responseMessage = await this.Vehicle.ReceiveMessage()) != null)
+                foreach (Message responseMessage in await this.Vehicle.SendRaw(new Message(bytes.ToArray())))
                 {
                     this.AddUserMessage("Response: " + responseMessage.GetBytes().ToHex());
                 }
@@ -186,7 +183,6 @@ namespace PcmHacking
         {
             int startAddress = 0xFF8000;
             int ramSize = 32768;
-            Protocol protocol = new Protocol();
             DateTime lastStatus = DateTime.MinValue;
             DateTime lastYield = DateTime.MinValue;
 

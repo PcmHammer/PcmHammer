@@ -9,7 +9,7 @@ namespace PcmHacking
     /// Mode 3D was apparently not used for anything, so it's being taken
     /// for communications with the kernel.
     /// </summary>
-    public partial class Protocol
+    public partial class VPW
     {
         /// <summary>
         /// Create a request for the kernel version.

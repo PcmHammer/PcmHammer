@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using J2534DotNet;
 using Microsoft.Win32;
@@ -60,21 +61,36 @@ namespace PcmHacking
         public string ToolName = "";
 
         /// <summary>Current bus protocol; drives send/receive formatting for this device.</summary>
-        private BusProtocol CurrentProtocol = BusProtocol.VPW;
+        private volatile BusProtocol CurrentProtocol = BusProtocol.VPW;
 
         /// <summary>Id of the extra pass-all filter installed while monitoring; -1 when not monitoring.</summary>
         private int monitorFilterId = -1;
 
         /// <summary>True while the channel is in raw CAN mode for monitoring (not ISO15765).</summary>
-        private bool monitoringRawCan;
+        private volatile bool monitoringRawCan;
 
         // Software ISO-TP for CAN. Some J2534 firmware (e.g. OBDX) mishandles the kernel read reply
         // (a 0x75 single frame followed by a 0x36 multi-frame block), never surfacing the reassembled
         // block. Driving ISO-TP on the PC over a raw CAN channel avoids that. Flip to false to use the
         // device's native ISO15765 instead.
         private static readonly bool UseSoftwareIsoTpForCan = true;
-        private bool softwareIsoTp;
+        private volatile bool softwareIsoTp;
         private readonly IsoTpTransport isoTp;
+
+        // The background reader takes up to this many messages from the driver per call.
+        private const int ReaderBatchSize = 32;
+
+        // How long the reader's ReadMsgs waits for a first message. Zero, as J2534 intends: return
+        // what the driver holds without waiting. Raised to ShortReaderTimeoutMilliseconds for a
+        // driver that shows it reads nothing with a zero timeout; see ReadOnce.
+        private const int ShortReaderTimeoutMilliseconds = 1;
+        private int readerTimeoutMilliseconds = 0;
+
+        // While monitoring raw CAN, every frame goes here, whatever its id, for ReceiveCanFrame.
+        private readonly AsyncQueue<(uint id, byte[] frame)> monitoredFrames = new AsyncQueue<(uint id, byte[] frame)>(4096);
+
+        // The last read error the reader reported, so a persistent one is logged once, not every pass.
+        private J2534Err lastReaderError = J2534Err.STATUS_NOERROR;
 
         // CAN target addresses; default from the shared CanId constants, settable so the command
         // layer can address a different module or id.
@@ -121,7 +137,10 @@ namespace PcmHacking
             J2534Port = new J2534_Struct();
             J2534Port.Functions = new J2534();
             J2534Port.LoadedDevice = jport;
-            this.isoTp = new IsoTpTransport(this);
+
+            // The reader hands every frame to the transport, so it never reads the driver itself.
+            this.isoTp = new IsoTpTransport(this, pushed: true, log: this.Logger.AddDebugMessage);
+            this.WatchForLostReplies(this.isoTp);
 
             // Reduced from 4096+12 for the MDI2
             this.MaxSendSize = 2048 + 12;    // J2534 Standard is 4KB
@@ -143,6 +162,9 @@ namespace PcmHacking
             {
                 return;
             }
+
+            // The reader calls into the driver, so it stops before the driver is closed and unloaded.
+            this.StopReader();
 
             if (this.IsJ2534Open)
             {
@@ -174,9 +196,20 @@ namespace PcmHacking
         // it just wraps a private method that does the real work and returns a bool.
         public override async Task<bool> Initialize()
         {
+            // Initializing again closes the tool and unloads the driver, which the reader must not be
+            // calling into while it happens.
+            this.StopReader();
+
             try
             {
-                return await Task.FromResult(this.InitializeInternal());
+                bool initialized = await Task.FromResult(this.InitializeInternal());
+                if (initialized)
+                {
+                    // From here on the reader is the only thing that reads the driver.
+                    this.StartReader();
+                }
+
+                return initialized;
             }
             catch (NullReferenceException)
             {
@@ -316,7 +349,7 @@ namespace PcmHacking
         /// multi-bus scan. Now the scan-probe budget (Detect) is honored; all other scenarios keep
         /// the existing 3000 ms so normal operations are unchanged.
         /// </summary>
-        public override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
+        protected override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
             TimeoutScenario previous = this.currentTimeoutScenario;
             this.currentTimeoutScenario = scenario;
@@ -363,104 +396,186 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Read an network packet from the interface, and return a Response/Message
+        /// Nothing to read on demand: once the tool is initialized the background reader queues
+        /// every message as it arrives.
         /// </summary>
-        protected async override Task Receive()
+        protected override Task Receive()
         {
-            if (this.CurrentProtocol == BusProtocol.Can500k && this.softwareIsoTp)
-            {
-                // Software ISO-TP reassembles a whole message from raw CAN frames. Keep reassembling
-                // until the active inbound filter accepts one (the reply this exchange awaits) or the
-                // bus goes quiet; off-conversation traffic is filtered out, not mistaken for silence.
-                while (true)
-                {
-                    var assembled = await this.isoTp.ReceiveMessage();
-                    if (assembled == null)
-                    {
-                        return;
-                    }
+            return Task.CompletedTask;
+        }
 
-                    if (this.Enqueue(assembled, logReceived: false))
-                    {
-                        this.Logger.AddDebugMessage($"RX: {this.RxCanId:X3} {assembled.GetBytes().ToHex()}");
-                        return;
-                    }
-                }
+        /// <inheritdoc/>
+        protected override int ReaderReceiveTimeoutMilliseconds => this.ReadTimeout;
+
+        /// <summary>
+        /// True while something is waiting for bus traffic: a receive, a raw CAN monitor, or software
+        /// ISO-TP part way through a message, waiting for a Flow Control, or waiting for the rest of
+        /// a broken message to stop arriving.
+        /// </summary>
+        /// <remarks>
+        /// The J2534 adapter buffers what arrives, so unlike a serial interface it does not need
+        /// emptying continuously. And every PassThru call is made under one lock, because the
+        /// standard does not promise that a DLL can be called from two threads at once. A read can
+        /// take tens of milliseconds even with a zero timeout (about 62 ms on the OBDX Pro GT), so a
+        /// reader that read all the time would make every send wait for the lock.
+        /// </remarks>
+        private bool TrafficWanted =>
+            this.ReceiveWaiting ||
+            this.monitoringRawCan ||
+            (this.softwareIsoTp && this.isoTp.NeedsFrames);
+
+        /// <summary>
+        /// One pass of the background reader: take whatever messages the driver holds, without
+        /// waiting (or barely, for a driver that needs it), and handle each one.
+        /// </summary>
+        protected override async Task ReadOnce(CancellationToken cancellationToken)
+        {
+            if (!this.IsProtocolOpen)
+            {
+                // Between channels: nothing to read until the next one opens.
+                await Task.Delay(10, cancellationToken).ConfigureAwait(false);
+                return;
             }
 
-            //this.Logger.AddDebugMessage("Trace: Read Network Packet");
-
-            int NumMessages = 1;
-            List<PassThruMsg> rxMsgs = new List<PassThruMsg>();
-            PassThruMsg PassMess;
-            OBDError = 0; // Clear any previous faults
-
-            // Read until we deliver a frame the active inbound filter accepts (the response this
-            // exchange is waiting for) or the device read times out. Frames the filter rejects - the
-            // interface's own transmit echo (e.g. 00 00 07 E0) or a stray ack left from a previous
-            // exchange - are skipped here and kept out of the queue, so a burst of them can never be
-            // mistaken for silence and time the exchange out. Bounded by ReadTimeout so a continuously
-            // busy bus cannot wedge the read.
-            Stopwatch sw = new Stopwatch();
-            sw.Start();
-
-            while (sw.ElapsedMilliseconds <= (long)ReadTimeout)
+            if (!this.TrafficWanted)
             {
-                NumMessages = 1;
-                OBDError = J2534Port.Functions.ReadMsgs((int)ChannelID, ref rxMsgs, ref NumMessages, ReadTimeout);
-                if (OBDError != J2534Err.STATUS_NOERROR)
+                // Nothing is waiting for traffic: the adapter holds it until something is. A read
+                // can take tens of milliseconds and holds the DLL for all of it, so reading now
+                // would only hold up the next send.
+                await this.PauseBeforeNextCheck(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            List<PassThruMsg> received = new List<PassThruMsg>();
+            int count = ReaderBatchSize;
+            int timeout = this.readerTimeoutMilliseconds;
+            J2534Err result = J2534Port.Functions.ReadMsgs(this.ChannelID, ref received, ref count, timeout);
+            if (timeout == 0 && result == J2534Err.ERR_TIMEOUT)
+            {
+                // With nothing to return, a zero-timeout read should answer ERR_BUFFER_EMPTY. A
+                // driver that answers ERR_TIMEOUT may check its deadline before it reads, and then
+                // never returns a message with a zero timeout. Give it a short wait instead, which
+                // it ends as soon as a message arrives.
+                this.readerTimeoutMilliseconds = ShortReaderTimeoutMilliseconds;
+                this.Logger.AddDebugMessage(
+                    $"The J2534 driver answered a zero-timeout read with {result}; reading with a {ShortReaderTimeoutMilliseconds} ms timeout from now on.");
+            }
+
+            this.ReportReaderResult(result);
+
+            if (received.Count == 0)
+            {
+                await this.PauseBeforeNextCheck(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            this.NotePortActivity();
+            foreach (PassThruMsg message in received)
+            {
+                await this.HandleReceived(message).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Log a read error once when it starts, rather than on every pass while it lasts. An empty
+        /// buffer is not an error.
+        /// </summary>
+        private void ReportReaderResult(J2534Err result)
+        {
+            if (result == J2534Err.ERR_BUFFER_EMPTY || result == J2534Err.ERR_TIMEOUT)
+            {
+                result = J2534Err.STATUS_NOERROR;
+            }
+
+            if (result == this.lastReaderError)
+            {
+                return;
+            }
+
+            this.lastReaderError = result;
+            if (result == J2534Err.ERR_BUFFER_OVERFLOW)
+            {
+                this.Logger.AddDebugMessage("J2534 receive buffer overflowed; messages were lost.");
+            }
+            else if (result != J2534Err.STATUS_NOERROR)
+            {
+                this.Logger.AddDebugMessage("ReadMsgs OBDError: " + result);
+            }
+        }
+
+        /// <summary>
+        /// Sort one message from the driver: a raw CAN frame goes to the monitor, or to ISO-TP and
+        /// then the queue; anything else goes to the queue as a message. Transmit echoes are dropped.
+        /// </summary>
+        private async Task HandleReceived(PassThruMsg received)
+        {
+            if ((int)received.RxStatus == (((int)RxStatus.NONE) + ((int)RxStatus.TX_MSG_TYPE)) || (received.RxStatus == RxStatus.START_OF_MESSAGE))
+            {
+                // Transmit echo / start-of-message marker, not a response.
+                return;
+            }
+
+            byte[] data = received.Data;
+            if (this.CurrentProtocol == BusProtocol.Can500k && (this.monitoringRawCan || this.softwareIsoTp))
+            {
+                // A raw CAN frame: the 4-byte id, then the payload.
+                if (data == null || data.Length < 4)
                 {
-                    // No (more) frames within the read window: a genuine transport timeout.
-                    this.Logger.AddDebugMessage("ReadMsgs OBDError: " + OBDError);
                     return;
                 }
 
-                PassMess = rxMsgs.Last();
-                if ((int)PassMess.RxStatus == (((int)RxStatus.NONE) + ((int)RxStatus.TX_MSG_TYPE)) || (PassMess.RxStatus == RxStatus.START_OF_MESSAGE))
-                {
-                    // Transmit echo / start-of-message marker, not a response: read again.
-                    continue;
-                }
+                uint id = ((uint)data[0] << 24) | ((uint)data[1] << 16) | ((uint)data[2] << 8) | data[3];
+                byte[] payload = new byte[data.Length - 4];
+                Array.Copy(data, 4, payload, 0, payload.Length);
 
-                byte[] rxData = PassMess.Data;
-                if (this.CurrentProtocol == BusProtocol.Can500k)
+                if (this.monitoringRawCan)
                 {
-                    // ISO15765 frames are prefixed with the 4-byte CAN ID, and on an extended-addressed
-                    // conversation by the address extension as well.
-                    int prefixLength = 4 + this.RxAddressing.HeaderLength;
-                    if (rxData.Length <= prefixLength)
-                    {
-                        // Header-only CAN frame: the transmit echo / TxDone with no UDS payload
-                        // (some J2534 stacks surface it without the TX_MSG_TYPE flag). Not a response -
-                        // keep reading so we read past it to the real reply rather than handing the
-                        // upper layers a bare CAN id (which looked like an "unexpected response").
-                        continue;
-                    }
-
-                    // Strip the prefix so the upper layers see the bare UDS payload (J2534 already
-                    // reassembled any multi-frame message).
-                    byte[] stripped = new byte[rxData.Length - prefixLength];
-                    Array.Copy(rxData, prefixLength, stripped, 0, stripped.Length);
-                    rxData = stripped;
-                }
-
-                if (this.Enqueue(new Message(rxData, (ulong)PassMess.Timestamp, (ulong)OBDError), logReceived: false))
-                {
-                    // On-conversation response queued for this exchange: report the whole payload once.
-                    if (this.CurrentProtocol == BusProtocol.Can500k)
-                    {
-                        this.Logger.AddDebugMessage($"RX: {this.RxCanId:X3} {rxData.ToHex()}");
-                    }
-                    else
-                    {
-                        this.Logger.AddDebugMessage("RX: " + rxData.ToHex());
-                    }
+                    this.monitoredFrames.Enqueue((id, payload));
                     return;
                 }
-                // Off-conversation frame, dropped by the inbound filter: keep reading for the response.
+
+                // The address check by CAN id, frame by frame, before anything is put together. The
+                // channel's pass filter should already have kept other ids out.
+                (bool ours, Message? message) = await this.isoTp.OnFrame(id, payload).ConfigureAwait(false);
+                if (!ours)
+                {
+                    this.CountDropped();
+                    return;
+                }
+
+                if (message == null)
+                {
+                    // Part of a message, or flow control for a send: the conversation is still moving.
+                    this.NoteProgress();
+                    return;
+                }
+
+                // Report the reassembled payload once; the ISO-TP frames are hidden.
+                this.Enqueue(message, this.DescribeReceivedCan);
+                return;
             }
 
-            return;
+            if (this.CurrentProtocol == BusProtocol.Can500k)
+            {
+                // ISO15765 frames are prefixed with the 4-byte CAN ID, and on an extended-addressed
+                // conversation by the address extension as well.
+                int prefixLength = 4 + this.RxAddressing.HeaderLength;
+                if (data.Length <= prefixLength)
+                {
+                    // Header-only CAN frame: the transmit echo / TxDone with no UDS payload (some
+                    // J2534 stacks surface it without the TX_MSG_TYPE flag). Not a response.
+                    return;
+                }
+
+                // Strip the prefix so the upper layers see the bare UDS payload (J2534 already
+                // reassembled any multi-frame message).
+                byte[] stripped = new byte[data.Length - prefixLength];
+                Array.Copy(data, prefixLength, stripped, 0, stripped.Length);
+                this.Enqueue(new Message(stripped, (ulong)received.Timestamp, 0), this.DescribeReceivedCan);
+                return;
+            }
+
+            this.Enqueue(new Message(data, (ulong)received.Timestamp, 0));
         }
 
         /// <summary>
@@ -475,6 +590,7 @@ namespace PcmHacking
             int NumMsgs = 1;
 
             OBDError = J2534Port.Functions.WriteMsgs((int)ChannelID, ref TempMsg, ref NumMsgs, writeTimeout);
+            this.NotePortActivity();
             if (OBDError != J2534Err.STATUS_NOERROR)
             {
                 // Debug messages here...check why failed..
@@ -486,7 +602,7 @@ namespace PcmHacking
         /// <summary>
         /// Send a message, wait for a response, return the response.
         /// </summary>
-        public override Task<bool> SendMessage(Message message)
+        protected override Task<bool> SendMessage(Message message)
         {
             //this.Logger.AddDebugMessage("Send request called");
             Response<J2534Err> MyError;
@@ -495,7 +611,7 @@ namespace PcmHacking
             {
                 // Software ISO-TP: the transport segments the payload and calls SendCanFrame per frame,
                 // pacing Consecutive Frames by the flow control's STmin.
-                this.Logger.AddDebugMessage($"TX: {this.TxCanId:X3} {message.GetBytes().ToHex()}");
+                this.LogSentCan(message);
                 return this.isoTp.SendMessage(message);
             }
 
@@ -520,12 +636,9 @@ namespace PcmHacking
                 if (addressing.IsExtended)
                 {
                     canFlags |= TxFlag.ISO15765_ADDR_TYPE;
-                    this.Logger.AddDebugMessage($"TX: {this.TxCanId:X3} {addressing.AddressExtension:X2} {uds.ToHex()}");
                 }
-                else
-                {
-                    this.Logger.AddDebugMessage($"TX: {this.TxCanId:X3} {uds.ToHex()}");
-                }
+
+                this.LogSentCan(message);
 
                 // ISO15765 send blocks until the segmented transfer completes; give large CAN blocks
                 // enough headroom (see CanWriteTimeout) so a slow device is not falsely failed.
@@ -533,7 +646,7 @@ namespace PcmHacking
             }
             else
             {
-                this.Logger.AddDebugMessage("TX: " + message.GetBytes().ToHex());
+                this.LogSent(message);
                 MyError = SendNetworkMessage(message, TxFlag.NONE, this.WriteTimeout);
             }
 
@@ -696,7 +809,7 @@ namespace PcmHacking
         /// ISO-TP, like the OBDX), so no software transport is used. No async work, so this wraps
         /// a synchronous helper for readability.
         /// </summary>
-        public override Task<bool> SetProtocol(BusProtocol protocol)
+        protected override Task<bool> SetProtocol(BusProtocol protocol)
         {
             try
             {
@@ -819,7 +932,7 @@ namespace PcmHacking
         /// request side - is seen as raw frames. Filters are cleared first because some channels have
         /// only one filter slot.
         /// </summary>
-        public override async Task<bool> BeginMonitor(BusProtocol protocol)
+        protected override async Task<bool> BeginMonitor(BusProtocol protocol)
         {
             if (protocol == BusProtocol.Can500k)
             {
@@ -848,12 +961,13 @@ namespace PcmHacking
             return true;
         }
 
-        public override Task EndMonitor()
+        protected override Task EndMonitor()
         {
             if (this.monitoringRawCan)
             {
                 // Restore the operational CAN channel for later read/write, matching the ISO-TP mode.
                 this.monitoringRawCan = false;
+                this.monitoredFrames.Clear();
                 DisconnectFromProtocol();
                 Filters.Clear();
                 if (UseSoftwareIsoTpForCan)
@@ -900,6 +1014,7 @@ namespace PcmHacking
             }
 
             this.Supports4X = false;
+            this.monitoredFrames.Clear();
             this.monitoringRawCan = true;
             this.CurrentProtocol = BusProtocol.Can500k;
             this.Logger.AddDebugMessage("J2534 raw CAN monitor: 500k, pass-all.");
@@ -931,7 +1046,22 @@ namespace PcmHacking
         /// IRawCanMonitor: read one raw CAN frame (id + payload) in raw CAN monitor mode. Skips TX echo
         /// and keeps short frames (a 101 broadcast carries only a few bytes). (0, empty) on timeout.
         /// </summary>
-        public Task<(uint id, byte[] frame)> ReceiveCanFrame()
+        public async Task<(uint id, byte[] frame)> ReceiveCanFrame()
+        {
+            if (this.ReaderRunning)
+            {
+                // The reader owns the driver; while monitoring it queues every frame here.
+                (bool ok, (uint id, byte[] frame) received) = await this.monitoredFrames.DequeueAsync(this.ReadTimeout);
+                return ok ? received : (0u, Array.Empty<byte>());
+            }
+
+            return await this.ReadCanFrameDirectly();
+        }
+
+        /// <summary>
+        /// Read one raw CAN frame from the driver, for when no reader is running.
+        /// </summary>
+        private Task<(uint id, byte[] frame)> ReadCanFrameDirectly()
         {
             List<PassThruMsg> rxMsgs = new List<PassThruMsg>();
             Stopwatch sw = Stopwatch.StartNew();
@@ -980,6 +1110,7 @@ namespace PcmHacking
             PassThruMsg msg = new PassThruMsg(ProtocolID.CAN, TxFlag.NONE, withId);
             int numMsgs = 1;
             OBDError = J2534Port.Functions.WriteMsgs((int)ChannelID, ref msg, ref numMsgs, this.WriteTimeout);
+            this.NotePortActivity();
             return Task.CompletedTask;
         }
 
@@ -1049,7 +1180,7 @@ namespace PcmHacking
         /// <summary>
         /// Battery voltage from the interface, which works on any bus.
         /// </summary>
-        public override Task<Response<double>> ReadDeviceVoltage()
+        protected override Task<Response<double>> ReadDeviceVoltage()
         {
             return Task.FromResult(this.ReadVoltage());
         }
@@ -1074,12 +1205,9 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Set filter
-        /// </summary>
-        /// <summary>
         /// Install the application's receive filters in hardware, replacing whatever is there.
         /// </summary>
-        public override Task<bool> SetBusFilters(IReadOnlyList<BusFilter> filters)
+        protected override Task<bool> SetBusFilters(IReadOnlyList<BusFilter> filters)
         {
             if (filters == null || filters.Count == 0)
             {
@@ -1112,7 +1240,7 @@ namespace PcmHacking
         /// <summary>
         /// Put the filters back to what this bus normally uses.
         /// </summary>
-        public override Task<bool> RestoreBusFilters()
+        protected override Task<bool> RestoreBusFilters()
         {
             if (this.CurrentProtocol != BusProtocol.VPW || this.monitoringRawCan)
             {
@@ -1182,13 +1310,13 @@ namespace PcmHacking
             return Task.FromResult(true);
         }
 
-        public override void ClearMessageBuffer()
+        protected override void ClearMessageBuffer()
         {
             J2534Port.Functions.ClearRxBuffer((int)DeviceID);
             J2534Port.Functions.ClearTxBuffer((int)DeviceID);
         }
 
-        public override async Task<byte?> ReadBroadcastState(byte command)
+        protected override async Task<byte?> ReadBroadcastState(byte command)
         {
             int readTimeoutBackup = this.ReadTimeout;
             this.ReadTimeout = 200; // Shorten timeout for this check since we expect a response immediately if the command is broadcasting

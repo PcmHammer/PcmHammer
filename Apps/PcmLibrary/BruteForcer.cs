@@ -170,11 +170,12 @@ namespace PcmHacking
         Task<SecurityUnlockResult> SendKeyForBruteForce(UInt16 key, CancellationToken cancellationToken);
 
         /// <summary>
-        /// Keep the diagnostic session alive between attempts (best effort, no response expected).
-        /// Some modules drop out of the security state if the session lapses during a long sweep.
-        /// A no-op on buses that do not need it.
+        /// Keep the diagnostic session alive between attempts, or stop. While on, the protocol core
+        /// sends tester present before an attempt whenever one is due. Some modules drop out of the
+        /// security state if the session lapses during a long sweep. A no-op on buses that do not
+        /// need it.
         /// </summary>
-        Task SendKeepAlive(CancellationToken cancellationToken);
+        void KeepSessionAlive(bool on);
     }
 
     /// <summary>
@@ -472,7 +473,6 @@ namespace PcmHacking
         private static readonly TimeSpan CanCyclePeriod = TimeSpan.FromSeconds(10.25);
         private static readonly TimeSpan CanReseedBackoff = TimeSpan.FromSeconds(3.33);   // after 0x36
         private static readonly TimeSpan CanTimeDelayBackoff = TimeSpan.FromSeconds(10.5); // after 0x37
-        private static readonly TimeSpan CanKeepAliveInterval = TimeSpan.FromSeconds(3);
 
         /// <summary>
         /// CAN-bus brute force. Paces one seed+key attempt per <see cref="CanCyclePeriod"/> (or the
@@ -498,7 +498,6 @@ namespace PcmHacking
             int noResponseStreak = 0;
             DateTime nextCycle = DateTime.UtcNow;
             DateTime lockoutUntil = DateTime.UtcNow;
-            DateTime lastKeepAlive = DateTime.MinValue;
             DateTime? lockoutStart = null;
             bool lockoutWarned = false;
 
@@ -530,6 +529,9 @@ namespace PcmHacking
                 }
             }
 
+            // Keep the diagnostic session alive so the module stays in its security state: the
+            // protocol core sends tester present before an attempt whenever one is due.
+            this.access.KeepSessionAlive(true);
             try
             {
                 while (true)
@@ -551,13 +553,6 @@ namespace PcmHacking
                     }
                     DateTime cycleStart = DateTime.UtcNow;
                     nextCycle = cycleStart + cyclePeriod;
-
-                    // Keep the diagnostic session alive so the module stays in its security state.
-                    if (DateTime.UtcNow - lastKeepAlive > CanKeepAliveInterval)
-                    {
-                        await this.access.SendKeepAlive(cancellationToken);
-                        lastKeepAlive = DateTime.UtcNow;
-                    }
 
                     BruteForceSeedResult seedResult = await this.access.RequestSeedForBruteForce(cancellationToken);
                     this.logger.AddDebugMessage(
@@ -677,6 +672,10 @@ namespace PcmHacking
             {
                 this.logger.AddUserMessage("Brute force stopped.");
                 return new BruteForceResult(BruteForceOutcome.Canceled, lastSeed);
+            }
+            finally
+            {
+                this.access.KeepSessionAlive(false);
             }
         }
 
@@ -844,7 +843,9 @@ namespace PcmHacking
         public BusProtocol Bus => BusProtocol.VPW;
 
         /// <summary>The VPW brute-force model does not need a keep-alive between attempts.</summary>
-        public Task SendKeepAlive(CancellationToken cancellationToken) => Task.CompletedTask;
+        public void KeepSessionAlive(bool on)
+        {
+        }
 
         /// <summary>
         /// Request a single security-access seed.
@@ -852,47 +853,35 @@ namespace PcmHacking
         public async Task<BruteForceSeedResult> RequestSeedForBruteForce(CancellationToken cancellationToken)
         {
             await this.SetDeviceTimeout(TimeoutScenario.ReadProperty);
-            this.device.ClearMessageQueue();
 
-            Message seedRequest = this.protocol.CreateSeedRequest();
-            if (!await this.TrySendMessage(seedRequest, "seed request"))
-            {
-                return BruteForceSeedResult.Failure();
-            }
-
-            for (int attempt = 1; attempt < MaxReceiveAttempts; attempt++)
-            {
-                if (cancellationToken.IsCancellationRequested)
+            // Sent once, with four receive windows for the reply. A refusal, a send that fails or no
+            // reply is a Failure; the brute forcer decides what to do next.
+            Response<BruteForceSeedResult> result = await this.protocol.Request(
+                this.vpw.CreateSeedRequest(),
+                message =>
                 {
-                    return BruteForceSeedResult.Failure();
-                }
+                    byte[] bytes = message.GetBytes();
 
-                Message seedResponse = await this.device.ReceiveMessage();
-                if (seedResponse == null)
-                {
-                    continue;
-                }
+                    // A seed request issued during a lockout comes back as 67 01 37 ("time delay not
+                    // expired"). That is the SAME byte pattern the legacy IsUnlocked() reads as
+                    // "already unlocked" - which is wrong mid-lockout, the very situation a brute-force
+                    // run is in. Check for the lockout first so we keep waiting instead of falsely
+                    // declaring success. (A genuinely unlocked PCM returns seed 0x0000, handled below.)
+                    if (this.vpw.IsSecurityDelayActive(bytes))
+                    {
+                        return Response.Create(ResponseStatus.Success, BruteForceSeedResult.Locked());
+                    }
 
-                byte[] bytes = seedResponse.GetBytes();
+                    Response<UInt16> parsed = this.vpw.ParseSeed(bytes);
+                    return parsed.Status == ResponseStatus.Success
+                        ? Response.Create(ResponseStatus.Success, BruteForceSeedResult.Ok(parsed.Value))
+                        : Response.Create(ResponseStatus.UnexpectedResponse, BruteForceSeedResult.Failure());
+                },
+                cancellationToken,
+                maxTimeouts: MaxReceiveAttempts - 1,
+                sends: 1);
 
-                // A seed request issued during a lockout comes back as 67 01 37 ("time delay not
-                // expired"). That is the SAME byte pattern the legacy IsUnlocked() reads as
-                // "already unlocked" - which is wrong mid-lockout, the very situation a brute-force
-                // run is in. Check for the lockout first so we keep waiting instead of falsely
-                // declaring success. (A genuinely unlocked PCM returns seed 0x0000, handled below.)
-                if (this.protocol.IsSecurityDelayActive(bytes))
-                {
-                    return BruteForceSeedResult.Locked();
-                }
-
-                Response<UInt16> parsed = this.protocol.ParseSeed(bytes);
-                if (parsed.Status == ResponseStatus.Success)
-                {
-                    return BruteForceSeedResult.Ok(parsed.Value);
-                }
-            }
-
-            return BruteForceSeedResult.Failure();
+            return result.Status == ResponseStatus.Success ? result.Value : BruteForceSeedResult.Failure();
         }
 
         /// <summary>
@@ -900,43 +889,35 @@ namespace PcmHacking
         /// </summary>
         public async Task<SecurityUnlockResult> SendKeyForBruteForce(UInt16 key, CancellationToken cancellationToken)
         {
-            Message unlockRequest = this.protocol.CreateUnlockRequest(key);
-            if (!await this.TrySendMessage(unlockRequest, "unlock request"))
-            {
-                return SecurityUnlockResult.NoResponse;
-            }
-
-            for (int attempt = 1; attempt < MaxReceiveAttempts; attempt++)
-            {
-                if (cancellationToken.IsCancellationRequested)
+            // Sent once, never again by the request: each key is one attempt. A refusal, a send that
+            // fails or no status is NoResponse.
+            Response<SecurityUnlockResult> result = await this.protocol.Request(
+                this.vpw.CreateUnlockRequest(key),
+                message =>
                 {
-                    return SecurityUnlockResult.NoResponse;
-                }
+                    byte[] bytes = message.GetBytes();
+                    if (bytes.Length < 6 ||
+                        bytes[3] != (Mode.Seed + Mode.Response) ||
+                        bytes[4] != Submode.SendKey)
+                    {
+                        return Response.Create(ResponseStatus.UnexpectedResponse, SecurityUnlockResult.NoResponse);
+                    }
 
-                Message unlockResponse = await this.device.ReceiveMessage();
-                if (unlockResponse == null)
-                {
-                    continue;
-                }
-
-                byte[] bytes = unlockResponse.GetBytes();
-                if (bytes.Length >= 6 &&
-                    bytes[3] == (Mode.Seed + Mode.Response) &&
-                    bytes[4] == Submode.SendKey)
-                {
                     switch (bytes[5])
                     {
-                        case 0x34: return SecurityUnlockResult.Unlocked;        // Security Access Allowed
-                        case 0x35: return SecurityUnlockResult.InvalidKey;      // Invalid Key
-                        case 0x33: return SecurityUnlockResult.Denied;          // Security Access Denied
-                        case 0x36: return SecurityUnlockResult.TooManyAttempts; // Exceed Number of Attempts
-                        case 0x37: return SecurityUnlockResult.TimeDelayActive; // Required Time Delay Not Expired
-                        default: return SecurityUnlockResult.Unexpected;
+                        case 0x34: return Response.Create(ResponseStatus.Success, SecurityUnlockResult.Unlocked);        // Security Access Allowed
+                        case 0x35: return Response.Create(ResponseStatus.Success, SecurityUnlockResult.InvalidKey);      // Invalid Key
+                        case 0x33: return Response.Create(ResponseStatus.Success, SecurityUnlockResult.Denied);          // Security Access Denied
+                        case 0x36: return Response.Create(ResponseStatus.Success, SecurityUnlockResult.TooManyAttempts); // Exceed Number of Attempts
+                        case 0x37: return Response.Create(ResponseStatus.Success, SecurityUnlockResult.TimeDelayActive); // Required Time Delay Not Expired
+                        default: return Response.Create(ResponseStatus.Success, SecurityUnlockResult.Unexpected);
                     }
-                }
-            }
+                },
+                cancellationToken,
+                maxTimeouts: MaxReceiveAttempts - 1,
+                sends: 1);
 
-            return SecurityUnlockResult.NoResponse;
+            return result.Status == ResponseStatus.Success ? result.Value : SecurityUnlockResult.NoResponse;
         }
     }
 }

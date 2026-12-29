@@ -76,6 +76,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AvtTests.cs" />
+    <Compile Include="AvtReaderTests.cs" />
     <Compile Include="BootLoaderWriteTests.cs" />
     <Compile Include="BootLoaderWritePlanTests.cs" />
     <Compile Include="BusMonitorFilterTests.cs" />
@@ -90,6 +91,9 @@
     <Compile Include="E92ModuleCodecTests.cs" />
     <Compile Include="FlashChipTests.cs" />
     <Compile Include="GmlanTests.cs" />
+    <Compile Include="DeviceSurfaceTests.cs" />
+    <Compile Include="KeepAliveTests.cs" />
+    <Compile Include="StreamTests.cs" />
     <Compile Include="KeyAlgorithmTests.cs" />
     <Compile Include="IsoTpCodecTests.cs" />
     <Compile Include="LogLineBufferTests.cs" />
@@ -101,6 +105,7 @@
     <Compile Include="TestPort.cs" />
     <Compile Include="TestScenarios.cs" />
     <Compile Include="ReplyMatchingTests.cs" />
+    <Compile Include="ReplyPlanTests.cs" />
     <Compile Include="ScanToolTests.cs" />
     <Compile Include="SerialDetectTimeLimitTests.cs" />
     <Compile Include="SlaveLibraryArchiveTests.cs" />
@@ -121,6 +126,13 @@
     <Compile Include="LogFileTests.cs" />
     <Compile Include="DiagnosticCodeTests.cs" />
     <Compile Include="DefaultLoggerPackageTests.cs" />
+    <Compile Include="ExchangeCheckTests.cs" />
+    <Compile Include="ExchangeStateMachineTests.cs" />
+    <Compile Include="VPWRequestTests.cs" />
+    <Compile Include="ProtocolCoreTests.cs" />
+    <Compile Include="ScriptedDevice.cs" />
+    <Compile Include="LogTextTests.cs" />
+    <Compile Include="SlcanReaderTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>

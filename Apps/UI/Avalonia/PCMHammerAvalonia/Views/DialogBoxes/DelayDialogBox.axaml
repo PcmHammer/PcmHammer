@@ -11,6 +11,7 @@
         SizeToContent="Height"
         Width="449"
         CanResize="False"
+        Icon="/Assets/0411_256px.ico"
         Title="DelayDialogBox">
     <Grid RowDefinitions="Auto,Auto,Auto" Margin="16">
 

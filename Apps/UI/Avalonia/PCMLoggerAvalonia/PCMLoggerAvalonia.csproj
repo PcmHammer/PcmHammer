@@ -56,6 +56,11 @@
 		<Compile Include="..\Shared\DesktopBluetoothPorts.cs" Link="Bluetooth\DesktopBluetoothPorts.cs" />
 	</ItemGroup>
 
+	<!-- Shared with PcmHammer: shows a log's links (LogText) in a TextBlock. -->
+	<ItemGroup>
+		<Compile Include="..\Shared\LogLinks.cs" Link="Controls\LogLinks.cs" />
+	</ItemGroup>
+
 	<PropertyGroup>
 		<!-- J2534DotNet and PcmLibraryWindowsApi multi-target net48;net10.0-windows and resolve via the
 		     net48 fallback on non-Windows builds (NU1702). Their Windows-only P/Invokes have no Linux

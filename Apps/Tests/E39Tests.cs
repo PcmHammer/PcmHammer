@@ -66,7 +66,7 @@ namespace Tests
             byte[] payload = Enumerable.Range(0, 2092).Select(i => (byte)i).ToArray();
 
             CanKernelUpload upload = CanKernelUploadProtocol.For(info.GMLANProtocol).BuildUpload(
-                new Gmlan(), payload, (uint)info.KernelBaseAddress, (uint)info.KernelRunAddress, maxBlockSize: 2048);
+                new GMLAN(), payload, (uint)info.KernelBaseAddress, (uint)info.KernelRunAddress, maxBlockSize: 2048);
 
             Assert.AreEqual(2, upload.Blocks.Count);
 

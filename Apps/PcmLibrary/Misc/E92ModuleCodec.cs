@@ -6,7 +6,7 @@ namespace PcmHacking
 {
     /// <summary>
     /// A compressed flash module: a 12 byte wrapper around a run-length coded segment image, declared
-    /// with <see cref="Gmlan.DataFormatCompressed"/> in RequestDownload.
+    /// with <see cref="GMLAN.DataFormatCompressed"/> in RequestDownload.
     /// </summary>
     /// <remarks>
     /// The coding runs over 1, 2 and 4 byte units, which suits calibration tables of 8, 16 and 32 bit

@@ -41,7 +41,7 @@ namespace PcmHacking
             {
                 CanCommands commands = this.CreateCanCommands();
                 Response<byte[]> response = await commands.ReadDataByIdentifier(
-                    Gmlan.VinDataIdentifier, cancellationToken);
+                    GMLAN.VinDataIdentifier, cancellationToken);
                 string? vin = DecodeCanVin(response);
                 if (vin == null)
                 {
@@ -106,7 +106,7 @@ namespace PcmHacking
 
                 this.logger.AddUserMessage("Changing VIN to " + vin);
                 byte[] vinBytes = Encoding.ASCII.GetBytes(vin);
-                if (!await commands.WriteDataByIdentifier(Gmlan.VinDataIdentifier, vinBytes, cancellationToken))
+                if (!await commands.WriteDataByIdentifier(GMLAN.VinDataIdentifier, vinBytes, cancellationToken))
                 {
                     this.logger.AddUserMessage("Unable to change the VIN to " + vin + ".");
                     return false;
@@ -149,8 +149,8 @@ namespace PcmHacking
             byte[] bytes = response.Value;
             if (bytes == null
                 || bytes.Length < 3
-                || bytes[0] != Gmlan.ReadDataByIdentifierResponse
-                || bytes[1] != Gmlan.VinDataIdentifier)
+                || bytes[0] != GMLAN.ReadDataByIdentifierResponse
+                || bytes[1] != GMLAN.VinDataIdentifier)
             {
                 return null;
             }

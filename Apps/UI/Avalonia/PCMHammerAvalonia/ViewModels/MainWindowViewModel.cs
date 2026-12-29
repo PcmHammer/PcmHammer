@@ -190,7 +190,8 @@ public partial class MainWindowViewModel : ObservableObject
             : TopLevel.GetTopLevel(Views.MainView.Current)?.Clipboard;
         if (clipboard != null)
         {
-            await clipboard.SetTextAsync(logText);
+            // Plain text: a link's address goes after its line.
+            await clipboard.SetTextAsync(PcmHacking.LogText.ToPlainText(logText));
         }
 
         // Trigger visual feedback
@@ -1831,20 +1832,14 @@ public partial class MainWindowViewModel : ObservableObject
         int userDefinedKey = workingDevice == SelectedDevice && Vehicle != null ? Vehicle.UserDefinedKey : -1;
 
         SelectedDevice = workingDevice;
-        Protocol protocolEngine = new();
-
-        ToolPresentNotifier notifier = new(
-            workingDevice,
-            protocolEngine,
-            _logger
-        );
+        Protocol protocol = new(workingDevice, _logger);
 
         // Base path for kernels. On desktop this is empty, so the library resolves them from
         // AppContext.BaseDirectory (next to the exe, where BuildAll deploys them), matching WinForms/WPF.
         // On Android there is no exe directory, so the head copies the bundled kernels into the app's
         // files dir at startup and records it in PlatformPaths.KernelDirectory; pass that here.
         string kernelBasePath = PlatformPaths.KernelDirectory ?? string.Empty;
-        Vehicle = new Vehicle(workingDevice, protocolEngine, _logger, notifier, kernelBasePath)
+        Vehicle = new Vehicle(protocol, _logger, kernelBasePath)
         {
             Enable4xReadWrite = Enable4xCom,
             UserDefinedKey = userDefinedKey
@@ -1909,6 +1904,9 @@ public partial class MainWindowViewModel : ObservableObject
             _logger.AddUserMessage($"Save aborted: {logName} is currently empty.");
             return;
         }
+
+        // Plain text: a link's address goes after its line.
+        contents = PcmHacking.LogText.ToPlainText(contents);
 
         try
         {

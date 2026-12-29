@@ -10,12 +10,48 @@ namespace Tests
 {
     class MockLogger : ILogger
     {
+        private readonly List<string> debugMessages = new List<string>();
+
+        /// <summary>The debug lines logged so far.</summary>
+        public IReadOnlyList<string> DebugMessages
+        {
+            get
+            {
+                lock (this.debugMessages)
+                {
+                    return this.debugMessages.ToList();
+                }
+            }
+        }
+
         public void AddDebugMessage(string message)
-        {            
+        {
+            lock (this.debugMessages)
+            {
+                this.debugMessages.Add(message);
+            }
+        }
+
+        private readonly List<string> userMessages = new List<string>();
+
+        /// <summary>The user messages logged so far.</summary>
+        public IReadOnlyList<string> UserMessages
+        {
+            get
+            {
+                lock (this.userMessages)
+                {
+                    return this.userMessages.ToList();
+                }
+            }
         }
 
         public void AddUserMessage(string message)
         {
+            lock (this.userMessages)
+            {
+                this.userMessages.Add(message);
+            }
         }
 
         public void StatusUpdateActivity(string activity)

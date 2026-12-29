@@ -11,7 +11,8 @@ using System.Windows.Forms;
 
 namespace PcmHacking
 {
-    public partial class MainForm : MainFormBase
+    // ILinkLogger: messages go to the debug pane, a LogListView, which shows links.
+    public partial class MainForm : MainFormBase, ILinkLogger
     {
         private volatile bool saving;
 

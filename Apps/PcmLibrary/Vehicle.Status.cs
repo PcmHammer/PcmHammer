@@ -21,11 +21,11 @@ namespace PcmHacking
             // Recovery and kernel are VPW-only states, so these two checks only run when the device
             // is on VPW. They are skipped once the PCM is known to be on CAN, because probing VPW
             // for states that cannot exist there costs a full timeout on every check.
-            if (this.LastDetectedBus != BusProtocol.Can500k && await this.device.SetProtocol(BusProtocol.VPW))
+            if (this.LastDetectedBus != BusProtocol.Can500k && await this.protocol.SetProtocol(BusProtocol.VPW))
             {
                 this.SetTarget(Target.Pcm);
 
-                byte? programmedState = await this.device.ReadBroadcastState(Mode.ReportProgrammedState);
+                byte? programmedState = await this.protocol.ReadBroadcastState(Mode.ReportProgrammedState);
                 if (programmedState.HasValue)
                 {
                     this.logger.AddUserMessage(
@@ -61,7 +61,7 @@ namespace PcmHacking
 
             if (string.IsNullOrEmpty(voltage))
             {
-                Response<double> deviceVoltage = await this.device.ReadDeviceVoltage();
+                Response<double> deviceVoltage = await this.protocol.ReadDeviceVoltage();
                 if (deviceVoltage.Status == ResponseStatus.Success)
                 {
                     voltage = deviceVoltage.Value.ToString("F1");

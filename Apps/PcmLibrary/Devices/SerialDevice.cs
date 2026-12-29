@@ -1,8 +1,10 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace PcmHacking
@@ -26,12 +28,48 @@ namespace PcmHacking
         }
 
         /// <summary>
+        /// Wait up to about <paramref name="waitMilliseconds"/> for bytes to arrive. Returns how many
+        /// are waiting, or 0 when none came.
+        /// </summary>
+        /// <remarks>
+        /// Asks the port how many bytes it holds rather than blocking in a read: a read that times
+        /// out keeps running on some ports and takes the next bytes with it, which a reader that
+        /// waits all the time would trip over constantly. Checking the count behaves the same on
+        /// every port.
+        /// </remarks>
+        protected async Task<int> WaitForBytes(int waitMilliseconds, CancellationToken cancellationToken)
+        {
+            Stopwatch waited = Stopwatch.StartNew();
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                int available = await this.Port.GetReceiveQueueSize().ConfigureAwait(false);
+                if (available > 0)
+                {
+                    this.NotePortActivity();
+                    return available;
+                }
+
+                if (waited.ElapsedMilliseconds >= waitMilliseconds)
+                {
+                    return 0;
+                }
+
+                await this.PauseBeforeNextCheck(cancellationToken).ConfigureAwait(false);
+            }
+
+            return 0;
+        }
+
+        /// <summary>
         /// Disposer.
         /// </summary>
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                // A background reader reads the port, so it stops before the port closes.
+                this.StopReader();
+
                 if (this.Port != null)
                 {
                     this.Port.Dispose();

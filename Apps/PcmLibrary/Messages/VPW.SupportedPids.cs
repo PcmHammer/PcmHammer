@@ -3,7 +3,7 @@ using System;
 
 namespace PcmHacking
 {
-    public partial class Protocol
+    public partial class VPW
     {
         /// <summary>
         /// The blocks of PID numbers a module can be asked about, each covering the 32 PIDs above it.

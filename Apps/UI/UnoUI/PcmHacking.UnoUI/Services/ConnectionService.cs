@@ -137,7 +137,6 @@ public class ConnectionService : IConnectionService
     private readonly LoggerAdapter logger;
     private readonly ILogBuffer logBuffer;
 
-    private Protocol protocol;
     private Device? device = null;
     private Vehicle? vehicle = null;
     private System.Threading.Timer? timer = null;
@@ -171,7 +170,6 @@ public class ConnectionService : IConnectionService
         this.settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
         this.logBuffer = logBuffer ?? throw new ArgumentNullException(nameof(logBuffer));
-        this.protocol = new PcmHacking.Protocol();
     }
 
     public int ResetTimeRemaining
@@ -423,7 +421,7 @@ public class ConnectionService : IConnectionService
             return (null, null);
         }
         await this.DeviceName.SetAsync($"{this.device.GetDeviceType()}({portDesc})");
-        ToolPresentNotifier notifier = new ToolPresentNotifier(this.device, this.protocol, this.logger);
+        PcmHacking.Protocol protocol = new PcmHacking.Protocol(this.device, this.logger);
         // Where the kernels live, passed to the Vehicle.
         string basePath = string.Empty;
 #if WINDOWS
@@ -435,7 +433,7 @@ public class ConnectionService : IConnectionService
         // Same folder the kernels are extracted to; must not be spelled out a second time here.
         basePath = Platforms.Android.PermissionMethods.KernelDirectory;
 #endif
-        Vehicle newVehicle = new Vehicle(this.device, this.protocol, this.logger, notifier, basePath); // Kernel will use old logic on presence of empty string.
+        Vehicle newVehicle = new Vehicle(protocol, this.logger, basePath); // Kernel will use old logic on presence of empty string.
         await this.ConnectionState.SetAsync(ConnectionStates.Connecting);
         return (this.device, newVehicle);
     }

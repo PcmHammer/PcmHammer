@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:PCMLoggerAvalonia.ViewModels"
              xmlns:ctrl="using:PCMLoggerAvalonia.Controls"
+             xmlns:links="using:PcmHacking.UI"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="390" d:DesignHeight="844"
@@ -317,7 +318,7 @@
                             <ItemsControl ItemsSource="{Binding DebugMessages}" Padding="4">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="x:String">
-                                        <TextBlock Text="{Binding}" TextWrapping="Wrap"
+                                        <TextBlock links:LogLinks.Text="{Binding}" TextWrapping="Wrap"
                                                    FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, monospace"
                                                    FontSize="12"/>
                                     </DataTemplate>
@@ -337,7 +338,7 @@
         </Grid>
 
         <!-- Status bar -->
-        <TextBlock Grid.Row="3" Text="{Binding StatusText}" Margin="8,4,8,6"
+        <TextBlock Grid.Row="3" links:LogLinks.Text="{Binding StatusText}" Margin="8,4,8,6"
                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
     </Grid>
 </UserControl>

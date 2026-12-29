@@ -35,20 +35,31 @@ namespace J2534DotNet
         private J2534Device device = null!;
         private J2534DllWrapper wrapper = null!;
 
+        // One call into the driver at a time. A background reader polls ReadMsgs while the
+        // application sends and sets filters on another thread, and the J2534 API does not promise
+        // that a vendor's DLL can take calls from two threads at once.
+        private readonly object sync = new object();
+
         public bool LoadLibrary(J2534Device device)
         {
-            this.device = device;
-            wrapper = new J2534DllWrapper();
-            return wrapper.LoadJ2534Library(this.device.FunctionLibrary);
+            lock (this.sync)
+            {
+                this.device = device;
+                wrapper = new J2534DllWrapper();
+                return wrapper.LoadJ2534Library(this.device.FunctionLibrary);
+            }
         }
 
         public bool FreeLibrary()
         {
-            if (wrapper == null)
+            lock (this.sync)
             {
-                return false;
+                if (wrapper == null)
+                {
+                    return false;
+                }
+                return wrapper.FreeLibrary();
             }
-            return wrapper.FreeLibrary();
         }
 
         public J2534Err Open(ref int deviceId)
@@ -61,7 +72,10 @@ namespace J2534DotNet
             IntPtr DeviceIDPtr = Marshal.AllocHGlobal(4);
             Marshal.WriteInt32(DeviceIDPtr, deviceId);
             J2534Err returnValue;
-            returnValue = (J2534Err)wrapper.Open!(DeviceNamePtr, DeviceIDPtr);
+            lock (this.sync)
+            {
+                returnValue = (J2534Err)wrapper.Open!(DeviceNamePtr, DeviceIDPtr);
+            }
             if (returnValue == J2534Err.STATUS_NOERROR)
             {
                 deviceId = Marshal.ReadInt32(DeviceIDPtr);
@@ -76,8 +90,12 @@ namespace J2534DotNet
             {
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
-            try { 
-                return (J2534Err)wrapper.Close!(deviceId);
+            try
+            {
+                lock (this.sync)
+                {
+                    return (J2534Err)wrapper.Close!(deviceId);
+                }
             }
             catch (Exception ex)
             {
@@ -93,7 +111,10 @@ namespace J2534DotNet
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
 
-            return (J2534Err)wrapper.Connect!(deviceId, (int)protocolId, (int)flags, (int)baudRate, ref channelId);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Connect!(deviceId, (int)protocolId, (int)flags, (int)baudRate, ref channelId);
+            }
         }
 
         public J2534Err Connect(int deviceId, ProtocolID protocolId, ConnectFlag flags, int baudRate, ref int channelId)
@@ -103,7 +124,10 @@ namespace J2534DotNet
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
 
-            return (J2534Err)wrapper.Connect!(deviceId, (int)protocolId, (int)flags, baudRate, ref channelId);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Connect!(deviceId, (int)protocolId, (int)flags, baudRate, ref channelId);
+            }
         }
 
         public J2534Err Disconnect(int channelId)
@@ -112,7 +136,10 @@ namespace J2534DotNet
             {
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
-            return (J2534Err)wrapper.Disconnect!(channelId);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Disconnect!(channelId);
+            }
         }
 
         public J2534Err ReadMsgs(int channelId, ref List<PassThruMsg> msgs, ref int numMsgs, int timeout)
@@ -121,24 +148,46 @@ namespace J2534DotNet
             {
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
-            IntPtr pMsg = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UnsafePassThruMsg)));
-            IntPtr pNextMsg = IntPtr.Zero;
-            IntPtr[] pMsgs = new IntPtr[50];
-            J2534Err returnValue = (J2534Err)wrapper.ReadMsgs!(channelId, pMsg, ref numMsgs, timeout);
-
-            if (returnValue == J2534Err.STATUS_NOERROR)
+            // Room for as many messages as were asked for; the driver fills them one after another.
+            int requested = Math.Max(1, numMsgs);
+            int size = Marshal.SizeOf(typeof(UnsafePassThruMsg));
+            IntPtr pMsgs = Marshal.AllocHGlobal(size * requested);
+            try
             {
-                for (int i = 0; i < numMsgs; i++)
+                numMsgs = requested;
+                J2534Err returnValue;
+                lock (this.sync)
                 {
-                    pNextMsg = (IntPtr)(Marshal.SizeOf(typeof(UnsafePassThruMsg)) * i + (int)pMsg);
-                    UnsafePassThruMsg uMsg = Marshal.PtrToStructure<UnsafePassThruMsg>(pMsg);
+                    returnValue = (J2534Err)wrapper.ReadMsgs!(channelId, pMsgs, ref numMsgs, timeout);
+                }
+
+                // The messages read are valid on success, and also when the driver reports that its
+                // buffer overflowed (messages were lost, not these), or that a timed read got some but
+                // not all of what was asked for. A driver that does not update the count on a timeout
+                // leaves it at what was asked, which is read as none.
+                int returned = 0;
+                if (returnValue == J2534Err.STATUS_NOERROR || returnValue == J2534Err.ERR_BUFFER_OVERFLOW)
+                {
+                    returned = Math.Min(numMsgs, requested);
+                }
+                else if (returnValue == J2534Err.ERR_TIMEOUT && numMsgs < requested)
+                {
+                    returned = Math.Max(0, numMsgs);
+                }
+
+                for (int i = 0; i < returned; i++)
+                {
+                    UnsafePassThruMsg uMsg = Marshal.PtrToStructure<UnsafePassThruMsg>(IntPtr.Add(pMsgs, size * i));
                     msgs.Add(ConvertPassThruMsg(uMsg));
                 }
+
+                numMsgs = returned;
+                return returnValue;
             }
-
-            Marshal.FreeHGlobal(pMsg);
-
-            return returnValue;
+            finally
+            {
+                Marshal.FreeHGlobal(pMsgs);
+            }
         }
 
         public J2534Err WriteMsgs(int channelId, ref PassThruMsg msg, ref int numMsgs, int timeout)
@@ -150,7 +199,10 @@ namespace J2534DotNet
 
             UnsafePassThruMsg uMsg = ConvertPassThruMsg(msg);
             // TODO: change function to accept a list? of PassThruMsg
-            return (J2534Err)wrapper.WriteMsgs!(channelId, ref uMsg, ref numMsgs, timeout);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.WriteMsgs!(channelId, ref uMsg, ref numMsgs, timeout);
+            }
         }
 
         public J2534Err StartPeriodicMsg(int channelId, ref PassThruMsg msg, ref int msgId, int timeInterval)
@@ -160,7 +212,10 @@ namespace J2534DotNet
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
             UnsafePassThruMsg uMsg = ConvertPassThruMsg(msg);
-            return (J2534Err)wrapper.StartPeriodicMsg!(channelId, ref uMsg, ref msgId, timeInterval);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.StartPeriodicMsg!(channelId, ref uMsg, ref msgId, timeInterval);
+            }
         }
 
         public J2534Err StopPeriodicMsg(int channelId, int msgId)
@@ -169,7 +224,10 @@ namespace J2534DotNet
             {
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
-            return (J2534Err)wrapper.StopPeriodicMsg!(channelId, msgId);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.StopPeriodicMsg!(channelId, msgId);
+            }
         }
 
         public J2534Err StartMsgFilter
@@ -189,15 +247,18 @@ namespace J2534DotNet
             UnsafePassThruMsg uMaskMsg = ConvertPassThruMsg(maskMsg);
             UnsafePassThruMsg uPatternMsg = ConvertPassThruMsg(patternMsg);
             UnsafePassThruMsg uFlowControlMsg = ConvertPassThruMsg(flowControlMsg);
-            return (J2534Err)wrapper.StartMsgFilter!
-                    (
-                        channelid,
-                        (int)filterType,
-                        ref uMaskMsg,
-                        ref uPatternMsg,
-                        ref uFlowControlMsg,
-                        ref filterId
-                    );
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.StartMsgFilter!
+                        (
+                            channelid,
+                            (int)filterType,
+                            ref uMaskMsg,
+                            ref uPatternMsg,
+                            ref uFlowControlMsg,
+                            ref filterId
+                        );
+            }
         }
 
         public J2534Err StartMsgFilter
@@ -216,15 +277,18 @@ namespace J2534DotNet
             int nada = 0;
             UnsafePassThruMsg uMaskMsg = ConvertPassThruMsg(maskMsg);
             UnsafePassThruMsg uPatternMsg = ConvertPassThruMsg(patternMsg);
-            return (J2534Err)wrapper.StartPassBlockMsgFilter!
-                    (
-                        channelid,
-                        (int)filterType,
-                        ref uMaskMsg,
-                        ref uPatternMsg,
-                        nada,
-                        ref filterId
-                    );
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.StartPassBlockMsgFilter!
+                        (
+                            channelid,
+                            (int)filterType,
+                            ref uMaskMsg,
+                            ref uPatternMsg,
+                            nada,
+                            ref filterId
+                        );
+            }
         }
 
         public J2534Err StopMsgFilter(int channelId, int filterId)
@@ -233,7 +297,10 @@ namespace J2534DotNet
             {
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
-            return (J2534Err)wrapper.StopMsgFilter!(channelId, filterId);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.StopMsgFilter!(channelId, filterId);
+            }
         }
 
         public J2534Err SetProgrammingVoltage(int deviceId, PinNumber pinNumber, int voltage)
@@ -242,7 +309,10 @@ namespace J2534DotNet
             {
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
-            return (J2534Err)wrapper.SetProgrammingVoltage!(deviceId, (int)pinNumber, voltage);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.SetProgrammingVoltage!(deviceId, (int)pinNumber, voltage);
+            }
         }
 
         public J2534Err ReadVersion(int deviceId, ref string firmwareVersion, ref string dllVersion, ref string apiVersion)
@@ -254,7 +324,11 @@ namespace J2534DotNet
             IntPtr pFirmwareVersion = Marshal.AllocHGlobal(120);
             IntPtr pDllVersion = Marshal.AllocHGlobal(120);
             IntPtr pApiVersion = Marshal.AllocHGlobal(120);
-            J2534Err returnValue = (J2534Err)wrapper.ReadVersion!(deviceId, pFirmwareVersion, pDllVersion, pApiVersion);
+            J2534Err returnValue;
+            lock (this.sync)
+            {
+                returnValue = (J2534Err)wrapper.ReadVersion!(deviceId, pFirmwareVersion, pDllVersion, pApiVersion);
+            }
             if (returnValue == J2534Err.STATUS_NOERROR)
             {
                 firmwareVersion = Marshal.PtrToStringAnsi(pFirmwareVersion) ?? string.Empty;
@@ -276,7 +350,11 @@ namespace J2534DotNet
                 throw new NullReferenceException("J2534 wrapper object is null.");
             }
             IntPtr pErrorDescription = Marshal.AllocHGlobal(120);
-            J2534Err returnValue = (J2534Err)wrapper.GetLastError!(pErrorDescription);
+            J2534Err returnValue;
+            lock (this.sync)
+            {
+                returnValue = (J2534Err)wrapper.GetLastError!(pErrorDescription);
+            }
             if (returnValue == J2534Err.STATUS_NOERROR)
             {
                 errorDescription = Marshal.PtrToStringAnsi(pErrorDescription) ?? string.Empty;
@@ -296,7 +374,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
 
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.GET_CONFIG, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.GET_CONFIG, input, output);
+            }
         }
 
         public J2534Err SetConfig(int channelId, ref List<SConfig> config)
@@ -308,7 +389,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
 
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.SET_CONFIG, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.SET_CONFIG, input, output);
+            }
         }
 
         public J2534Err ReadBatteryVoltage(int deviceId, ref int voltage)
@@ -320,7 +404,11 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = Marshal.AllocHGlobal(8);
 
-            J2534Err returnValue = (J2534Err)wrapper.Ioctl!(deviceId, (int)Ioctl.READ_VBATT, input, output);
+            J2534Err returnValue;
+            lock (this.sync)
+            {
+                returnValue = (J2534Err)wrapper.Ioctl!(deviceId, (int)Ioctl.READ_VBATT, input, output);
+            }
             if (returnValue == J2534Err.STATUS_NOERROR)
             {
                 voltage = Marshal.ReadInt32(output);
@@ -352,7 +440,10 @@ namespace J2534DotNet
                 Marshal.StructureToPtr(inputArray, input, true);
                 Marshal.StructureToPtr(outputArray, output, true);
 
-                returnValue = (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.FIVE_BAUD_INIT, input, output);
+                lock (this.sync)
+                {
+                    returnValue = (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.FIVE_BAUD_INIT, input, output);
+                }
 
                 Marshal.PtrToStructure(output, outputArray);
             }
@@ -373,7 +464,11 @@ namespace J2534DotNet
             Marshal.StructureToPtr(uTxMsg, input, true);
             Marshal.StructureToPtr(uRxMsg, output, true);
 
-            J2534Err returnValue = (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.FAST_INIT, input, output);
+            J2534Err returnValue;
+            lock (this.sync)
+            {
+                returnValue = (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.FAST_INIT, input, output);
+            }
             if (returnValue == J2534Err.STATUS_NOERROR)
             {
                 Marshal.PtrToStructure(output, uRxMsg);
@@ -392,7 +487,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
 
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_TX_BUFFER, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_TX_BUFFER, input, output);
+            }
         }
 
         public J2534Err ClearRxBuffer(int channelId)
@@ -404,7 +502,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
 
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_RX_BUFFER, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_RX_BUFFER, input, output);
+            }
         }
 
         public J2534Err ClearPeriodicMsgs(int channelId)
@@ -416,7 +517,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
 
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_PERIODIC_MSGS, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_PERIODIC_MSGS, input, output);
+            }
         }
 
         public J2534Err ClearMsgFilters(int channelId)
@@ -428,7 +532,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
 
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_MSG_FILTERS, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_MSG_FILTERS, input, output);
+            }
         }
 
         public J2534Err ClearFunctMsgLookupTable(int channelId)
@@ -440,7 +547,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
 
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_FUNCT_MSG_LOOKUP_TABLE, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.CLEAR_FUNCT_MSG_LOOKUP_TABLE, input, output);
+            }
         }
 
         public J2534Err AddToFunctMsgLookupTable(int channelId)
@@ -452,7 +562,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
             // TODO: fix this
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.ADD_TO_FUNCT_MSG_LOOKUP_TABLE, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.ADD_TO_FUNCT_MSG_LOOKUP_TABLE, input, output);
+            }
         }
 
         public J2534Err DeleteFromFunctMsgLookupTable(int channelId)
@@ -464,7 +577,10 @@ namespace J2534DotNet
             IntPtr input = IntPtr.Zero;
             IntPtr output = IntPtr.Zero;
             // TODO: fix this
-            return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.DELETE_FROM_FUNCT_MSG_LOOKUP_TABLE, input, output);
+            lock (this.sync)
+            {
+                return (J2534Err)wrapper.Ioctl!(channelId, (int)Ioctl.DELETE_FROM_FUNCT_MSG_LOOKUP_TABLE, input, output);
+            }
         }
 
         private UnsafePassThruMsg ConvertPassThruMsg(PassThruMsg msg)

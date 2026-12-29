@@ -38,7 +38,7 @@ namespace PcmHacking
                 // The manufacturer's own service first: it reports everything the module holds,
                 // where the generic services only admit to emissions codes that have matured. Its
                 // replies come back to the tool, so the usual filters already carry them.
-                IReadOnlyList<DiagnosticCode>? reported = await this.ReadTroubleCodesByStatus(definitions);
+                IReadOnlyList<DiagnosticCode>? reported = await this.ReadTroubleCodesByStatus(definitions, cancellationToken);
                 if (reported != null)
                 {
                     return reported;
@@ -47,7 +47,7 @@ namespace PcmHacking
                 // Widened for this operation only, then put back: the answers to these questions
                 // are not addressed to the tool, so the filters the rest of the app runs with
                 // exclude them. CAN carries no header to filter on, so this is VPW's problem only.
-                if (!await this.device.SetBusFilters(BusFilters.VPWDiagnostics))
+                if (!await this.protocol.SetBusFilters(BusFilters.VPWDiagnostics))
                 {
                     // Said out loud, because an interface that could not widen will report no codes
                     // whether or not there are any, and that is worth distrusting.
@@ -68,8 +68,8 @@ namespace PcmHacking
                     }
 
                     IReadOnlyList<ushort> raw = this.LastDetectedBus == BusProtocol.Can500k
-                        ? await this.ReadTroubleCodesOverCan(kind)
-                        : await this.ReadTroubleCodesOverVPW(kind);
+                        ? await this.ReadTroubleCodesOverCan(kind, cancellationToken)
+                        : await this.ReadTroubleCodesOverVPW(kind, cancellationToken);
 
                     foreach (ushort code in raw)
                     {
@@ -86,7 +86,7 @@ namespace PcmHacking
             {
                 if (onVPW)
                 {
-                    await this.device.RestoreBusFilters();
+                    await this.protocol.RestoreBusFilters();
                 }
             }
 
@@ -99,54 +99,77 @@ namespace PcmHacking
         /// </summary>
         /// <remarks>
         /// One request. The module sends a message per code and ends with a terminator, so an empty
-        /// list is a single reply - there is nothing to gain by asking for a count first.
+        /// list is a single reply - there is nothing to gain by asking for a count first. The replies
+        /// are collected until the terminator, a refusal, or a quiet bus.
         /// </remarks>
         private async Task<IReadOnlyList<DiagnosticCode>?> ReadTroubleCodesByStatus(
-            DiagnosticCodeDefinitions definitions)
+            DiagnosticCodeDefinitions definitions, CancellationToken cancellationToken)
         {
-            if (!await this.device.SendMessage(this.protocol.CreateTroubleCodeListRequest()))
+            // A code and its status; code 0 is the terminator.
+            Response<(ushort code, byte status)> Decode(Message message)
             {
+                if (this.vpw.IsTroubleCodeStatusRefusal(message))
+                {
+                    return Response.Create(ResponseStatus.Refused, ((ushort)0, (byte)0));
+                }
+
+                if (!this.vpw.IsTroubleCodeStatusReply(message))
+                {
+                    return Response.Create(ResponseStatus.UnexpectedResponse, ((ushort)0, (byte)0));
+                }
+
+                // A status reply that does not parse is the terminator, so the module has nothing
+                // further to send.
+                return this.vpw.TryParseTroubleCodeByStatus(message, out ushort code, out byte status)
+                    ? Response.Create(ResponseStatus.Success, (code, status))
+                    : Response.Create(ResponseStatus.Success, ((ushort)0, (byte)0));
+            }
+
+            bool IsLast(Response<(ushort code, byte status)> reply) =>
+                reply.Status != ResponseStatus.Success || reply.Value.code == 0;
+
+            // Bounded only against a module that never terminates; a quiet bus ends it first.
+            Response<IReadOnlyList<Response<(ushort code, byte status)>>> replies = await this.protocol.RequestAll(
+                this.vpw.CreateTroubleCodeListRequest(),
+                Decode,
+                cancellationToken,
+                isLast: IsLast,
+                clearInterface: false);
+
+            if (replies.Status == ResponseStatus.Error)
+            {
+                return null;
+            }
+
+            if (replies.Value.Any(reply => reply.Status != ResponseStatus.Success))
+            {
+                this.logger.AddDebugMessage("This PCM does not support reading codes by status.");
                 return null;
             }
 
             List<DiagnosticCode> found = new List<DiagnosticCode>();
             bool complete = false;
-
-            // Bounded only against a module that never terminates; a receive timeout ends it first.
-            for (int attempt = 0; attempt < 300 && !complete; attempt++)
+            foreach (Response<(ushort code, byte status)> reply in replies.Value)
             {
-                Message response = await this.ReceiveMessage();
-                if (response == null)
+                if (reply.Value.code == 0)
                 {
-                    break;
-                }
-
-                if (this.protocol.IsTroubleCodeStatusRefusal(response))
-                {
-                    this.logger.AddDebugMessage("This PCM does not support reading codes by status.");
-                    return null;
-                }
-
-                if (!this.protocol.IsTroubleCodeStatusReply(response))
-                {
-                    continue;
-                }
-
-                if (!this.protocol.TryParseTroubleCodeByStatus(response, out ushort code, out byte status))
-                {
-                    // The terminator, so the module has nothing further to send.
                     complete = true;
                     break;
                 }
 
-                if (!found.Any(x => x.Raw == code))
+                if (!found.Any(x => x.Raw == reply.Value.code))
                 {
                     found.Add(new DiagnosticCode(
-                        code,
+                        reply.Value.code,
                         DiagnosticCodeKind.Reported,
-                        definitions.DescriptionFor(DiagnosticCode.Decode(code)),
-                        status));
+                        definitions.DescriptionFor(DiagnosticCode.Decode(reply.Value.code)),
+                        reply.Value.status));
                 }
+            }
+
+            if (replies.Status == ResponseStatus.Cancelled)
+            {
+                return found;
             }
 
             if (!complete)
@@ -161,76 +184,68 @@ namespace PcmHacking
             return found;
         }
 
-        private async Task<IReadOnlyList<ushort>> ReadTroubleCodesOverVPW(DiagnosticCodeKind kind)
+        /// <summary>
+        /// The most messages read for one generic trouble code service, dropped ones included.
+        /// </summary>
+        private const int MaxTroubleCodeReads = 10;
+
+        private async Task<IReadOnlyList<ushort>> ReadTroubleCodesOverVPW(
+            DiagnosticCodeKind kind, CancellationToken cancellationToken)
         {
-            Message request = this.protocol.CreateTroubleCodeRequest(kind);
-            if (!await this.device.SendMessage(request))
+            // A module's codes, possibly none, or its refusal; the module is named in the log.
+            Response<(byte source, List<ushort> codes)> Decode(Message message)
             {
-                return Array.Empty<ushort>();
-            }
-
-            List<ushort> codes = new List<ushort>();
-
-            // Several reads: the request is functional, so more than one module may answer, and a
-            // module with more codes than fit in one message sends several.
-            for (int attempt = 0; attempt < 10; attempt++)
-            {
-                Message response = await this.ReceiveMessage();
-                if (response == null)
+                TroubleCodeReply reply = this.vpw.ParseTroubleCodes(
+                    message, kind, out byte source, out List<ushort> batch);
+                switch (reply)
                 {
-                    break;
-                }
+                    case TroubleCodeReply.Codes:
+                        return Response.Create(ResponseStatus.Success, (source, batch));
 
-                TroubleCodeReply reply = this.protocol.ParseTroubleCodes(
-                    response, kind, out byte source, out List<ushort> batch);
+                    case TroubleCodeReply.Refused:
+                        // Said once rather than per service: three refusals in a row is one fact.
+                        this.logger.AddDebugMessage(
+                            $"Module {source:X2} does not support service {VPW.TroubleCodeMode(kind):X2}.");
+                        return Response.Create(ResponseStatus.Refused, (source, batch));
 
-                if (reply == TroubleCodeReply.Refused)
-                {
-                    // Said once rather than per service: three refusals in a row is one fact.
-                    this.logger.AddDebugMessage(
-                        $"Module {source:X2} does not support service {Protocol.TroubleCodeMode(kind):X2}.");
-
-                    // Definitive, so there is nothing to wait for - and waiting costs a full
-                    // receive timeout per service.
-                    break;
-                }
-
-                if (reply == TroubleCodeReply.Codes)
-                {
-                    codes.AddRange(batch);
+                    default:
+                        return Response.Create(ResponseStatus.UnexpectedResponse, (source, batch));
                 }
             }
 
-            return codes;
+            // Several replies: the request is functional, so more than one module may answer, and a
+            // module with more codes than fit in one message sends several. A refusal is definitive,
+            // so there is nothing to wait for after one - and waiting costs a full receive timeout
+            // per service.
+            Response<IReadOnlyList<Response<(byte source, List<ushort> codes)>>> replies = await this.protocol.RequestAll(
+                this.vpw.CreateTroubleCodeRequest(kind),
+                Decode,
+                cancellationToken,
+                isLast: reply => reply.Status != ResponseStatus.Success,
+                maxReads: MaxTroubleCodeReads,
+                clearInterface: false);
+
+            return replies.Value
+                .Where(reply => reply.Status == ResponseStatus.Success)
+                .SelectMany(reply => reply.Value.codes)
+                .ToList();
         }
 
-        private async Task<IReadOnlyList<ushort>> ReadTroubleCodesOverCan(DiagnosticCodeKind kind)
+        private async Task<IReadOnlyList<ushort>> ReadTroubleCodesOverCan(
+            DiagnosticCodeKind kind, CancellationToken cancellationToken)
         {
-            Message request = this.gmlan.CreateTroubleCodeRequest(kind);
-            if (!await this.device.SendMessage(request))
+            // One reply. A refusal ends it: nothing more to wait for on this service.
+            Response<List<ushort>> parsed = await this.protocol.Request(
+                this.gmlan.CreateTroubleCodeRequest(kind),
+                message => this.gmlan.ParseTroubleCodes(message, kind),
+                cancellationToken,
+                maxTimeouts: 1,
+                sends: 1,
+                clearInterface: false);
+
+            if (parsed.Status == ResponseStatus.Success)
             {
-                return Array.Empty<ushort>();
-            }
-
-            for (int attempt = 0; attempt < 3; attempt++)
-            {
-                Message response = await this.ReceiveMessage();
-                if (response == null)
-                {
-                    break;
-                }
-
-                Response<List<ushort>> parsed = this.gmlan.ParseTroubleCodes(response, kind);
-                if (parsed.Status == ResponseStatus.Success)
-                {
-                    return parsed.Value;
-                }
-
-                if (parsed.Status == ResponseStatus.Error)
-                {
-                    // Refused. Nothing more to wait for on this service.
-                    break;
-                }
+                return parsed.Value;
             }
 
             return Array.Empty<ushort>();
@@ -245,9 +260,9 @@ namespace PcmHacking
 
             Message request = this.LastDetectedBus == BusProtocol.Can500k
                 ? this.gmlan.CreateClearDiagnosticsRequest()
-                : this.protocol.CreateClearDiagnosticTroubleCodesRequest();
+                : this.vpw.CreateClearDiagnosticTroubleCodesRequest();
 
-            return await this.device.SendMessage(request);
+            return await this.protocol.SendMessage(request);
         }
     }
 }

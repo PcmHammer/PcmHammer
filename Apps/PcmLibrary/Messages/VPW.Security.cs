@@ -5,7 +5,7 @@ using System.Text;
 
 namespace PcmHacking
 {
-    public partial class Protocol
+    public partial class VPW
     {
         class Security
         {

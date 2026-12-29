@@ -47,6 +47,27 @@ namespace PcmHacking
         private byte   expectedSequence = 1;
         private byte[] receiveBuffer    = Array.Empty<byte>();
 
+        /// <summary>
+        /// True while a multi-frame message has begun and not yet completed.
+        /// </summary>
+        public bool Assembling => this.expectedLength > 0;
+
+        /// <summary>
+        /// How many bytes of the message in progress have arrived, and how many it will have.
+        /// </summary>
+        public (int received, int expected) Progress => (this.receivedLength, this.expectedLength);
+
+        /// <summary>
+        /// The sequence number the next Consecutive Frame of the message in progress must carry.
+        /// </summary>
+        public byte ExpectedSequence => this.expectedSequence;
+
+        /// <summary>
+        /// How many First Frames have been taken, so a caller can tell that a new one replaced the
+        /// message in progress.
+        /// </summary>
+        public int FirstFramesTaken { get; private set; }
+
         // ── frame classification ─────────────────────────────────────────────────
 
         /// <summary>
@@ -208,6 +229,7 @@ namespace PcmHacking
                         return null;
                     }
                     Reset();
+                    FirstFramesTaken++;
                     expectedLength   = total;
                     receiveBuffer    = new byte[total];
                     expectedSequence = 1;

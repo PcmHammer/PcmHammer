@@ -106,7 +106,7 @@
                                     <Button Classes="CopyButtonStyle"
                                             Classes.copied="{Binding IsResultsCopiedFeedbackVisible}"
                                             Command="{Binding CopyLogCommand}" 
-                                            CommandParameter="{Binding Text, ElementName=ResultsLogTextBox}"/>
+                                            CommandParameter="{Binding LogText}"/>
                                 </StackPanel>
                             </TabItem.Header>
                             <Border Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}"
@@ -117,7 +117,7 @@
                                               HorizontalScrollBarVisibility="Auto"
                                               VerticalScrollBarVisibility="Auto">
                                     <SelectableTextBlock x:Name="ResultsLogTextBox"
-                                                         Text="{Binding LogText}"
+                                                         chrome:LogLinks.Text="{Binding LogText}"
                                                          TextWrapping="Wrap"
                                                          FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, monospace"/>
                                 </ScrollViewer>
@@ -145,7 +145,7 @@
                                     <Button Classes="CopyButtonStyle"
                                             Classes.copied="{Binding IsDebugCopiedFeedbackVisible}"
                                             Command="{Binding CopyLogCommand}"
-                                            CommandParameter="{Binding Text, ElementName=DebugLogTextBox}"/>
+                                            CommandParameter="{Binding DebugLogText}"/>
                                 </StackPanel>
                             </TabItem.Header>
                             <Border Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}"
@@ -156,7 +156,7 @@
                                               HorizontalScrollBarVisibility="Auto"
                                               VerticalScrollBarVisibility="Auto">
                                     <SelectableTextBlock x:Name="DebugLogTextBox"
-                                                         Text="{Binding DebugLogText}"
+                                                         chrome:LogLinks.Text="{Binding DebugLogText}"
                                                          TextWrapping="Wrap"
                                                          FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, monospace"/>
                                 </ScrollViewer>

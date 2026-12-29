@@ -615,6 +615,11 @@ namespace PcmHacking
             if (string.Equals(hint, "xpro", StringComparison.OrdinalIgnoreCase))
                 return OBDXProDevice.DeviceType;
 
+            // The same for "elm": the ELM device type is worded "ObdLink or AllPro", so the hint the
+            // help lists would match nothing below.
+            if (string.Equals(hint, "elm", StringComparison.OrdinalIgnoreCase))
+                return ElmDevice.DeviceType;
+
             foreach (string type in knownTypes)
             {
                 if (string.Equals(type, hint, StringComparison.OrdinalIgnoreCase))
@@ -866,12 +871,10 @@ namespace PcmHacking
 
         static async Task<Vehicle> InitializeVehicle(Device device, ILogger logger, string kernelDir, bool enable4x)
         {
-            Protocol protocol = new Protocol();
+            Protocol protocol = new Protocol(device, logger);
             var vehicle = new Vehicle(
-                device,
                 protocol,
                 logger,
-                new ToolPresentNotifier(device, protocol, logger),
                 kernelDir);
 
             // External 40-bit security (e.g. E92): the tool shows the seed and the user types the

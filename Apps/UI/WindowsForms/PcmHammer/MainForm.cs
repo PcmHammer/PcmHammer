@@ -24,7 +24,8 @@ using System.Windows.Forms;
 
 namespace PcmHacking
 {
-    public partial class MainForm : MainFormBase, ILogger
+    // ILinkLogger: both panes are LogListViews, which show links.
+    public partial class MainForm : MainFormBase, ILinkLogger
     {
         /// <summary>
         /// This warning will be shown to users who have not yet verified their connectivity.

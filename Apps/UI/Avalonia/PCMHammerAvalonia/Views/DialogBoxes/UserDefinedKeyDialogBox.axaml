@@ -11,6 +11,7 @@
         SizeToContent="WidthAndHeight"
         MinWidth="300"
         WindowStartupLocation="CenterOwner"
+        Icon="/Assets/0411_256px.ico"
         Title="User Defined Key">
 
     <views:UserDefinedKeyView/>

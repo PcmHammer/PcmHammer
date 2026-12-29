@@ -5,7 +5,7 @@ namespace PcmHacking
 {
     /// <summary>
     /// Builds and parses GMLAN diagnostic messages as naked payloads over ISO-TP; the device adds the
-    /// CAN framing. Build/parse only - all I/O goes through Query<T> in the command layer.
+    /// CAN framing. Build/parse only: the GMLAN side of <see cref="Protocol"/>, which does the I/O.
     ///
     /// GM CAN PCMs speak ISO-TP over CAN but deviate from ISO 14229 in places:
     ///   - Service 0x1A (ReadDataByIdentifier) instead of 0x22; positive response 0x5A.
@@ -16,7 +16,7 @@ namespace PcmHacking
     ///   - Kernel memory read uses 0x35 (tool->PCM, acked 0x75) / 0x36 (PCM->tool data).
     ///   - Kernel queries reuse OBD2 mode 0x3D (response 0x7D).
     /// </summary>
-    public class Gmlan
+    public partial class GMLAN
     {
         // Service / response identifiers used when parsing.
         public const byte ReadDataByIdentifier = 0x1A;
@@ -126,9 +126,6 @@ namespace PcmHacking
             return new Message(msg);
         }
 
-        /// <summary>
-        /// Parse a 40-bit seed response (0x67 0x01 + 5 seed bytes). Returns the 5 seed bytes.
-        /// </summary>
         /// <summary>
         /// Parse a security seed reply (0x67 0x01) into its raw seed bytes: two for the 16-bit GMLAN
         /// scheme, five for the 40-bit scheme. The length is what tells the two schemes apart.
@@ -524,7 +521,7 @@ namespace PcmHacking
         /// Ask for a list of codes. The same services as VPW, with the header left off.
         /// </summary>
         public Message CreateTroubleCodeRequest(DiagnosticCodeKind kind) =>
-            new Message(new byte[] { Protocol.TroubleCodeMode(kind) });
+            new Message(new byte[] { VPW.TroubleCodeMode(kind) });
 
         /// <summary>
         /// Read the codes out of a reply.
@@ -545,13 +542,13 @@ namespace PcmHacking
                 return Response.Create(ResponseStatus.Error, codes);
             }
 
-            if (bytes.Length < 2 || bytes[0] != (byte)(Protocol.TroubleCodeMode(kind) + 0x40))
+            if (bytes.Length < 2 || bytes[0] != (byte)(VPW.TroubleCodeMode(kind) + 0x40))
             {
                 return Response.Create(ResponseStatus.UnexpectedResponse, codes);
             }
 
             // Past the service id and the count.
-            Protocol.ReadCodePairs(bytes, 2, codes);
+            VPW.ReadCodePairs(bytes, 2, codes);
             return Response.Create(ResponseStatus.Success, codes);
         }
 
