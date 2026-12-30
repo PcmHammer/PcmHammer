@@ -136,20 +136,36 @@
                             </Border>
                         </TabItem>
                     
-                        <TabItem Header="Help">
+                        <TabItem x:Name="HelpTab" IsVisible="False">
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="Help" VerticalAlignment="Center"/>
+                                    <Button Content="&#x2715;" Padding="4,0" MinHeight="0" MinWidth="0" Background="Transparent"
+                                            BorderThickness="0" FontSize="11" ToolTip.Tip="Close"
+                                            Tag="HelpTab" Click="CloseDocument_Click"/>
+                                </StackPanel>
+                            </TabItem.Header>
                             <Border x:Name="HelpViewContainer"
                                     BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
                                     BorderThickness="1"
                                     Margin="0,4,0,0"/>
                         </TabItem>
-                    
-                        <TabItem Header="Credits">
+
+                        <TabItem x:Name="CreditsTab" IsVisible="False">
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="Credits" VerticalAlignment="Center"/>
+                                    <Button Content="&#x2715;" Padding="4,0" MinHeight="0" MinWidth="0" Background="Transparent"
+                                            BorderThickness="0" FontSize="11" ToolTip.Tip="Close"
+                                            Tag="CreditsTab" Click="CloseDocument_Click"/>
+                                </StackPanel>
+                            </TabItem.Header>
                             <Border x:Name="CreditsViewContainer"
                                     BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
                                     BorderThickness="1"
                                     Margin="0,4,0,0"/>
                         </TabItem>
-                    
+
                         <TabItem x:Name="DebugTab">
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal" Spacing="4">

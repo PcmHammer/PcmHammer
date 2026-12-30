@@ -41,7 +41,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Menu.CreditsCommand = new RelayCommand(() => ShowTab("Credits"));
+        Menu.CreditsCommand = new RelayCommand(() => ShowDocument(CreditsTab, CreditsViewContainer, "credits.html"));
         Menu.AboutCommand = new RelayCommand(ShowAbout);
         // As WinForms: the title carries the build date (or release version), e.g. "PCM Hammer Build: 2026-12-12 07:45:35".
         Title = AppInfo.GetNameAndVersion("PCM Hammer", Generated.BuildTime).Replace('\n', ' ');
@@ -61,8 +61,6 @@ public partial class MainWindow : Window
         };
         PositionChanged += (_, _) => { _placementSettled.Stop(); _placementSettled.Start(); };
         Resized += (_, _) => { _placementSettled.Stop(); _placementSettled.Start(); };
-
-        InitializeWebViews();
 
         // Both log tabs follow the newest lines while they are at the bottom, as the WinForms log does.
         ResultsScrollViewer.ScrollChanged += OnLogScrollChanged;
@@ -317,42 +315,69 @@ public partial class MainWindow : Window
         _viewModel.SavePersistedSettings();
     }
 
-    private void InitializeWebViews()
+    // Help and Credits show in the Results / Debug Log area, as tabs that appear when chosen from the menu bar
+    // and go away with their close button. The page is loaded the first time it is shown.
+    private void ShowDocument(TabItem tab, Border container, string resourceName)
     {
-        if (Design.IsDesignMode)
+        if (container.Child == null)
         {
-            HelpViewContainer.Background = Avalonia.Media.Brushes.LightGray;
-            HelpViewContainer.Child = new TextBlock
+            if (Design.IsDesignMode)
             {
-                Text = "Help content would be displayed here.",
-                Foreground = Avalonia.Media.Brushes.DarkGray,
-                FontSize = 24,
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-            };
-            CreditsViewContainer.Background = Avalonia.Media.Brushes.LightGray;
-            CreditsViewContainer.Child = new TextBlock
+                container.Child = new TextBlock { Text = tab.Name + " content would be displayed here." };
+            }
+            else
             {
-                Text = "Credits content would be displayed here.",
-                Foreground = Avalonia.Media.Brushes.DarkGray,
-                FontSize = 24,
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-            };
-            return;
+                var browser = new NativeWebView();
+                LoadEmbeddedHtml(resourceName, browser);
+                container.Child = browser;
+            }
         }
 
-        var helpWebView = new NativeWebView();
-        var creditsWebView = new NativeWebView();
-
-        LoadEmbeddedHtml("help.html", helpWebView);
-        LoadEmbeddedHtml("credits.html", creditsWebView);
-
-        HelpViewContainer.Child = helpWebView;
-        CreditsViewContainer.Child = creditsWebView;
+        tab.IsVisible = true;
+        MainTabControl.SelectedItem = tab;
     }
 
-    private static void LoadEmbeddedHtml(string resourceName, NativeWebView browser)
+    private void CloseDocument_Click(object? sender, RoutedEventArgs e)
+    {
+        TabItem? tab = (sender as Button)?.Tag as string == nameof(HelpTab) ? HelpTab : CreditsTab;
+        tab.IsVisible = false;
+        if (ReferenceEquals(MainTabControl.SelectedItem, tab))
+        {
+            MainTabControl.SelectedIndex = 0;
+        }
+
+        e.Handled = true;
+    }
+
+    // What the Results pane shows as its background: the window's background with the tab area's translucent
+    // layer on top. Read from the theme so that it follows Theme and Style, and so that the Help and Credits
+    // pages can be given exactly that colour (the web view cannot be transparent).
+    private Color ResultsBackground()
+    {
+        Color under = Colors.Black;
+        if (Application.Current!.TryGetResource("ShellGradientBrush", ActualThemeVariant, out object? window))
+        {
+            under = window switch
+            {
+                ISolidColorBrush solid => solid.Color,
+                IGradientBrush gradient when gradient.GradientStops.Count > 0 => gradient.GradientStops[0].Color,
+                _ => under,
+            };
+        }
+
+        if (Application.Current.TryGetResource("LayerFillColorAltBrush", ActualThemeVariant, out object? layer) && layer is ISolidColorBrush over)
+        {
+            double a = over.Color.A / 255.0;
+            return Color.FromRgb(
+                (byte)Math.Round(under.R + (over.Color.R - under.R) * a),
+                (byte)Math.Round(under.G + (over.Color.G - under.G) * a),
+                (byte)Math.Round(under.B + (over.Color.B - under.B) * a));
+        }
+
+        return under;
+    }
+
+    private void LoadEmbeddedHtml(string resourceName, NativeWebView browser)
     {
         try
         {
@@ -363,11 +388,13 @@ public partial class MainWindow : Window
                 using Stream stream = AssetLoader.Open(resourceUri);
                 using StreamReader reader = new(stream);
                 string htmlContent = reader.ReadToEnd();
-                // The pages set no colours and the web view is transparent, so follow the system theme here.
-                // Added after the page's own styles so that these win; link colours are PcmLogger's.
+                // The pages set no colours and the web view is transparent, so give them the Results tab's
+                // background and the window's text colour, and link colours that read on either.
+                Color back = ResultsBackground();
+                bool dark = (back.R * 299 + back.G * 587 + back.B * 114) / 1000 < 128;
                 htmlContent = htmlContent.Replace("</head>", "<style>"
-                    + ":root { color-scheme: light dark; } html { background: #fff; color: #000; } a { color: #0B66C3; }"
-                    + "@media (prefers-color-scheme: dark) { html { background: #000; color: #fff; } a { color: #6CB0FF; } .status { color: #aaa; } }"
+                    + $"html {{ background: #{back.R:X2}{back.G:X2}{back.B:X2}; color: {(dark ? "#fff" : "#000")}; }}"
+                    + (dark ? " a { color: #6CB0FF; } .status { color: #aaa; }" : " a { color: #0B66C3; }")
                     + "</style></head>");
 
                 // Not a data: URI, which leaves the in-page contents links dead.
@@ -384,20 +411,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Documentation_Click(object? sender, RoutedEventArgs e) => ShowTab("Help");
-
-    // Shows one of the log, Help or Credits tabs by its header.
-    private void ShowTab(string header)
-    {
-        foreach (object? item in MainTabControl.Items)
-        {
-            if (item is TabItem tab && tab.Header as string == header)
-            {
-                MainTabControl.SelectedItem = tab;
-                return;
-            }
-        }
-    }
+    private void Documentation_Click(object? sender, RoutedEventArgs e) => ShowDocument(HelpTab, HelpViewContainer, "help.html");
 
     private void ShowAbout()
     {
