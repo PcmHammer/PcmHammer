@@ -19,29 +19,37 @@ namespace PcmHacking
     public partial class Vehicle : IDisposable
     {
         /// <summary>
+        /// How long to collect the modules' replies to "disable normal communication".
+        /// </summary>
+        private static readonly TimeSpan SuppressChatterListenTime = TimeSpan.FromSeconds(1);
+
+        /// <summary>
         /// Suppres chatter on the VPW bus.
         /// </summary>
+        /// <remarks>
+        /// Every module on the bus may answer. Their replies are collected until the bus is quiet or
+        /// a second has passed, so none is left to turn up in the next exchange.
+        ///
+        /// The modules stay quiet only while tool presents keep coming, so keep-alive goes on here,
+        /// until the kernel exits.
+        /// </remarks>
         public async Task SuppressChatter()
         {
             logger.AddDebugMessage("Suppressing VPW chatter.");
-            Message suppressChatter = this.protocol.CreateDisableNormalMessageTransmission();
-            await this.device.SendMessage(suppressChatter);
-            await this.notifier.ForceNotify();
+            Message suppressChatter = this.vpw.CreateDisableNormalMessageTransmission();
+            Response<IReadOnlyList<Response<byte>>> replies = await this.protocol.RequestAll(
+                suppressChatter,
+                message => Response.Create(ResponseStatus.Success, message.Length > 2 ? message[2] : (byte)0),
+                CancellationToken.None,
+                timeLimit: SuppressChatterListenTime,
+                afterSend: this.protocol.SendKeepAlive,
+                clearInterface: false);
 
-            Stopwatch stopwatch = new Stopwatch();
-            stopwatch.Start();
-            while (stopwatch.ElapsedMilliseconds < 1000)
+            this.protocol.StartKeepAlive();
+
+            if (replies.Value.Count > 0)
             {
-                Message received = await this.device.ReceiveMessage();
-                if (received != null)
-                {
-                    logger.AddDebugMessage("Ignoring chatter: " + received.ToString());
-                    break;
-                }
-                else
-                {
-                    await Task.Delay(100);
-                }
+                logger.AddDebugMessage("Modules that answered: " + string.Join(" ", replies.Value.Select(reply => reply.Value.ToString("X2"))));
             }
         }
 
@@ -64,7 +72,7 @@ namespace PcmHacking
                     return Response.Create(ResponseStatus.Error, false);
             }
 
-            if (!await this.device.SendMessage(m))
+            if (!await this.protocol.SendMessage(m))
             {
                 logger.AddUserMessage("Failed to write block " + block + ", communications failure");
                 return Response.Create(ResponseStatus.Error, false);
@@ -74,13 +82,6 @@ namespace PcmHacking
             return Response.Create(ResponseStatus.Success, true);
         }
 
-        /// <summary>
-        /// Look for a kernel/loader payload embedded in the entry assembly. Single-file builds
-        /// (e.g. the Linux CLI) bundle the kernels into the executable so it runs with no loose
-        /// .bin files alongside it. Matches by file name, ignoring any namespace prefix in the
-        /// manifest resource name. Returns null when no embedded copy is present (e.g. the Windows
-        /// builds, which ship loose kernel files next to the exe).
-        /// </summary>
         /// <summary>
         /// True when a manifest resource name refers to the requested kernel file. The build
         /// flattens resource names to the bare file name (LogicalName), but a namespace prefix
@@ -101,6 +102,13 @@ namespace PcmHacking
                 && resourceName.EndsWith(fileName, StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// Look for a kernel/loader payload embedded in the entry assembly. Single-file builds
+        /// (e.g. the Linux CLI) bundle the kernels into the executable so it runs with no loose
+        /// .bin files alongside it. Matches by file name, ignoring any namespace prefix in the
+        /// manifest resource name. Returns null when no embedded copy is present (e.g. the Windows
+        /// builds, which ship loose kernel files next to the exe).
+        /// </summary>
         private static byte[]? TryLoadEmbeddedKernel(string fileName)
         {
             System.Reflection.Assembly? assembly = System.Reflection.Assembly.GetEntryAssembly();
@@ -274,14 +282,14 @@ namespace PcmHacking
             // device can reach. Each step logs once here; the per-bus calls below stay silent.
             logger.AddUserMessage("Halting kernel.");
 
-            bool can = await this.device.SetProtocol(BusProtocol.Can500k);
+            bool can = await this.protocol.SetProtocol(BusProtocol.Can500k);
             if (can)
             {
                 this.SetTarget(Target.Pcm);
                 await this.CreateCanCommands().Reboot(cancellationToken, announce: false);
             }
 
-            bool vpw = await this.device.SetProtocol(BusProtocol.VPW);
+            bool vpw = await this.protocol.SetProtocol(BusProtocol.VPW);
             if (vpw)
             {
                 this.SetTarget(Target.Pcm);
@@ -290,13 +298,13 @@ namespace PcmHacking
 
             logger.AddUserMessage("Clearing trouble codes.");
 
-            if (can && await this.device.SetProtocol(BusProtocol.Can500k))
+            if (can && await this.protocol.SetProtocol(BusProtocol.Can500k))
             {
                 this.SetTarget(Target.Pcm);
                 await this.CreateCanCommands().ClearDiagnosticCodes(cancellationToken, announce: false);
             }
 
-            if (vpw && await this.device.SetProtocol(BusProtocol.VPW))
+            if (vpw && await this.protocol.SetProtocol(BusProtocol.VPW))
             {
                 this.SetTarget(Target.Pcm);
                 await this.ClearTroubleCodes(announce: false);
@@ -311,17 +319,19 @@ namespace PcmHacking
         /// </remarks>
         public async Task ExitKernel()
         {
-            Message exitKernel = this.protocol.CreateExitKernel();
+            Message exitKernel = this.vpw.CreateExitKernel();
 
-            this.device.ClearMessageQueue();
-            if (device.Supports4X)
+            // Back to normal mode: nothing left to keep alive.
+            this.protocol.StopKeepAlive();
+            this.protocol.ClearMessageQueue();
+            if (this.protocol.Supports4X)
             {
-                await device.SetVPWSpeed(VPWSpeed.FourX);
-                await this.device.SendMessage(exitKernel);
-                await device.SetVPWSpeed(VPWSpeed.Standard);
+                await this.protocol.SetVPWSpeed(VPWSpeed.FourX);
+                await this.protocol.SendMessage(exitKernel);
+                await this.protocol.SetVPWSpeed(VPWSpeed.Standard);
             }
 
-            await this.device.SendMessage(exitKernel);
+            await this.protocol.SendMessage(exitKernel);
         }
 
         /// <summary>
@@ -335,29 +345,29 @@ namespace PcmHacking
             {
                 logger.AddUserMessage("Clearing trouble codes.");
             }
-            this.device.ClearMessageQueue();
+            this.protocol.ClearMessageQueue();
 
             // No timeout because we don't care about responses to these messages.
-            await this.device.SetTimeout(TimeoutScenario.Minimum);
+            await this.protocol.SetTimeout(TimeoutScenario.Minimum);
 
             // The response is not checked because the priority byte and destination address are odd.
             // Different devices will handle this differently. Scantool won't recieve it.
             // so we send it twice just to be sure.
-            Message clearCodesRequest = this.protocol.CreateClearDiagnosticTroubleCodesRequest();
+            Message clearCodesRequest = this.vpw.CreateClearDiagnosticTroubleCodesRequest();
 
             await Task.Delay(250);
-            await this.device.SendMessage(clearCodesRequest);
+            await this.protocol.SendMessage(clearCodesRequest);
             await Task.Delay(250);
-            await this.device.SendMessage(clearCodesRequest);
+            await this.protocol.SendMessage(clearCodesRequest);
 
             // This is a conventional message, but the response from the PCM might get lost 
             // among the responses from other modules on the bus, so again we just send it twice.
-            Message clearDiagnosticInformationRequest = this.protocol.CreateClearDiagnosticInformationRequest();
+            Message clearDiagnosticInformationRequest = this.vpw.CreateClearDiagnosticInformationRequest();
 
             await Task.Delay(250);
-            await this.device.SendMessage(clearDiagnosticInformationRequest);
+            await this.protocol.SendMessage(clearDiagnosticInformationRequest);
             await Task.Delay(250);
-            await this.device.SendMessage(clearDiagnosticInformationRequest);
+            await this.protocol.SendMessage(clearDiagnosticInformationRequest);
         }
 
         /// <summary>
@@ -366,14 +376,12 @@ namespace PcmHacking
         /// <returns></returns>
         public async Task<Response<UInt32>> QueryOperatingSystemIdFromKernel(CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadProperty);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
 
-            var query = this.CreateQuery(
-                this.protocol.CreateOperatingSystemIdKernelRequest,
-                this.protocol.ParseOperatingSystemIdKernelResponse,
+            return await this.Request(
+                this.vpw.CreateOperatingSystemIdKernelRequest(),
+                this.vpw.ParseOperatingSystemIdKernelResponse,
                 CancellationToken.None);
-
-            return await query.Execute();
         }
 
         /// <summary>
@@ -389,11 +397,10 @@ namespace PcmHacking
                 }
 
                 await this.SetDeviceTimeout(TimeoutScenario.ReadProperty);
-                Query<UInt32> chipIdQuery = this.CreateQuery<UInt32>(
-                    this.protocol.CreateFlashMemoryTypeQuery,
-                    this.protocol.ParseFlashMemoryType,
+                Response<UInt32> chipIdResponse = await this.Request(
+                    this.vpw.CreateFlashMemoryTypeQuery(),
+                    this.vpw.ParseFlashMemoryType,
                     cancellationToken);
-                Response<UInt32> chipIdResponse = await chipIdQuery.Execute();
 
                 if (chipIdResponse.Status == ResponseStatus.Cancelled)
                 {
@@ -438,11 +445,10 @@ namespace PcmHacking
                 }
 
                 await this.SetDeviceTimeout(TimeoutScenario.ReadProperty);
-                Query<ushort> iacQuery = this.CreateQuery<ushort>(
-                    this.protocol.CreateDetectIacQuery,
-                    this.protocol.ParseDetectIac,
+                Response<ushort> iacResponse = await this.Request(
+                    this.vpw.CreateDetectIacQuery(),
+                    this.vpw.ParseDetectIac,
                     cancellationToken);
-                Response<ushort> iacResponse = await iacQuery.Execute();
 
                 if (iacResponse.Status == ResponseStatus.Cancelled)
                 {
@@ -481,7 +487,7 @@ namespace PcmHacking
         /// </remarks>
         public async Task<UInt64> GetKernelVersion(CancellationToken cancellationToken, int maxRetries = 5)
         {
-            Message query = this.protocol.CreateKernelVersionQuery();
+            Message query = this.vpw.CreateKernelVersionQuery();
             for (int retryCount = 0; retryCount < maxRetries; retryCount++)
             {
                 if (cancellationToken.IsCancellationRequested)
@@ -489,20 +495,10 @@ namespace PcmHacking
                     return 0;
                 }
 
-                if (!await this.device.SendMessage(query))
-                {
-                    await Task.Delay(100);
-                    continue;
-                }
-
-                Message reply = await this.device.ReceiveMessage();
-                if (reply == null)
-                {
-                    await Task.Delay(100);
-                    continue;
-                }
-
-                Response<UInt64> response = this.protocol.ParseKernelVersion(reply);
+                // One send and one receive window each time round, as before step 5; the check now
+                // reads past anything that is not the kernel's answer within that window.
+                Response<UInt64> response = await this.protocol.Request(
+                    query, this.vpw.ParseKernelVersion, cancellationToken, maxTimeouts: 1, sends: 1);
                 if ((response.Status == ResponseStatus.Success) && (response.Value != 0))
                 {
                     return response.Value;
@@ -561,15 +557,10 @@ namespace PcmHacking
 
             async Task<bool> RequestUploadPermission()
             {
-                Query<bool> query = new Query<bool>(
-                    this.device,
-                    () => protocol.CreateUploadRequest(info, claimedSize),
-                    (message) => protocol.ParseUploadPermissionResponse(info, message),
-                    this.logger,
-                    cancellationToken,
-                    this.notifier);
-
-                Response<bool> response = await query.Execute();
+                Response<bool> response = await this.Request(
+                    this.vpw.CreateUploadRequest(info, claimedSize),
+                    (message) => this.vpw.ParseUploadPermissionResponse(info, message),
+                    cancellationToken);
                 return response.Status == ResponseStatus.Success && response.Value;
             }
 
@@ -603,10 +594,10 @@ namespace PcmHacking
             logger.AddUserMessage("Upload permission granted.");
             logger.AddDebugMessage($"Going to load a {payload.Length} byte {(info.LoaderRequired ? "loader" : "kernel")} to 0x{loadAddress.ToString("X6")}");
 
-            await this.device.SetTimeout(TimeoutScenario.SendKernel);
+            await this.protocol.SetTimeout(TimeoutScenario.SendKernel);
 
             // Loop through the payload building and sending packets, highest first, execute on last
-            int payloadSize = device.MaxKernelSendSize - 12; // Headers use 10 bytes, sum uses 2 bytes.
+            int payloadSize = this.protocol.MaxKernelSendSize - 12; // Headers use 10 bytes, sum uses 2 bytes.
             if (info.LoaderBaseAddress > 0 && loadAddress == info.KernelBaseAddress)
             {
                 payloadSize = 512;  // If we are using a loader kernel use a small packet size due to limited resources.
@@ -620,14 +611,13 @@ namespace PcmHacking
             // First we send the 'remainder' payload, containing any bytes that won't fill up an entire upload packet.
             logger.AddDebugMessage($"Sending end block payload with offset 0x{offset:X}, start address 0x{startAddress:X}, length 0x{remainder:X}.");
 
-            Message remainderMessage = protocol.CreateBlockMessage(
+            Message remainderMessage = this.vpw.CreateBlockMessage(
                 payload, 
                 offset, 
                 remainder,
                 loadAddress + offset, 
                 remainder == payload.Length ? BlockCopyType.Execute : BlockCopyType.Copy);
 
-            await notifier.Notify();
             Response<bool> uploadResponse = await WritePayload(remainderMessage, cancellationToken);
             if (uploadResponse.Status != ResponseStatus.Success)
             {
@@ -635,8 +625,8 @@ namespace PcmHacking
                 return false;
             }
 
-            // Now we send a series of full upload packets
-            // Note that there's a notifier.Notify() call inside the WritePayload() call in this loop.
+            // Now we send a series of full upload packets. The protocol core sends a tool present
+            // before any of them when one is due.
             for (int chunkIndex = chunkCount; chunkIndex > 0; chunkIndex--)
             {
                 int bytesSent = payload.Length - offset;
@@ -652,7 +642,7 @@ namespace PcmHacking
                 offset = (chunkIndex - 1) * payloadSize;
                 startAddress = loadAddress + offset;
 
-                Message payloadMessage = protocol.CreateBlockMessage(
+                Message payloadMessage = this.vpw.CreateBlockMessage(
                     payload,
                     offset,
                     payloadSize,
@@ -707,7 +697,7 @@ namespace PcmHacking
         /// </summary>
         public async Task<bool> VehicleSetVPW4x(OSIDInfo pcmInfo, VPWSpeed newSpeed)
         {
-            if (!device.Supports4X) 
+            if (!this.protocol.Supports4X)
             {
                 if (newSpeed == VPWSpeed.FourX)
                 {
@@ -717,7 +707,7 @@ namespace PcmHacking
                 return true;
             }
 
-            if ((newSpeed == VPWSpeed.FourX) && !this.device.Enable4xReadWrite)
+            if ((newSpeed == VPWSpeed.FourX) && !this.protocol.Enable4xReadWrite)
             {
                 logger.AddUserMessage("4X communications disabled by configuration.");
                 return true;
@@ -728,10 +718,10 @@ namespace PcmHacking
             // crash to 1x regardless.
             if (pcmInfo.HardwareType == PcmType.P04 || pcmInfo.HardwareType == PcmType.P04_Early)
             {
-                if (this.device.ToString().Contains("OBDX Pro VT"))
+                if (this.protocol.DeviceDescription.Contains("OBDX Pro VT"))
                 {
                     logger.AddUserMessage("OBDXPro VT with P04 PCM detected. Reducing interface speed to 1x. Reinit interface to restore 4x");
-                    this.device.Enable4xReadWrite = false;
+                    this.protocol.Enable4xReadWrite = false;
                     return true;
                 }
             }
@@ -740,12 +730,12 @@ namespace PcmHacking
             if (newSpeed == VPWSpeed.FourX)
             {
                 logger.AddUserMessage("Attempting switch to VPW 4x");
-                await device.SetTimeout(TimeoutScenario.ReadProperty);
+                await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
 
                 // The list of modules may not be useful after all, but 
                 // checking for an empty list indicates an uncooperative
                 // module on the VPW bus.
-                List<byte>? modules = await this.RequestHighSpeedPermission(notifier);
+                List<byte>? modules = await this.RequestHighSpeedPermission();
                 if (modules == null)
                 {
                     // A device has refused the switch to high speed mode.
@@ -753,43 +743,40 @@ namespace PcmHacking
                 }
 
                 // Since we had some issue with other modules not staying quiet...
-                await this.ForceSendToolPresentNotification();
+                await this.SendToolPresent();
 
-                Message broadcast = this.protocol.CreateBeginHighSpeed(DeviceId.Broadcast);
-                await this.device.SendMessage(broadcast);
+                Message broadcast = this.vpw.CreateBeginHighSpeed(DeviceId.Broadcast);
 
                 // Check for any devices that refused to switch to 4X speed.
                 // These responses usually get lost, so this code might be pointless.
-                // Like RequestHighSpeedPermission above, this listens directly on the device
-                // rather than via Query<T>: the refusals can come from any module on the bus,
-                // and Query<T>'s inbound filter would drop everything except replies from a
-                // single addressed module.
-                Stopwatch sw = new Stopwatch();
-                sw.Start();
-
+                // The refusals can come from any module on the bus; the table says so, and the
+                // request takes replies from every module.
+                //
                 // WARNING: The AllPro stopped receiving permission-to-upload messages when this timeout period
                 // was set to 1500ms.  Reducing it to 500 seems to have fixed that problem.
                 //
                 // It would be nice to find a way to wait equally long with all devices, as refusal messages
                 // are still a potetial source of trouble.
-                Message? response = null;
-                while (((response = await this.device.ReceiveMessage()) != null) && (sw.ElapsedMilliseconds < 500))
-                {
-                    Response<bool> refused = this.protocol.ParseHighSpeedRefusal(response);
-                    if (refused.Status != ResponseStatus.Success)
+                Response<IReadOnlyList<Response<bool>>> refusals = await this.protocol.RequestAll(
+                    broadcast,
+                    this.vpw.ParseHighSpeedRefusal,
+                    CancellationToken.None,
+                    timeLimit: TimeSpan.FromMilliseconds(500),
+                    afterDropped: async () =>
                     {
                         // This should help ELM devices receive responses.
                         await Task.Delay(100);
-                        await notifier.ForceNotify();
-                        continue;
-                    }
+                        await this.SendToolPresent();
+                    },
+                    clearInterface: false);
 
-                    if (refused.Value == false)
-                    {
-                        // TODO: Add module number.
-                        logger.AddUserMessage("Module refused high-speed switch.");
-                        return false;
-                    }
+                // NOTE: ParseHighSpeedRefusal answers Success with true for a refusal, so this has
+                // never fired; kept as it was in step 5, which changes only how the replies are read.
+                if (refusals.Value.Any(refused => refused.Status == ResponseStatus.Success && refused.Value == false))
+                {
+                    // TODO: Add module number.
+                    logger.AddUserMessage("Module refused high-speed switch.");
+                    return false;
                 }
             }
             else
@@ -798,10 +785,10 @@ namespace PcmHacking
             }
 
             // Request the device to change
-            await device.SetVPWSpeed(newSpeed);
+            await this.protocol.SetVPWSpeed(newSpeed);
 
             // Since we had some issue with other modules not staying quiet...
-            await this.ForceSendToolPresentNotification();
+            await this.SendToolPresent();
 
             return true;
         }
@@ -809,46 +796,66 @@ namespace PcmHacking
         /// <summary>
         /// Ask all of the devices on the VPW bus for permission to switch to 4X speed.
         /// </summary>
-        private async Task<List<byte>?> RequestHighSpeedPermission(ToolPresentNotifier notifier)
+        private async Task<List<byte>?> RequestHighSpeedPermission()
         {
             // This is a broadcast exchange: every module on the bus may answer, and a single
-            // refusal must abort the switch. It deliberately drives the device directly rather
-            // than through Query<T>, because Query<T> installs an inbound filter that keeps only
-            // replies from the one module it addressed. That filter would discard the other
-            // modules' grant/refuse responses we specifically need to collect here.
-            Message permissionCheck = this.protocol.CreateHighSpeedPermissionRequest(DeviceId.Broadcast);
-            await this.device.SendMessage(permissionCheck);
+            // refusal must abort the switch. The table says replies come from any module, so the
+            // request takes them all, until the bus is quiet.
+            Message permissionCheck = this.vpw.CreateHighSpeedPermissionRequest(DeviceId.Broadcast);
 
-            // Note that as of right now, the AllPro only receives 6 of the 11 responses.
-            // So until that gets fixed, we could miss a 'refuse' response and try to switch
-            // to 4X anyhow. That just results in an aborted read attempt, with no harm done.
-            List<byte> result = new List<byte>();
-            Message? response = null;
-            bool anyRefused = false;
-            while ((response = await this.device.ReceiveMessage()) != null)
+            Response<VPW.HighSpeedPermissionResult> Decode(Message message)
             {
-                logger.AddDebugMessage("Parsing " + response.GetBytes().ToHex());
-                Protocol.HighSpeedPermissionResult parsed = this.protocol.ParseHighSpeedPermissionResponse(response);
-                if (!parsed.IsValid)
-                {
-                    await Task.Delay(100);
-                    continue;
-                }
+                logger.AddDebugMessage("Parsing " + message.GetBytes().ToHex());
+                VPW.HighSpeedPermissionResult parsed = this.vpw.ParseHighSpeedPermissionResponse(message);
+                return Response.Create(parsed.IsValid ? ResponseStatus.Success : ResponseStatus.UnexpectedResponse, parsed);
+            }
 
-                result.Add(parsed.DeviceId);
+            async Task AfterEach(Response<VPW.HighSpeedPermissionResult> reply)
+            {
+                VPW.HighSpeedPermissionResult parsed = reply.Value;
+                if (reply.Status != ResponseStatus.Success)
+                {
+                    return;
+                }
 
                 if (parsed.PermissionGranted)
                 {
                     logger.AddUserMessage(string.Format("Module 0x{0:X2} ({1}) has agreed to enter high-speed mode.", parsed.DeviceId, DeviceId.DeviceCategory(parsed.DeviceId)));
 
                     // Forcing a notification message should help ELM devices receive responses.
-                    await notifier.ForceNotify();
+                    await this.SendToolPresent();
                     await Task.Delay(100);
-                    continue;
+                    return;
                 }
 
                 logger.AddUserMessage(string.Format("Module 0x{0:X2} ({1}) has refused to enter high-speed mode.", parsed.DeviceId, DeviceId.DeviceCategory(parsed.DeviceId)));
-                anyRefused = true;
+            }
+
+            // Note that as of right now, the AllPro only receives 6 of the 11 responses.
+            // So until that gets fixed, we could miss a 'refuse' response and try to switch
+            // to 4X anyhow. That just results in an aborted read attempt, with no harm done.
+            Response<IReadOnlyList<Response<VPW.HighSpeedPermissionResult>>> replies = await this.protocol.RequestAll(
+                permissionCheck,
+                Decode,
+                CancellationToken.None,
+                afterEach: AfterEach,
+                afterDropped: () => Task.Delay(100),
+                clearInterface: false);
+
+            List<byte> result = new List<byte>();
+            bool anyRefused = false;
+            foreach (Response<VPW.HighSpeedPermissionResult> reply in replies.Value)
+            {
+                if (reply.Status != ResponseStatus.Success)
+                {
+                    // A refusal the parser could not read; it names no module.
+                    logger.AddUserMessage("A module has refused to enter high-speed mode.");
+                    anyRefused = true;
+                    continue;
+                }
+
+                result.Add(reply.Value.DeviceId);
+                anyRefused |= !reply.Value.PermissionGranted;
             }
 
             if (anyRefused)
@@ -867,7 +874,9 @@ namespace PcmHacking
             int retryCount = 0;
             for (; retryCount < MaxSendAttempts; retryCount++)
             {
-                await this.notifier.Notify();
+                // A tool present that is due goes now, so the pause below still comes between it
+                // and the block, as it did before step 6.
+                await this.protocol.SendKeepAliveIfDue();
 
                 if (cancellationToken.IsCancellationRequested)
                 {
@@ -876,20 +885,13 @@ namespace PcmHacking
 
                 await Task.Delay(50); // Allow the running kernel time to enter the ReadMessage function
 
-                if (!await device.SendMessage(message))
-                {
-                    logger.AddDebugMessage("WritePayload: Unable to send message.");
-                    continue;
-                }
-
-                if (await WaitForSuccess(this.protocol.ParseUploadResponse, cancellationToken, request: message))
+                if (await this.SendAndWaitForSuccess(message, this.vpw.ParseUploadResponse, cancellationToken))
                 {
                     return Response.Create(ResponseStatus.Success, true, retryCount);
                 }
 
                 logger.AddDebugMessage("WritePayload: Upload request failed.");
                 await Task.Delay(100);
-                await this.SendToolPresentNotification();
             }
 
             logger.AddDebugMessage("WritePayload: Giving up.");

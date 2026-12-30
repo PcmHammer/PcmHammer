@@ -30,10 +30,17 @@ namespace PcmHacking
         private VPWSpeed vpwSpeed = VPWSpeed.Standard;
 
         /// <summary>Bytes to strip from the front of each received network frame (4 = CAN ID prefix in CAN mode).</summary>
-        protected int CanIdPrefixLength = 0;
+        protected volatile int CanIdPrefixLength = 0;
 
         /// <summary>Current bus protocol; drives send/receive formatting for this device.</summary>
-        protected BusProtocol CurrentProtocol { get; private set; } = BusProtocol.VPW;
+        /// <remarks>Volatile underneath because the background reader reads it.</remarks>
+        protected BusProtocol CurrentProtocol
+        {
+            get => this.currentProtocol;
+            private set => this.currentProtocol = value;
+        }
+
+        private volatile BusProtocol currentProtocol = BusProtocol.VPW;
 
         /// <summary>True if the connected tool reports HS CAN support.</summary>
         protected bool CanSupported = false;
@@ -72,12 +79,38 @@ namespace PcmHacking
         private static readonly bool UseSoftwareIsoTpForCan = false;
 
         private readonly IsoTpTransport isoTp;
-        private bool softwareIsoTp = false;
+        private volatile bool softwareIsoTp = false;
 
-        // Raw CAN frames read off the serial stream while in software ISO-TP mode, awaiting the
-        // transport. Buffered (not enqueued as device messages) so a frame that arrives during a
-        // send's TX-ack wait is not lost to the receive path.
-        private readonly Queue<(uint id, byte[] data)> pendingRawCanFrames = new Queue<(uint id, byte[] data)>();
+        // ---- Background reader ----
+        //
+        // Once the device is in DVI mode the reader is the only thing that reads the port. It splits
+        // the byte stream into DVI packets: bus frames go to the message queue (through ISO-TP on the
+        // software path), and the device's own replies - transmit acks, answers to settings, errors -
+        // go to deviceReplies, where ReadDVIPacket takes them.
+
+        // Bytes read from the port that do not yet make a whole packet.
+        private readonly List<byte> rxBuffer = new List<byte>();
+
+        // When the last byte arrived, as a Stopwatch timestamp, so a packet cut short is dropped.
+        private long lastByteTimestamp;
+
+        // How long an incomplete packet waits for its next byte, as the old per-byte read did.
+        private const int PacketByteTimeoutMilliseconds = 1000;
+
+        // How long a receive waits for a bus message: the wait the old ReadDVIPacket() used. It
+        // restarts with every byte of a long packet.
+        private const int MessageReceiveTimeoutMilliseconds = 1000;
+
+        // How long one pass of the reader waits for bytes before checking whether it should stop.
+        private const int ReaderWaitMilliseconds = 50;
+
+        private readonly AsyncQueue<Response<Message>> deviceReplies = new AsyncQueue<Response<Message>>(64);
+
+        // Software ISO-TP: a Flow Control sent while a received frame is being handled cannot wait
+        // for its transmit ack, since the read that would deliver the ack is the one sending it.
+        // The ack is counted here and dropped when it arrives.
+        private int acksToSkip;
+        private readonly AsyncLocal<bool> handlingReceivedFrame = new AsyncLocal<bool>();
 
         //ELM Command Set
         //To be put in, not really needed if using DVI command set
@@ -140,7 +173,9 @@ namespace PcmHacking
 
         public OBDXProDevice(IPort port, ILogger logger) : base(port, logger)
         {
-            this.isoTp = new IsoTpTransport(this);
+            // Every received frame is handed to the transport, so it never reads the port itself.
+            this.isoTp = new IsoTpTransport(this, pushed: true, log: this.Logger.AddDebugMessage);
+            this.WatchForLostReplies(this.isoTp);
             this.MaxSendSize = 4096 + 10 + 2;    // packets up to 4112 but we want 4096 byte data blocks
             this.MaxReceiveSize = 4096 + 10 + 2; // with 10 byte header and 2 byte block checksum
             this.Supports4X = true;
@@ -159,6 +194,12 @@ namespace PcmHacking
         public override async Task<bool> Initialize()
         {
             this.Logger.AddDebugMessage("Initializing " + this.ToString());
+
+            // Initializing resets the device into its text mode and reads the replies directly, so
+            // a reader from an earlier initialization stops first.
+            this.StopReader();
+            this.rxBuffer.Clear();
+            this.deviceReplies.Clear();
 
 
             SerialPortConfiguration configuration = new SerialPortConfiguration();
@@ -216,13 +257,16 @@ namespace PcmHacking
             }
 
             this.Logger.AddUserMessage("Device Successfully Initialized and Ready");
+
+            // From here on the reader is the only thing that reads the port.
+            this.StartReader();
             return true;
         }
 
         /// <summary>
         /// Not yet implemented.
         /// </summary>
-        public override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
+        protected internal override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
             TimeoutScenario previousScenario = this.currentTimeoutScenario;
             this.currentTimeoutScenario = scenario;
@@ -292,6 +336,14 @@ namespace PcmHacking
         /// </summary>
         async private Task<Response<Message>> ReadDVIPacket(int timeout = 0)
         {
+            if (this.ReaderRunning)
+            {
+                // The reader has already split the stream: bus frames are in the message queue, and
+                // this takes the device's next reply, as a direct read would have.
+                (bool ok, Response<Message> reply) = await this.deviceReplies.DequeueAsync(timeout == 0 ? 1000 : timeout);
+                return ok ? reply : Response.Create(ResponseStatus.Timeout, (Message)null!);
+            }
+
             UInt16 Length = 0;
 
             byte offset = 0;
@@ -425,87 +477,265 @@ namespace PcmHacking
                 //network frames //Strip header and checksum
                 byte[] StrippedFrame = new byte[Length];
                 Buffer.BlockCopy(receive, 2 + offset, StrippedFrame, 0, Length);
+                await this.HandleNetworkFrame(StrippedFrame, timestampmicro);
 
-                // Software ISO-TP: each network frame is one raw CAN frame [4-byte id][data]. Buffer
-                // (id, data) for ReceiveCanFrame rather than stripping/enqueuing; the transport
-                // reassembles. Return UnexpectedResponse so a send's TX-ack wait keeps looking.
-                if (this.softwareIsoTp)
+                // Not a device reply, so a send's TX-ack wait keeps looking.
+                return Response.Create(ResponseStatus.UnexpectedResponse, (Message)null!);
+            }
+
+            return this.HandleDeviceReply(receive) ?? Response.Create(ResponseStatus.UnexpectedResponse, (Message)null!);
+        }
+
+        /// <summary>
+        /// Deliver one bus frame, header and checksum already stripped: queue it as a message, or on
+        /// the software ISO-TP path pass it to the transport.
+        /// </summary>
+        private async Task HandleNetworkFrame(byte[] StrippedFrame, ulong timestampmicro)
+        {
+            // Software ISO-TP: each network frame is one raw CAN frame [4-byte id][data], and the
+            // transport puts the message together.
+            if (this.softwareIsoTp)
+            {
+                if (StrippedFrame.Length < 4)
                 {
-                    if (StrippedFrame.Length >= 4)
-                    {
-                        uint id = (uint)((StrippedFrame[0] << 24) | (StrippedFrame[1] << 16) | (StrippedFrame[2] << 8) | StrippedFrame[3]);
-                        byte[] data = new byte[StrippedFrame.Length - 4];
-                        Buffer.BlockCopy(StrippedFrame, 4, data, 0, data.Length);
-                        this.pendingRawCanFrames.Enqueue((id, data));
-                    }
-                    return Response.Create(ResponseStatus.UnexpectedResponse, (Message)null!);
+                    return;
                 }
 
-                // In CAN mode each network frame is prefixed with the 4-byte CAN ID; strip it so
-                // the rest of the stack sees the bare UDS/GMLAN payload (the device's native ISO-TP
-                // has already reassembled a whole payload for us).
-                byte[] frameToEnqueue = StrippedFrame;
-                if (this.CanIdPrefixLength > 0 && StrippedFrame.Length > this.CanIdPrefixLength)
+                uint id = (uint)((StrippedFrame[0] << 24) | (StrippedFrame[1] << 16) | (StrippedFrame[2] << 8) | StrippedFrame[3]);
+                byte[] data = new byte[StrippedFrame.Length - 4];
+                Buffer.BlockCopy(StrippedFrame, 4, data, 0, data.Length);
+
+                // A Flow Control the transport sends from here must not wait for its ack.
+                this.handlingReceivedFrame.Value = true;
+                (bool ours, Message? message) = await this.isoTp.OnFrame(id, data);
+                if (!ours)
                 {
-                    frameToEnqueue = new byte[StrippedFrame.Length - this.CanIdPrefixLength];
-                    Buffer.BlockCopy(StrippedFrame, this.CanIdPrefixLength, frameToEnqueue, 0, frameToEnqueue.Length);
+                    this.CountDropped();
                 }
-
-                // The device delivers the ISO-TP header along with the payload: a single frame as
-                // [0L][payload][padding to 8], and a reassembled multi-frame message as
-                // [1L][LL][payload]. Strip the header and keep exactly the declared length, which
-                // also drops the frame padding a short reply carries.
-                if (this.CurrentProtocol == BusProtocol.Can500k && frameToEnqueue.Length >= 2)
+                else if (message == null)
                 {
-                    int declaredLength = 0;
-                    int headerLength = 0;
-
-                    if ((frameToEnqueue[0] & 0xF0) == 0x00 && frameToEnqueue[0] > 0)
-                    {
-                        declaredLength = frameToEnqueue[0];
-                        headerLength = 1;
-                    }
-                    else if ((frameToEnqueue[0] & 0xF0) == 0x10)
-                    {
-                        declaredLength = ((frameToEnqueue[0] & 0x0F) << 8) | frameToEnqueue[1];
-                        headerLength = 2;
-                    }
-
-                    if (declaredLength > 0 && frameToEnqueue.Length >= headerLength + declaredLength)
-                    {
-                        byte[] unwrapped = new byte[declaredLength];
-                        Buffer.BlockCopy(frameToEnqueue, headerLength, unwrapped, 0, declaredLength);
-                        frameToEnqueue = unwrapped;
-                    }
-                }
-
-                // Native ISO-TP: report the reassembled CAN payload once, with its id; VPW keeps the
-                // generic "Received:" line. Off-conversation frames (filtered out) are not logged.
-                if (this.CurrentProtocol == BusProtocol.Can500k)
-                {
-                    if (this.Enqueue(new Message(frameToEnqueue, timestampmicro, 0), logReceived: false))
-                    {
-                        this.Logger.AddDebugMessage($"RX: {this.RxCanId:X3} {frameToEnqueue.ToHex()}");
-                    }
+                    // Part of a message: the conversation is still moving.
+                    this.NoteProgress();
                 }
                 else
                 {
-                    this.Enqueue(new Message(frameToEnqueue, timestampmicro, 0));
+                    // Report the reassembled payload once; the ISO-TP frames are hidden.
+                    this.Enqueue(message, this.DescribeReceivedCan);
                 }
-                return Response.Create(ResponseStatus.UnexpectedResponse, (Message)null!);
+
+                return;
             }
-            else if (receive[0] == 0x7F)
+
+            // In CAN mode each network frame is prefixed with the 4-byte CAN ID; strip it so
+            // the rest of the stack sees the bare UDS/GMLAN payload (the device's native ISO-TP
+            // has already reassembled a whole payload for us).
+            byte[] frameToEnqueue = StrippedFrame;
+            if (this.CanIdPrefixLength > 0 && StrippedFrame.Length > this.CanIdPrefixLength)
+            {
+                frameToEnqueue = new byte[StrippedFrame.Length - this.CanIdPrefixLength];
+                Buffer.BlockCopy(StrippedFrame, this.CanIdPrefixLength, frameToEnqueue, 0, frameToEnqueue.Length);
+            }
+
+            // The device delivers the ISO-TP header along with the payload: a single frame as
+            // [0L][payload][padding to 8], and a reassembled multi-frame message as
+            // [1L][LL][payload]. Strip the header and keep exactly the declared length, which
+            // also drops the frame padding a short reply carries.
+            if (this.CurrentProtocol == BusProtocol.Can500k && frameToEnqueue.Length >= 2)
+            {
+                int declaredLength = 0;
+                int headerLength = 0;
+
+                if ((frameToEnqueue[0] & 0xF0) == 0x00 && frameToEnqueue[0] > 0)
+                {
+                    declaredLength = frameToEnqueue[0];
+                    headerLength = 1;
+                }
+                else if ((frameToEnqueue[0] & 0xF0) == 0x10)
+                {
+                    declaredLength = ((frameToEnqueue[0] & 0x0F) << 8) | frameToEnqueue[1];
+                    headerLength = 2;
+                }
+
+                if (declaredLength > 0 && frameToEnqueue.Length >= headerLength + declaredLength)
+                {
+                    byte[] unwrapped = new byte[declaredLength];
+                    Buffer.BlockCopy(frameToEnqueue, headerLength, unwrapped, 0, declaredLength);
+                    frameToEnqueue = unwrapped;
+                }
+            }
+
+            // Native ISO-TP: report the reassembled CAN payload once, with its id; VPW keeps the
+            // generic "Received:" line. Off-conversation frames (filtered out) are not logged.
+            if (this.CurrentProtocol == BusProtocol.Can500k)
+            {
+                this.Enqueue(new Message(frameToEnqueue, timestampmicro, 0), this.DescribeReceivedCan);
+            }
+            else
+            {
+                this.Enqueue(new Message(frameToEnqueue, timestampmicro, 0));
+            }
+        }
+
+
+        /// <summary>
+        /// Turn one of the device's own packets into the reply a caller of ReadDVIPacket gets. Null
+        /// for the transmit ack of a Flow Control, which nobody is waiting for.
+        /// </summary>
+        private Response<Message>? HandleDeviceReply(byte[] receive)
+        {
+            if (receive[0] == 0x7F)
             {
                 // Error from the device
                 Message result = new Message(receive);
                 this.Logger.AddDebugMessage("XPro Error: " + result.ToString());
                 return Response.Create(ResponseStatus.Error, result);
             }
-            else
+
+            if ((receive[0] == 0x20 || receive[0] == 0x21) && Volatile.Read(ref this.acksToSkip) > 0)
             {
-                // Valid message from the device
-                this.Logger.AddDebugMessage("XPro: " + receive.ToHex());
-                return Response.Create(ResponseStatus.Success, new Message(receive));
+                Interlocked.Decrement(ref this.acksToSkip);
+                if (receive.Length > 2 && receive[2] != 0x00)
+                {
+                    this.Logger.AddDebugMessage("Flow Control not sent: " + receive.ToHex());
+                }
+
+                return null;
+            }
+
+            // Valid message from the device
+            this.Logger.AddDebugMessage("XPro: " + receive.ToHex());
+            return Response.Create(ResponseStatus.Success, new Message(receive));
+        }
+
+        /// <summary>
+        /// One pass of the background reader: take whatever bytes have arrived and handle each
+        /// complete packet.
+        /// </summary>
+        protected override async Task ReadOnce(CancellationToken cancellationToken)
+        {
+            int available = await this.WaitForBytes(ReaderWaitMilliseconds, cancellationToken);
+            if (available > 0)
+            {
+                byte[] buffer = new byte[available];
+                int read = await this.Port.Receive(buffer, 0, available);
+                for (int i = 0; i < read; i++)
+                {
+                    this.rxBuffer.Add(buffer[i]);
+                }
+
+                if (read > 0)
+                {
+                    Interlocked.Exchange(ref this.lastByteTimestamp, Stopwatch.GetTimestamp());
+                }
+            }
+
+            while (this.TryTakePacket(out byte[] packet, out int header, out int length, out ulong timestamp))
+            {
+                if (packet[0] == 0x08 || packet[0] == 0x09)
+                {
+                    byte[] stripped = new byte[length];
+                    Buffer.BlockCopy(packet, header, stripped, 0, length);
+                    await this.HandleNetworkFrame(stripped, timestamp);
+                }
+                else
+                {
+                    Response<Message>? reply = this.HandleDeviceReply(packet);
+                    if (reply != null)
+                    {
+                        this.deviceReplies.Enqueue(reply);
+                    }
+                }
+            }
+
+            if (this.rxBuffer.Count > 0)
+            {
+                long sinceByte = (Stopwatch.GetTimestamp() - Interlocked.Read(ref this.lastByteTimestamp)) * 1000 / Stopwatch.Frequency;
+                if (sinceByte > PacketByteTimeoutMilliseconds)
+                {
+                    // A packet cut short: its length can no longer be trusted, so start again with
+                    // the next byte that arrives.
+                    this.Logger.AddDebugMessage($"Dropped {this.rxBuffer.Count} bytes of an incomplete packet: {this.rxBuffer.ToArray().ToHex()}");
+                    this.rxBuffer.Clear();
+                }
+                else
+                {
+                    // Part of a packet: a long message is still arriving.
+                    this.NoteProgress();
+                }
+            }
+        }
+
+        /// <inheritdoc/>
+        protected override int ReaderReceiveTimeoutMilliseconds => MessageReceiveTimeoutMilliseconds;
+
+        /// <summary>
+        /// Take the next whole packet from the receive buffer, if there is one. A packet whose
+        /// checksum is wrong is logged and dropped. <paramref name="header"/> and
+        /// <paramref name="length"/> say where a bus frame's data sits in the packet.
+        /// </summary>
+        private bool TryTakePacket(out byte[] packet, out int header, out int length, out ulong timestamp)
+        {
+            while (true)
+            {
+                packet = Array.Empty<byte>();
+                header = 0;
+                length = 0;
+                timestamp = 0;
+                if (this.rxBuffer.Count < 2)
+                {
+                    return false;
+                }
+
+                // Bus frames: command, then a 4-byte timestamp if enabled, then the length in one
+                // byte (08) or two (09). Device replies: command, then a one-byte length.
+                byte command = this.rxBuffer[0];
+                if (command == 0x08 || command == 0x09)
+                {
+                    int stamp = this.TimeStampsEnabled ? 4 : 0;
+                    int lengthBytes = command == 0x08 ? 1 : 2;
+                    header = 1 + stamp + lengthBytes;
+                    if (this.rxBuffer.Count < header)
+                    {
+                        return false;
+                    }
+
+                    for (int i = 0; i < stamp; i++)
+                    {
+                        timestamp = (timestamp << 8) | this.rxBuffer[1 + i];
+                    }
+
+                    length = command == 0x08
+                        ? this.rxBuffer[1 + stamp]
+                        : (this.rxBuffer[1 + stamp] << 8) | this.rxBuffer[2 + stamp];
+                }
+                else
+                {
+                    header = 2;
+                    length = this.rxBuffer[1];
+                }
+
+                int total = header + length + 1;
+                if (this.rxBuffer.Count < total)
+                {
+                    return false;
+                }
+
+                packet = this.rxBuffer.GetRange(0, total).ToArray();
+                this.rxBuffer.RemoveRange(0, total);
+
+                byte sum = 0;
+                for (int i = 0; i < total - 1; i++)
+                {
+                    sum += packet[i];
+                }
+
+                if ((byte)~sum == packet[total - 1])
+                {
+                    return true;
+                }
+
+                this.Logger.AddDebugMessage("Total Length Data=" + length + " RX: " + packet.ToHex());
+                this.Logger.AddDebugMessage("Checksum error on received message.");
             }
         }
 
@@ -572,10 +802,15 @@ namespace PcmHacking
 
         }
 
-        public override async Task<byte?> ReadBroadcastState(byte command)
+        protected internal override async Task<byte?> ReadBroadcastState(byte command)
         {
             this.ClearMessageQueue();
-            await this.ReadDVIPacket(200);
+            if (!this.ReaderRunning)
+            {
+                // Read one packet off the port, queuing it if it is a bus frame.
+                await this.ReadDVIPacket(200);
+            }
+
             Message incoming = await ReceiveMessage();
             return MatchBroadcast(incoming, command);
         }
@@ -599,40 +834,10 @@ namespace PcmHacking
         /// </summary>
         async private Task<Response<Message>> SendDVIPacket(Message message, bool logTx = true)
         {
-            // SerialDevice.Dispose sets Port to null, so a device disposed while an operation is in
-            // flight turned every later send into a bare NullReferenceException - including the
-            // cleanup that returns the PCM to normal mode, which then failed the same way.
-            IPort port = this.Port;
-            if (port == null)
+            if (!await this.WriteDVIPacket(message))
             {
-                this.Logger.AddUserMessage("The interface is closed; cannot send.");
                 return Response.Create(ResponseStatus.Error, message);
             }
-
-            int length = message.GetBytes().Length;
-            byte[] RawPacket = message.GetBytes();
-            byte[] SendPacket = new byte[length + 3];
-
-            if (length > 0xFF)
-            {
-                System.Array.Resize(ref SendPacket, SendPacket.Length + 1);
-                SendPacket[0] = 0x11;
-                SendPacket[1] = (byte)(length >> 8);
-                SendPacket[2] = (byte)length;
-                Buffer.BlockCopy(RawPacket, 0, SendPacket, 3, length);
-            }
-            else
-            {
-                SendPacket[0] = 0x10;
-                SendPacket[1] = (byte)length;
-                Buffer.BlockCopy(RawPacket, 0, SendPacket, 2, length);
-            }
-
-            //Add checksum
-            SendPacket[SendPacket.Length - 1] = CalcChecksum(SendPacket);
-
-            //Send frame
-            await port.Send(SendPacket);
 
             // Wait for confirmation of successful send (the 0x20/0x21 TX acknowledgment).
             //
@@ -676,12 +881,12 @@ namespace PcmHacking
                 byte[] Val = m.Value.GetBytes();
                 if (Val[0] == 0x20 && Val[2] == 0x00)
                 {
-                    if (logTx) this.Logger.AddDebugMessage("TX: " + message.ToString());
+                    if (logTx) this.LogSent(message);
                     return Response.Create(ResponseStatus.Success, message);
                 }
                 else if (Val[0] == 0x21 && Val[2] == 0x00)
                 {
-                    if (logTx) this.Logger.AddDebugMessage("TX: " + message.ToString());
+                    if (logTx) this.LogSent(message);
                     return Response.Create(ResponseStatus.Success, message);
                 }
                 else
@@ -695,6 +900,50 @@ namespace PcmHacking
                 this.Logger.AddUserMessage("Unable to transmit, " + m.Status + ": " + message.ToString());
                 return Response.Create(ResponseStatus.Error, message);
             }
+        }
+
+        /// <summary>
+        /// Frame a message as a DVI transmit and write it to the port, without waiting for the
+        /// device's ack. False if the port is closed.
+        /// </summary>
+        private async Task<bool> WriteDVIPacket(Message message)
+        {
+            // SerialDevice.Dispose sets Port to null, so a device disposed while an operation is in
+            // flight turned every later send into a bare NullReferenceException - including the
+            // cleanup that returns the PCM to normal mode, which then failed the same way.
+            IPort port = this.Port;
+            if (port == null)
+            {
+                this.Logger.AddUserMessage("The interface is closed; cannot send.");
+                return false;
+            }
+
+            int length = message.GetBytes().Length;
+            byte[] RawPacket = message.GetBytes();
+            byte[] SendPacket = new byte[length + 3];
+
+            if (length > 0xFF)
+            {
+                System.Array.Resize(ref SendPacket, SendPacket.Length + 1);
+                SendPacket[0] = 0x11;
+                SendPacket[1] = (byte)(length >> 8);
+                SendPacket[2] = (byte)length;
+                Buffer.BlockCopy(RawPacket, 0, SendPacket, 3, length);
+            }
+            else
+            {
+                SendPacket[0] = 0x10;
+                SendPacket[1] = (byte)length;
+                Buffer.BlockCopy(RawPacket, 0, SendPacket, 2, length);
+            }
+
+            //Add checksum
+            SendPacket[SendPacket.Length - 1] = CalcChecksum(SendPacket);
+
+            //Send frame
+            await port.Send(SendPacket);
+            this.NotePortActivity();
+            return true;
         }
 
         /// <summary>
@@ -716,7 +965,7 @@ namespace PcmHacking
         /// <summary>
         /// Battery voltage from the interface, which works on any bus.
         /// </summary>
-        public override async Task<Response<double>> ReadDeviceVoltage()
+        protected internal override async Task<Response<double>> ReadDeviceVoltage()
         {
             return await this.ReadVoltage();
         }
@@ -749,13 +998,13 @@ namespace PcmHacking
         /// <summary>
         /// Send a message, wait for a response, return the response.
         /// </summary>
-        public override async Task<bool> SendMessage(Message message)
+        protected internal override async Task<bool> SendMessage(Message message)
         {
             if (this.CurrentProtocol == BusProtocol.Can500k)
             {
                 // Log the whole payload once, whether the device or IsoTpTransport does the framing.
                 byte[] uds = message.GetBytes();
-                this.Logger.AddDebugMessage($"TX: {this.TxCanId:X3} {uds.ToHex()}");
+                this.LogSentCan(message);
 
                 if (this.softwareIsoTp)
                 {
@@ -787,31 +1036,8 @@ namespace PcmHacking
         /// </remarks>
         protected async override Task Receive()
         {
-            if (this.CurrentProtocol == BusProtocol.Can500k && this.softwareIsoTp)
-            {
-                // Software ISO-TP reassembles a whole message from raw frames (via ReceiveCanFrame).
-                // Keep reassembling until the active inbound filter accepts one (the reply we are
-                // waiting for) or the bus goes quiet. Off-conversation traffic - e.g. a stale ack
-                // the module repeats - is filtered out without being mistaken for silence, so a
-                // burst of it can never starve the response we are actually waiting for.
-                while (true)
-                {
-                    Message? assembled = await this.isoTp.ReceiveMessage();
-                    if (assembled == null)
-                    {
-                        // Genuine transport timeout: nothing more on the wire right now.
-                        return;
-                    }
-
-                    // Report the reassembled payload once; the ISO-TP frames are hidden.
-                    if (this.Enqueue(assembled, logReceived: false))
-                    {
-                        this.Logger.AddDebugMessage($"RX: {this.RxCanId:X3} {assembled.GetBytes().ToHex()}");
-                        return;
-                    }
-                }
-            }
-
+            // Only before the reader starts: read one packet, queuing it if it is a bus frame. On
+            // the software ISO-TP path the transport is handed the frame and queues the message.
             await ReadDVIPacket();
         }
 
@@ -825,26 +1051,26 @@ namespace PcmHacking
             withId[2] = (byte)(canId >> 8);
             withId[3] = (byte)canId;
             Buffer.BlockCopy(framePayload, 0, withId, 4, framePayload.Length);
+
+            if (this.handlingReceivedFrame.Value)
+            {
+                // A Flow Control for a message being received. Waiting for its ack here would block
+                // the read that delivers the ack, so the ack is dropped when it arrives instead.
+                Interlocked.Increment(ref this.acksToSkip);
+                await this.WriteDVIPacket(new Message(withId));
+                return;
+            }
+
             await SendDVIPacket(new Message(withId), logTx: false);
         }
 
-        /// <summary>Read one raw CAN frame (id + data). Returns (0, empty) on a device read timeout.
-        /// Frames read while waiting for a send's TX-ack are buffered, so none are lost.</summary>
-        public async Task<(uint id, byte[] frame)> ReceiveCanFrame()
+        /// <summary>
+        /// Not used: every received frame is handed to the transport as it arrives, so the
+        /// transport never asks for one.
+        /// </summary>
+        public Task<(uint id, byte[] frame)> ReceiveCanFrame()
         {
-            while (this.pendingRawCanFrames.Count == 0)
-            {
-                Response<Message> response = await ReadDVIPacket();
-                if (response.Status == ResponseStatus.Timeout)
-                {
-                    return (0u, Array.Empty<byte>());
-                }
-                // A network frame (0x08/0x09) is buffered into pendingRawCanFrames by ReadDVIPacket;
-                // any other response (e.g. a stray ack) is ignored and we read again.
-            }
-
-            (uint id, byte[] data) f = this.pendingRawCanFrames.Dequeue();
-            return (f.id, f.data);
+            return Task.FromResult((0u, Array.Empty<byte>()));
         }
 
         private async Task<bool> ResetDevice()
@@ -1028,7 +1254,7 @@ namespace PcmHacking
         /// Begin monitoring. The VPW "to tool" filter (set in DVISetup) only passes frames addressed to
         /// us (F0), so a passive monitor would see nothing; turn it off so all bus traffic comes through.
         /// </summary>
-        public override async Task<bool> BeginMonitor(BusProtocol protocol)
+        protected internal override async Task<bool> BeginMonitor(BusProtocol protocol)
         {
             if (!await this.SetProtocol(protocol))
             {
@@ -1043,7 +1269,7 @@ namespace PcmHacking
             return true;
         }
 
-        public override async Task EndMonitor()
+        protected internal override async Task EndMonitor()
         {
             if (this.CurrentProtocol == BusProtocol.VPW)
             {
@@ -1059,7 +1285,7 @@ namespace PcmHacking
         /// More traffic than was asked for reaches the application, which skips past it. That is
         /// the trade the filter API is built around, and it beats dropping a reply.
         /// </remarks>
-        public override async Task<bool> SetBusFilters(IReadOnlyList<BusFilter> filters)
+        protected internal override async Task<bool> SetBusFilters(IReadOnlyList<BusFilter> filters)
         {
             if (this.CurrentProtocol != BusProtocol.VPW)
             {
@@ -1078,7 +1304,7 @@ namespace PcmHacking
             return await this.SetToFilter(DeviceId.Tool, toolOnly);
         }
 
-        public override Task<bool> RestoreBusFilters()
+        protected internal override Task<bool> RestoreBusFilters()
         {
             return this.CurrentProtocol == BusProtocol.VPW
                 ? this.SetBusFilters(BusFilters.VPW)
@@ -1092,7 +1318,7 @@ namespace PcmHacking
         /// filter; the device does reassembly/flow control) by default, or software (a PASS filter
         /// delivering raw frames that IsoTpTransport reassembles).
         /// </summary>
-        public override async Task<bool> SetProtocol(BusProtocol protocol)
+        protected internal override async Task<bool> SetProtocol(BusProtocol protocol)
         {
             if (protocol == this.CurrentProtocol)
             {
@@ -1140,7 +1366,6 @@ namespace PcmHacking
                     return false;
                 }
 
-                this.pendingRawCanFrames.Clear();
                 this.softwareIsoTp = UseSoftwareIsoTpForCan;
                 this.CanIdPrefixLength = 4;
                 this.Supports4X = false;
@@ -1431,8 +1656,16 @@ namespace PcmHacking
             this.Logger.AddDebugMessage("Fault reported from scantool: " + ErrVal);
         }
 
-        public override void ClearMessageBuffer()
+        protected internal override void ClearMessageBuffer()
         {
+            if (this.ReaderRunning)
+            {
+                // The reader owns the port and keeps it empty; discarding under it would cut a
+                // packet in half. Stale device replies are what is left to clear.
+                this.deviceReplies.Clear();
+                return;
+            }
+
             try
             {
                 this.Port.DiscardBuffers();

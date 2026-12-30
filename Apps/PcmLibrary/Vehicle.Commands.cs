@@ -19,19 +19,17 @@ namespace PcmHacking
         /// </summary>
         public async Task<Response<byte[]>> ReadDataByIdentifier(byte did, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadProperty);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
 
-            Query<byte[]> query = this.CreateQuery(
-                () => this.protocol.CreateReadRequest(did),
+            return await this.Request(
+                this.vpw.CreateReadRequest(did),
                 message => ParseBlockResponse(message, did),
                 cancellationToken);
-
-            return await query.Execute();
         }
 
         /// <summary>
         /// Keep the answer and the refusal, both as Success, and drop anything that is neither so the
-        /// query keeps listening past unrelated bus traffic.
+        /// request keeps listening past unrelated bus traffic.
         /// </summary>
         private static Response<byte[]> ParseBlockResponse(Message message, byte blockId)
         {

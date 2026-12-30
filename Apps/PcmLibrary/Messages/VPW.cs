@@ -196,6 +196,12 @@ namespace PcmHacking
         public const byte SingleRow = 0x01;
         public const byte Stream1 = 0x14;
         public const byte Stream2= 0x24;
+
+        /// <summary>
+        /// The refusal code (7F xx .. 12) for a request the module does not implement, or one in a
+        /// form it does not take. The P08 answers a one-row log request (2A 01) with it.
+        /// </summary>
+        public const byte SubFunctionNotSupported = 0x12;
     }
 
     /// <summary>

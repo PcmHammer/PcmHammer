@@ -308,7 +308,7 @@ namespace PcmHacking
         /// <summary>
         /// Bytes a CAN read kernel returns per block (mode 0x35/0x36). Fixed by each read kernel, so it
         /// belongs with the rest of the PCM configuration rather than being branched on hardware type in
-        /// the reader. Defaults to <see cref="Gmlan.KernelBlockSize"/> (0x400); P05c uses 256 and E92
+        /// the reader. Defaults to <see cref="GMLAN.KernelBlockSize"/> (0x400); P05c uses 256 and E92
         /// uses 0x800. Ignored by the VPW reader, which caps at <see cref="KernelMaxBlockSize"/> instead.
         /// </summary>
         public int KernelReadBlockSize { get; private set; }
@@ -410,7 +410,7 @@ namespace PcmHacking
             this.RequiresBootLoaderWrite = false;
             this.BootLoaderStagingAddress = 0x0;
             this.BootLoaderLibraryAddress = 0x0;
-            this.BootLoaderModuleDataFormat = Gmlan.DataFormatUncompressed;
+            this.BootLoaderModuleDataFormat = GMLAN.DataFormatUncompressed;
             this.BootLoaderBlockSize = 0x0;
             this.BootLoaderMasterHeaderLength = 0x0;
             this.BootLoaderSlaveHeaderLength = 0x0;
@@ -432,7 +432,7 @@ namespace PcmHacking
             this.KernelVersionSupport = false;
             this.DetectIAC = false;
             this.KernelMaxBlockSize = 4096;
-            this.KernelReadBlockSize = Gmlan.KernelBlockSize;
+            this.KernelReadBlockSize = GMLAN.KernelBlockSize;
             this.ShadowPasswordAddress = 0x0;
             this.ShadowPasswordLength = 0;
             this.ShadowPasswordSuffixLength = 0;
@@ -903,7 +903,7 @@ namespace PcmHacking
                     this.BootLoaderBlockSize = 0x0FFE;
                     this.BootLoaderMasterHeaderLength = 0x800;
                     this.BootLoaderSlaveHeaderLength = 0x80;
-                    this.BootLoaderModuleDataFormat = Gmlan.DataFormatUncompressed;
+                    this.BootLoaderModuleDataFormat = GMLAN.DataFormatUncompressed;
                     this.BootLoaderMasterHandshakeDid = 0x0;
                     this.BootLoaderSlaveHandshakeDids = new byte[] { 0xC9 };
                     this.BootLoaderMasterLibraryFileName = "BootLib-E39-Master.bin";
@@ -952,7 +952,7 @@ namespace PcmHacking
                     this.BootLoaderMasterHandshakeDid = 0x0;
                     this.BootLoaderSlaveHandshakeDids = new byte[] { 0xC9, 0xCA };
                     // This boot loader takes module data raw; it rejects the compressed format (0x85).
-                    this.BootLoaderModuleDataFormat = Gmlan.DataFormatUncompressed;
+                    this.BootLoaderModuleDataFormat = GMLAN.DataFormatUncompressed;
                     this.BootLoaderMasterLibraryFileName = "BootLib-E92-Master.bin";
                     // No separate slave driver file: the slave OS module carries its own flash routines.
                     this.BootLoaderSlaveDriverFileName = string.Empty;
@@ -1004,7 +1004,7 @@ namespace PcmHacking
                     this.BootLoaderSlaveHeaderLength = 0x0;
                     this.BootLoaderMasterHandshakeDid = 0x0;
                     this.BootLoaderSlaveHandshakeDids = Array.Empty<byte>();
-                    this.BootLoaderModuleDataFormat = Gmlan.DataFormatCompressed;
+                    this.BootLoaderModuleDataFormat = GMLAN.DataFormatCompressed;
                     this.BootLoaderMasterLibraryFileName = string.Empty;
                     this.BootLoaderSlaveDriverFileName = string.Empty;
                     this.GMLANProtocol = GMLANProtocol.E38;

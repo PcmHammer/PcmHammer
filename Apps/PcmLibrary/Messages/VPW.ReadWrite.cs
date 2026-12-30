@@ -17,7 +17,7 @@ namespace PcmHacking
         TestWrite = 0x44,
     };
 
-    public partial class Protocol
+    public partial class VPW
     {
         /// <summary>
         /// Create a block message from the supplied arguments.

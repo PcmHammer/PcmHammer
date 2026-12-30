@@ -11,6 +11,7 @@
         SizeToContent="Height"
         Width="400"
         CanResize="False"
+        Icon="/Assets/0411_256px.ico"
         Title="Brute Force Unlock">
     <views:BruteForceView/>
 </Window>

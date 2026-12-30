@@ -10,6 +10,7 @@
         CanResize="False"
         SizeToContent="WidthAndHeight"
         WindowStartupLocation="CenterOwner"
+        Icon="/Assets/0411_256px.ico"
         Title="Select Device">
 
     <dialogs:DevicePickerView/>

@@ -27,7 +27,7 @@ namespace PcmHacking
         /// <summary>
         /// Builds the GMLAN messages used when the module being logged is on CAN.
         /// </summary>
-        private readonly Gmlan gmlan = new Gmlan();
+        private readonly GMLAN gmlan = new GMLAN();
 
         /// <summary>
         /// Create a logger.
@@ -45,8 +45,8 @@ namespace PcmHacking
                 this,
                 osid,
                 columns,
-                this.device.SupportsSingleDpidLogging,
-                this.device.SupportsStreamLogging,
+                this.protocol.SupportsSingleDpidLogging,
+                this.protocol.SupportsStreamLogging,
                 this.LastDetectedBus ?? BusProtocol.VPW,
                 uiLogger);
         }
@@ -55,34 +55,21 @@ namespace PcmHacking
         /// Read one parameter from the selected CAN module (GMLAN service 0x22), one PID per
         /// exchange.
         /// </summary>
-        public async Task<Response<byte[]>> ReadCanParameter(ushort pid)
+        /// <remarks>
+        /// Sent once, with one receive window, as before. The exchange check reads past the
+        /// device's echo of its own frame and a late reply to an earlier read. A refusal comes back
+        /// as the parser reads it: Error for "service not supported", Refused for any other code.
+        /// </remarks>
+        public Task<Response<byte[]>> ReadCanParameter(ushort pid)
         {
-            Message request = this.gmlan.CreateParameterRequest(pid);
-            if (!await this.device.SendMessage(request))
-            {
-                return Response.Create(ResponseStatus.Error, Array.Empty<byte>());
-            }
-
-            // Several reads: the device echoes its own transmit frame, and an earlier timeout can
-            // leave a late reply in the queue.
-            for (int attempt = 0; attempt < 3; attempt++)
-            {
-                Message responseMessage = await this.ReceiveMessage();
-                if (responseMessage == null)
-                {
-                    break;
-                }
-
-                Response<byte[]> parsed = this.gmlan.ParseParameterResponse(responseMessage, pid);
-                if (parsed.Status == ResponseStatus.Success ||
-                    parsed.Status == ResponseStatus.Refused ||
-                    parsed.Status == ResponseStatus.Error)
-                {
-                    return parsed;
-                }
-            }
-
-            return Response.Create(ResponseStatus.Timeout, Array.Empty<byte>());
+            return this.protocol.Request(
+                this.gmlan.CreateParameterRequest(pid),
+                message => this.gmlan.ParseParameterResponse(message, pid),
+                CancellationToken.None,
+                maxTimeouts: 1,
+                accept: _ => (m => true),
+                sends: 1,
+                clearInterface: false);
         }
 
         /// <summary>
@@ -92,9 +79,6 @@ namespace PcmHacking
         /// </summary>
         private static readonly TimeSpan ConfigurationAnswerTime = TimeSpan.FromSeconds(2);
 
-        /// <summary>
-        /// Prepare the PCM to begin sending collections of parameters.
-        /// </summary>
         /// <summary>
         /// Prepare the PCM to begin sending collections of parameters. Parameters the PCM refuses are
         /// added to <paramref name="unsupported"/> and dropped from the configuration rather than
@@ -109,6 +93,10 @@ namespace PcmHacking
         /// Safe to drop mid-configuration because position is only advanced for parameters the PCM
         /// accepted, and the refused column is removed from the group afterwards - so what the row
         /// parser expects and what the PCM sends stay in step.
+        ///
+        /// Each configuration is a request (step 8 of Docs/comms-layer-design.md), sent once and
+        /// waited on for <see cref="ConfigurationAnswerTime"/>: the exchange check drops the rows of a
+        /// stream that was running a moment ago.
         /// </remarks>
         public async Task<DpidCollection> ConfigureDpids(
             DpidConfiguration dpidConfiguration, uint osid, List<Parameter> unsupported)
@@ -121,7 +109,7 @@ namespace PcmHacking
             this.ClearDeviceMessageQueue();
 
             // This seemed like a good idea, but it causes "service vehicle soon" on the dash.
-            // Message suppressChatter = this.protocol.CreateDisableNormalMessageTransmission();
+            // Message suppressChatter = this.vpw.CreateDisableNormalMessageTransmission();
             // await this.SendMessage(suppressChatter);
 
             foreach (ParameterGroup group in dpidConfiguration.ParameterGroups)
@@ -134,53 +122,40 @@ namespace PcmHacking
                 {
                     PidParameter? pidParameter = column.Parameter as PidParameter;
                     RamParameter? ramParameter = column.Parameter as RamParameter;
+                    Message configurationMessage;
                     int byteCount;
 
                     if (pidParameter != null)
                     {
-                        Message configurationMessage = this.protocol.ConfigureDynamicData(
+                        configurationMessage = this.vpw.ConfigureDynamicData(
                             (byte)group.Dpid,
                             DefineBy.Pid,
                             position,
                             pidParameter.ByteCount,
                             pidParameter.PID);
-
-                        // Response parsing happens further below.
-                        if (!await this.SendMessage(configurationMessage))
-                        {
-                            throw new LogStartFailedException("Unable to send DPID configuration request.");
-                        }
-
                         byteCount = pidParameter.ByteCount;
                     }
                     else if (ramParameter != null)
                     {
                         uint address;
-                        if (ramParameter.TryGetAddress(osid, out address))
+                        if (!ramParameter.TryGetAddress(osid, out address))
                         {
-                            Message configurationMessage = this.protocol.ConfigureDynamicData(
-                                (byte)group.Dpid,
-                                DefineBy.Address,
-                                position,
-                                ramParameter.ByteCount,
-                                address);
-
-                            // Response parsing happens further below.
-                            if (!await this.SendMessage(configurationMessage))
-                            {
-                                throw new LogStartFailedException("Unable to send DPID configuration request.");
-                            }
-
-                            byteCount = ramParameter.ByteCount;
-                        }
-                        else
-                        {
+                            // Nothing was sent, so no answer can come: this ends the start, as it did
+                            // after waiting out the answer time for one.
                             logger.AddUserMessage(
                                 string.Format("Parameter {0} is not defined for PCM {1}",
                                 ramParameter.Name,
                                 osid));
-                            byteCount = 0;
+                            throw new ApplicationException("Unable to request parameter: " + column.ToString());
                         }
+
+                        configurationMessage = this.vpw.ConfigureDynamicData(
+                            (byte)group.Dpid,
+                            DefineBy.Address,
+                            position,
+                            ramParameter.ByteCount,
+                            address);
+                        byteCount = ramParameter.ByteCount;
                     }
                     else
                     {
@@ -188,61 +163,36 @@ namespace PcmHacking
                             $"Why does this ParameterGroup contain a {column.Parameter.GetType().Name}? See {column.Parameter.Name}.");
                     }
 
-                    // Wait for a success or fail message.
-                    // TODO: move this into the protocol layer.
-                    bool configured = false;
-                    Stopwatch waiting = Stopwatch.StartNew();
-                    while (!configured && waiting.Elapsed < ConfigurationAnswerTime)
+                    Response<bool> answer = await this.protocol.Request(
+                        configurationMessage,
+                        ParseConfigurationAnswer,
+                        CancellationToken.None,
+                        sends: 1,
+                        clearInterface: false,
+                        waitFor: ConfigurationAnswerTime);
+
+                    if (answer.Status == ResponseStatus.Refused)
                     {
-                        Message responseMessage = await this.ReceiveMessage();
-
-                        if (responseMessage == null)
-                        {
-                            // Nothing complete arrived yet. A read can also come back early with only part
-                            // of a frame, so wait out the time limit instead of counting reads.
-                            await Task.Delay(5);
-                            continue;
-                        }
-
-                        if (responseMessage.Length < 5)
-                        {
-                            continue;
-                        }
-
-                        // Rows from a stream that was running a moment ago keep arriving between the
-                        // request and its answer. They are not the answer: keep waiting.
-                        if (responseMessage[3] == 0x6A)
-                        {
-                            continue;
-                        }
-
-                        if (responseMessage[3] == 0x6C)
-                        {
-                            logger.AddDebugMessage("Configured " + column.ToString());
-                            configured = true;
-                        }
-                        else if (responseMessage[3] == 0x7F && responseMessage[4] == 0x2C)
-                        {
-                            // This PCM does not implement this parameter. Drop it and keep going.
-                            logger.AddUserMessage(
-                                column.Parameter.Name + " is not available on this PCM, so it will not be logged.");
-                            unsupported.Add(column.Parameter);
-                            refused.Add(column);
-                            break;
-                        }
-                    }
-
-                    if (refused.Contains(column))
-                    {
-                        // Contributed no bytes, so the next parameter takes this one's position.
+                        // This PCM does not implement this parameter. Drop it and keep going; it
+                        // contributes no bytes, so the next parameter takes this one's position.
+                        logger.AddUserMessage(
+                            column.Parameter.Name + " is not available on this PCM, so it will not be logged.");
+                        unsupported.Add(column.Parameter);
+                        refused.Add(column);
                         continue;
                     }
 
-                    if (!configured)
+                    if (answer.Status == ResponseStatus.Error)
+                    {
+                        throw new LogStartFailedException("Unable to send DPID configuration request.");
+                    }
+
+                    if (answer.Status != ResponseStatus.Success)
                     {
                         throw new ApplicationException("Unable to request parameter: " + column.ToString());
                     }
 
+                    logger.AddDebugMessage("Configured " + column.ToString());
                     position += byteCount;
                 }
 
@@ -265,6 +215,17 @@ namespace PcmHacking
         }
 
         /// <summary>
+        /// The PCM's answer to one DPID configuration: <c>6C</c> and the DPID when it took the
+        /// parameter. A refusal (<c>7F 2C</c>) is not read, so the request reports it as Refused.
+        /// </summary>
+        private static Response<bool> ParseConfigurationAnswer(Message message)
+        {
+            return message.Length > 3 && message[3] == Mode.ConfigureDynamicData + Mode.Response
+                ? Response.Create(ResponseStatus.Success, true)
+                : Response.Create(ResponseStatus.UnexpectedResponse, false);
+        }
+
+        /// <summary>
         /// Begin data logging.
         /// </summary>
         /// <remarks>
@@ -278,21 +239,24 @@ namespace PcmHacking
         /// 
         /// The PCM always sends an error response to these messages, so
         /// we just ignore responses in all cases.
+        ///
+        /// Each is a stream on the core (<see cref="Protocol.StartStream"/>); the rows come out of
+        /// <see cref="ReadLogData"/>, which reads past the refusals.
         /// </remarks>
         public async Task<bool> RequestDpids(DpidCollection dpids, bool streaming)
         {
             if (streaming)
             {
                 // Request all of the parameters at 5hz using stream 1.
-                Message step1 = this.protocol.RequestDpids(dpids, Protocol.DpidRequestType.Stream1);
-                if (!await this.SendMessage(step1))
+                Message step1 = this.vpw.RequestDpids(dpids, VPW.DpidRequestType.Stream1);
+                if (!await this.protocol.StartStream(step1))
                 {
                     return false;
                 }
 
                 // Request all of the parameters at 5hz using stream 2. Now we get them all at 10hz.
-                Message step2 = this.protocol.RequestDpids(dpids, Protocol.DpidRequestType.Stream2);
-                if (!await this.SendMessage(step2))
+                Message step2 = this.vpw.RequestDpids(dpids, VPW.DpidRequestType.Stream2);
+                if (!await this.protocol.StartStream(step2))
                 {
                     return false;
                 }
@@ -300,8 +264,8 @@ namespace PcmHacking
             else
             {
                 // Request one row of data.
-                Message startMessage = this.protocol.RequestDpids(dpids, Protocol.DpidRequestType.SingleRow);
-                if (!await this.SendMessage(startMessage))
+                Message startMessage = this.vpw.RequestDpids(dpids, VPW.DpidRequestType.SingleRow);
+                if (!await this.protocol.StartStream(startMessage))
                 {
                     return false;
                 }
@@ -311,99 +275,141 @@ namespace PcmHacking
         }
 
         /// <summary>
+        /// Whether the PCM answers one-row requests (<c>2A 01</c>): asks for one row and reads it.
+        /// </summary>
+        /// <returns>
+        /// False when the PCM refuses the request as not supported (code 12), as the P08 does: no
+        /// rows will come, and the slow logger takes them from a stream instead
+        /// (<see cref="RequestRowFromStream"/>). True otherwise, a timeout included, so logging goes
+        /// on as before.
+        /// </returns>
+        public async Task<bool> TakesOneRowRequests(DpidCollection dpids)
+        {
+            if (!await this.RequestDpids(dpids, streaming: false))
+            {
+                return true;
+            }
+
+            // Every row of the answer is read, so none is left over for the first row of the log.
+            for (int read = 0; read < dpids.Dpids.Length; read++)
+            {
+                Response<RawLogData> row = await this.protocol.ReadRow(
+                    this.ParseLogRow,
+                    CancellationToken.None,
+                    refusalEnds: code => code == Submode.SubFunctionNotSupported);
+
+                if (row.Status == ResponseStatus.Refused)
+                {
+                    return false;
+                }
+
+                if (row.Status != ResponseStatus.Success)
+                {
+                    break;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Ask a PCM that has no one-row request for one row: start stream 1 (<c>2A 14</c>). The
+        /// row comes out of <see cref="ReadLogData"/>, which reads past the stream's refusal, and
+        /// <see cref="HaltRowStream"/> stops the stream after it.
+        /// </summary>
+        /// <remarks>
+        /// Halting after each row is faster than keeping the stream running, and leaves nothing
+        /// streaming between rows.
+        /// </remarks>
+        public Task<bool> RequestRowFromStream(DpidCollection dpids)
+        {
+            return this.protocol.StartStream(this.vpw.RequestDpids(dpids, VPW.DpidRequestType.Stream1));
+        }
+
+        /// <summary>
+        /// Stop the stream a row was taken from (<see cref="RequestRowFromStream"/>), with the halt
+        /// the P08 takes (<see cref="VPW.HaltAllDpids"/>), and drop what it has already sent.
+        /// </summary>
+        public Task<bool> HaltRowStream()
+        {
+            return this.protocol.StopStream(this.vpw.HaltAllDpids());
+        }
+
+        /// <inheritdoc cref="Device.SupportsRowFromStream"/>
+        public bool SupportsRowFromStream => this.protocol.SupportsRowFromStream;
+
+        /// <summary>
         /// Tell the PCM to stop streaming, and drop whatever it has already sent.
         /// </summary>
         /// <remarks>
         /// A stream runs until it is stopped, so pausing our end is not enough: anything else that
         /// wants the bus - reading trouble codes, say - otherwise reads log rows instead of answers.
         /// </remarks>
-        public async Task<bool> StopDpidStream(DpidCollection dpids)
+        public Task<bool> StopDpidStream(DpidCollection dpids)
         {
-            Message halt = this.protocol.RequestDpids(dpids, Protocol.DpidRequestType.Halt);
-            bool sent = await this.SendMessage(halt);
-
-            this.ClearDeviceMessageQueue();
-            return sent;
+            return this.protocol.StopStream(this.vpw.RequestDpids(dpids, VPW.DpidRequestType.Halt));
         }
 
         /// <summary>
         /// Read a dpid response from the PCM.
         /// </summary>
         /// <remarks>
-        /// Intentionally not wrapped in an inbound filter: this consumes a continuous DPID
-        /// data stream that an earlier RequestDpids set running, so there is no paired request
-        /// here to derive a filter from, and filtering a stream could drop log rows. Like the
-        /// recovery-mode listens, it stays unfiltered.
+        /// A row of the stream an earlier RequestDpids set running (<see cref="Protocol.ReadRow{T}"/>):
+        /// up to four messages, ending at the first window with nothing, as before. The exchange check
+        /// decides what is a row and the row parser reads it; refusals are logged and read past. No
+        /// address rule is in force, as before: filtering a stream could drop log rows.
         /// </remarks>
         public async Task<RawLogData?> ReadLogData()
         {
-            Message message;
-            RawLogData? result = null;
+            Response<RawLogData> row = await this.protocol.ReadRow(this.ParseLogRow, CancellationToken.None);
+            return row.Status == ResponseStatus.Success ? row.Value : null;
+        }
 
-            for (int attempt = 1; attempt < 5; attempt++)
-            {
-                message = await this.ReceiveMessage();
-                if (message == null)
-                {
-                    break;
-                }
-                
-                if (this.protocol.TryParseRawLogData(message, out result))
-                {
-                    break;
-                }
-            } 
-
-            return result;
+        private Response<RawLogData> ParseLogRow(Message message)
+        {
+            return this.vpw.TryParseRawLogData(message, out RawLogData data)
+                ? Response.Create(ResponseStatus.Success, data)
+                : Response.Create(ResponseStatus.UnexpectedResponse, (RawLogData)null!);
         }
 
         /// <summary>
         /// This is needed to keep streaming logging active.
         /// </summary>
+        /// <remarks>
+        /// Sent between rows, through the gate (<see cref="Protocol.Send"/>). It gets no reply, so the
+        /// stream stays the exchange in flight.
+        /// </remarks>
         public async Task SendDataLoggerPresentNotification()
         {
-            Message message = this.protocol.CreateDataLoggerPresentNotification();
-            await this.device.SendMessage(message);
+            Message message = this.vpw.CreateDataLoggerPresentNotification();
+            await this.protocol.Send(message);
         }
 
         /// <summary>
-        /// Currently only used by VpwExplorer for testing.
+        /// Read one PID (VPW mode 22). The crank relearn polls with it.
         /// </summary>
-        /// <param name="pid"></param>
-        /// <returns></returns>
-        public async Task<Response<int>> GetPid(UInt32 pid)
+        /// <remarks>
+        /// One receive window and one send, as before; a send that fails is no longer tried again.
+        /// The exchange check takes only the reply for this PID, so a late reply to an earlier poll
+        /// is no longer read as this one's value.
+        /// </remarks>
+        public Task<Response<int>> GetPid(UInt32 pid)
         {
-            Message request = this.protocol.CreatePidRequest(pid);
-            if(!await this.TrySendMessage(request, "PID request"))
-            {
-                return Response.Create(ResponseStatus.Error, 0);
-            }
-
-            // Single-target request/response, so filter to the PCM's reply: only one receive
-            // happens here, so dropping off-conversation traffic at the device keeps that one
-            // read from grabbing unrelated bus noise.
-            using (this.device.FilterInbound(MessageFilters.RepliesFrom(request)))
-            {
-                Message responseMessage = await this.ReceiveMessage();
-                if (responseMessage == null)
-                {
-                    return Response.Create(ResponseStatus.Error, 0);
-                }
-
-                return this.protocol.ParsePidResponse(responseMessage);
-            }
+            return this.protocol.Request(
+                this.vpw.CreatePidRequest(pid),
+                this.vpw.ParsePidResponse,
+                CancellationToken.None,
+                maxTimeouts: 1,
+                sends: 1,
+                clearInterface: false);
         }
 
         public async Task<Response<uint>> GetRam(int address)
         {
-            Query<uint> query = new Query<uint>(
-                this.device,
-                () => this.protocol.CreateRamRequest(address),
-                this.protocol.ParseRamResponse,
-                this.logger,
+            return await this.protocol.Request(
+                this.vpw.CreateRamRequest(address),
+                this.vpw.ParseRamResponse,
                 CancellationToken.None);
-
-            return await query.Execute();
         }
 
         /// <summary>
@@ -427,29 +433,29 @@ namespace PcmHacking
 
 
             // Load 2 bytes of SAE RPM to DPID positions 1 and 2
-            Message message = this.protocol.ConfigureDynamicData(dpid1, DefineBy.Pid, 1, 2, 0x000C);
-            if (!await this.SendMessage(message))
+            Message message = this.vpw.ConfigureDynamicData(dpid1, DefineBy.Pid, 1, 2, 0x000C);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 2 bytes from SAE MAF to positions 3 and 4
-            message = this.protocol.ConfigureDynamicData(dpid1, DefineBy.Pid, 3, 2, 0x0010);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid1, DefineBy.Pid, 3, 2, 0x0010);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of SAE MAP to position 5
-            message = this.protocol.ConfigureDynamicData(dpid1, DefineBy.Pid, 5, 1, 0x000B);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid1, DefineBy.Pid, 5, 1, 0x000B);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of SAE TPS to position 6
-            message = this.protocol.ConfigureDynamicData(dpid1, DefineBy.Pid, 6, 1, 0x0011);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid1, DefineBy.Pid, 6, 1, 0x0011);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
@@ -457,43 +463,43 @@ namespace PcmHacking
             byte dpid2 = 0xFD;
 
             // Load SAE IAT to DPID position 1
-            message = this.protocol.ConfigureDynamicData(dpid2, DefineBy.Pid, 1, 1, 0x000F);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid2, DefineBy.Pid, 1, 1, 0x000F);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // Load SAE coolant temperature to position 2
-            message = this.protocol.ConfigureDynamicData(dpid2, DefineBy.Pid, 2, 1, 0x0005);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid2, DefineBy.Pid, 2, 1, 0x0005);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of SAE trans temp to position 3 (this is raw sensor value.)
-            message = this.protocol.ConfigureDynamicData(dpid2, DefineBy.Pid, 3, 1, 0x19AD);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid2, DefineBy.Pid, 3, 1, 0x19AD);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of SAE speed (KMH) to position 4 
-            message = this.protocol.ConfigureDynamicData(dpid2, DefineBy.Pid, 4, 1, 0x000D);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid2, DefineBy.Pid, 4, 1, 0x000D);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of GM Knock to position 5
-            message = this.protocol.ConfigureDynamicData(dpid2, DefineBy.Pid, 5, 1, 0x11A6);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid2, DefineBy.Pid, 5, 1, 0x11A6);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of GM fuel status to position 6 
-            message = this.protocol.ConfigureDynamicData(dpid2, DefineBy.Pid, 6, 1, 0x1105);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid2, DefineBy.Pid, 6, 1, 0x1105);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
@@ -502,51 +508,51 @@ namespace PcmHacking
             byte dpid3 = 0xFC;
 
             // Load left LTFT to position 1
-            message = this.protocol.ConfigureDynamicData(dpid3, DefineBy.Pid, 1, 1, 0x0007);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid3, DefineBy.Pid, 1, 1, 0x0007);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // Load right LTFT to position 2
-            message = this.protocol.ConfigureDynamicData(dpid3, DefineBy.Pid, 2, 1, 0x0009);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid3, DefineBy.Pid, 2, 1, 0x0009);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of Gm Target AFR to position 3 (0:1-25.5:1)
-            message = this.protocol.ConfigureDynamicData(dpid3, DefineBy.Pid, 3, 1, 0x119E);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid3, DefineBy.Pid, 3, 1, 0x119E);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of GM battery voltage to position 4
-            message = this.protocol.ConfigureDynamicData(dpid3, DefineBy.Pid, 4, 1, 0x1141);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid3, DefineBy.Pid, 4, 1, 0x1141);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of GM current BLM cell to position 5 
-            message = this.protocol.ConfigureDynamicData(dpid3, DefineBy.Pid, 5, 1, 0x1190);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid3, DefineBy.Pid, 5, 1, 0x1190);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
 
             // load 1 byte of "normalized TPS" (so what's the other TPS parmeter?) to position 6
-            message = this.protocol.ConfigureDynamicData(dpid3, DefineBy.Pid, 6, 1, 0x1151);
-            if (!await this.SendMessage(message))
+            message = this.vpw.ConfigureDynamicData(dpid3, DefineBy.Pid, 6, 1, 0x1151);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }
             */
 
             // Start logging
-            //message = this.protocol.BeginLogging(dpid1, dpid2);//, dpid3);
-            if (!await this.SendMessage(message))
+            //message = this.vpw.BeginLogging(dpid1, dpid2);//, dpid3);
+            if (!await this.protocol.SendMessage(message))
             {
                 return false;
             }

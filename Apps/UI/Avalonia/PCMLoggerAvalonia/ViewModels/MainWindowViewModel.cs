@@ -2080,7 +2080,7 @@ public partial class MainWindowViewModel : ViewModelBase
         foreach (DiagnosticCode code in codes)
         {
             string status = code.Status.HasValue
-                ? Protocol.DescribeTroubleCodeStatus(code.Status.Value)
+                ? VPW.DescribeTroubleCodeStatus(code.Status.Value)
                 : code.Kind.ToString();
 
             this.TroubleCodes.Add(new TroubleCodeRow(
@@ -2117,13 +2117,23 @@ public partial class MainWindowViewModel : ViewModelBase
         this.ParameterRows.CollectionChanged += (_, _) => this.ScheduleDisplayedRowsRebuild();
 
         // Library messages can arrive on background threads; marshal the status update to the UI.
+        // Stamped where the message is produced, not when the UI thread gets round to showing it: that can be
+        // later, and the time is what the line is for. Same format as WinForms. A user message goes on the
+        // status line and into the debug view, so the debug log reads as one story (Docs/logging.md).
+        static string Stamp(string message) => "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "]  " + message;
         _logger = new StatusLogger(
-            onUserMessage: message => Dispatcher.UIThread.Post(() => this.StatusText = message),
+            onUserMessage: message =>
+            {
+                string stamped = Stamp(message);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    this.StatusText = message;
+                    this.AppendDebug(stamped);
+                });
+            },
             onDebugMessage: message =>
             {
-                // Stamped here, on the thread that produced the message, not when the UI thread gets round to
-                // showing it: that can be later, and the time is what the line is for. Same format as WinForms.
-                string stamped = "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "]  " + message;
+                string stamped = Stamp(message);
                 Dispatcher.UIThread.Post(() => this.AppendDebug(stamped));
             });
 
@@ -2441,9 +2451,8 @@ public partial class MainWindowViewModel : ViewModelBase
                 return;
             }
 
-            Protocol protocol = new();
-            ToolPresentNotifier notifier = new(_device, protocol, _logger);
-            _vehicle = new Vehicle(_device, protocol, _logger, notifier, string.Empty)
+            Protocol protocol = new(_device, _logger);
+            _vehicle = new Vehicle(protocol, _logger, string.Empty)
             {
                 Enable4xReadWrite = this.Enable4x,
             };

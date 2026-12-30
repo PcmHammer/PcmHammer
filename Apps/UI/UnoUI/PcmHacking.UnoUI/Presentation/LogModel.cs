@@ -1,6 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-only
 using PcmHacking.UnoUI.Services;
 using Microsoft.UI.Dispatching;
+using System.Net;
 using System.Text;
 using Uno.Extensions.Reactive.Commands;
 namespace PcmHacking.UnoUI.Presentation;
@@ -63,12 +64,12 @@ public partial record LogModel
                 {
                     case LogType.User:
                         builder.Append("<b>");
-                        builder.Append(entry.Message);
+                        builder.Append(ToHtml(entry.Message));
                         builder.Append("</b>");
                         break;
 
                     case LogType.Debug:
-                        builder.Append(entry.Message);
+                        builder.Append(ToHtml(entry.Message));
                         break;
                 }
             }
@@ -87,6 +88,34 @@ public partial record LogModel
         {
             await this.SaveStatus.SetAsync("Could not save the log: " + exception.Message);
         }
+    }
+
+    /// <summary>
+    /// A message for the saved page: escaped, so a message with "&lt;" or "&amp;" in it shows as
+    /// written, and with its links (see <see cref="LogText"/>) as anchors.
+    /// </summary>
+    private static string ToHtml(string message)
+    {
+        if (!LogText.HasLinks(message))
+        {
+            return WebUtility.HtmlEncode(message);
+        }
+
+        StringBuilder builder = new StringBuilder();
+        foreach (LogTextSpan span in LogText.Parse(message))
+        {
+            if (span.Address == null)
+            {
+                builder.Append(WebUtility.HtmlEncode(span.Text));
+            }
+            else
+            {
+                builder.Append("<a href=\"").Append(WebUtility.HtmlEncode(span.Address)).Append("\">")
+                    .Append(WebUtility.HtmlEncode(span.Text)).Append("</a>");
+            }
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>

@@ -48,7 +48,7 @@
                 <DataTemplate>
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="{Binding Time}" Margin="0,0,10,0"/>
-                        <TextBlock Text="{Binding Message}" FontWeight="{Binding ., Converter={StaticResource LogEntryToFontWeightConverter}}"/>
+                        <TextBlock utils:LogLinks.Text="{Binding Message}" FontWeight="{Binding ., Converter={StaticResource LogEntryToFontWeightConverter}}"/>
                     </StackPanel>
                 </DataTemplate>
             </ListView.ItemTemplate>

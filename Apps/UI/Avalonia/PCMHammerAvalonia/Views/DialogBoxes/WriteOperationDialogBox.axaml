@@ -10,6 +10,7 @@
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         SizeToContent="WidthAndHeight"
+        Icon="/Assets/0411_256px.ico"
         Title="Write Type">
 
     <dialogs:WriteOperationView/>

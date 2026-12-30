@@ -131,6 +131,18 @@ namespace PcmHacking
         }
 
         /// <summary>
+        /// True when the interface can be told how many replies to wait for, so a send that gets
+        /// no reply returns at once: the ScanTool's STPX.
+        /// </summary>
+        public virtual bool TakesReplyPlans => false;
+
+        /// <summary>
+        /// Send a message, with what the core expects back. An interface that cannot use the plan
+        /// sends as <see cref="SendMessage(Message)"/> does.
+        /// </summary>
+        public virtual Task<bool> SendMessage(Message message, ReplyPlan plan) => this.SendMessage(message);
+
+        /// <summary>
         /// Try to read an incoming message from the device.
         /// </summary>
         public virtual Task Receive()
@@ -342,8 +354,7 @@ namespace PcmHacking
                             Array.Resize(ref deviceResponseBytes, deviceResponseBytes.Length - 1); // remove checksum byte
                         }
 
-                        this.Logger.AddDebugMessage("RX: " + deviceResponseBytes.ToHex());
-
+                        // No "RX:" line here: the device logs each message as it queues it.
                         Message response = new Message(deviceResponseBytes);
                         this.enqueue!(response);
                     }

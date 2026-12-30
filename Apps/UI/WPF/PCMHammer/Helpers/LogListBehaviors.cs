@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using PcmHacking;
 
 namespace PCMHammer.Helpers;
 
 /// <summary>
 /// Attached behaviours for the log list panes (Results, Debug, Bus Monitor): keep the newest line in
-/// view while parked at the bottom, and copy the selected lines on Ctrl+C. Both are properties of the
+/// view while parked at the bottom, copy the selected lines on Ctrl+C, and show a line's links
+/// (<see cref="LinkTextProperty"/>). They are properties of the
 /// control rather than of the data, so they live here rather than in a view model - the same split the
 /// old LogTextBoxBehavior used for a TextBox.
 /// </summary>
@@ -164,7 +170,7 @@ public static class LogListBehaviors
         {
             if (list.SelectedItems.Contains(item))
             {
-                builder.AppendLine(item as string);
+                builder.AppendLine(LogText.ToPlainText(item as string ?? string.Empty));
             }
         }
 
@@ -187,6 +193,70 @@ public static class LogListBehaviors
         }
         catch (COMException)
         {
+        }
+    }
+
+    #endregion
+
+    #region LinkText
+
+    /// <summary>
+    /// A log line for a TextBlock to show. A line with links (<c>[text](address)</c>, see
+    /// <see cref="LogText"/>) is shown as text and hyperlinks that open the address; any other line is
+    /// set as the TextBlock's text.
+    /// </summary>
+    public static readonly DependencyProperty LinkTextProperty =
+        DependencyProperty.RegisterAttached(
+            "LinkText",
+            typeof(string),
+            typeof(LogListBehaviors),
+            new PropertyMetadata(null, OnLinkTextChanged));
+
+    public static string? GetLinkText(DependencyObject element) =>
+        (string?)element.GetValue(LinkTextProperty);
+
+    public static void SetLinkText(DependencyObject element, string? value) =>
+        element.SetValue(LinkTextProperty, value);
+
+    private static void OnLinkTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not TextBlock block)
+        {
+            return;
+        }
+
+        string line = e.NewValue as string ?? string.Empty;
+        if (!LogText.HasLinks(line))
+        {
+            block.Text = line;
+            return;
+        }
+
+        block.Inlines.Clear();
+        foreach (LogTextSpan span in LogText.Parse(line))
+        {
+            if (span.Address == null)
+            {
+                block.Inlines.Add(new Run(span.Text));
+                continue;
+            }
+
+            Hyperlink link = new Hyperlink(new Run(span.Text)) { ToolTip = span.Address };
+            string address = span.Address;
+            link.Click += (sender, args) => OpenLink(address);
+            block.Inlines.Add(link);
+        }
+    }
+
+    private static void OpenLink(string address)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
+        }
+        catch (Exception exception) when (exception is Win32Exception || exception is InvalidOperationException)
+        {
+            // No browser to open it with. The address is in the copied and saved text.
         }
     }
 

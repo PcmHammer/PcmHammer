@@ -109,7 +109,7 @@ namespace Tests
 
             Assert.AreEqual("OS", os.Name);
             Assert.AreEqual(pcmInfo.BootLoaderMasterHeaderLength, os.HeaderLength);
-            Assert.AreEqual(Gmlan.DataFormatUncompressed, os.DataFormat);
+            Assert.AreEqual(GMLAN.DataFormatUncompressed, os.DataFormat);
 
             // 0x800 header + the whole segment: the expected OS module size.
             Assert.AreEqual(0x800 + 0x340000, os.Data.Length);
@@ -133,7 +133,7 @@ namespace Tests
 
                 Assert.AreEqual(name, module.Name);
                 Assert.AreEqual(0, module.HeaderLength, name + " carries no header");
-                Assert.AreEqual(Gmlan.DataFormatUncompressed, module.DataFormat, name + " data format");
+                Assert.AreEqual(GMLAN.DataFormatUncompressed, module.DataFormat, name + " data format");
 
                 CollectionAssert.AreEqual(
                     Slice(image, start, end - start + 1), module.Data, name + " is the raw segment");
@@ -148,7 +148,7 @@ namespace Tests
 
             Assert.AreEqual(E92Segments.Length - 1, modules.Count);
             Assert.IsFalse(modules.Any(m => m.Name == "OS"));
-            Assert.IsTrue(modules.All(m => m.DataFormat == Gmlan.DataFormatUncompressed));
+            Assert.IsTrue(modules.All(m => m.DataFormat == GMLAN.DataFormatUncompressed));
         }
 
         [TestMethod]
@@ -275,11 +275,11 @@ namespace Tests
             List<FlashModule> modules = FlashModuleBuilder.BuildSlaveModules(new[] { Filler(11392), wrapped }, pcmInfo);
 
             Assert.AreEqual("slave-os", modules[0].Name);
-            Assert.AreEqual(Gmlan.DataFormatUncompressed, modules[0].DataFormat);
+            Assert.AreEqual(GMLAN.DataFormatUncompressed, modules[0].DataFormat);
             Assert.AreEqual(pcmInfo.BootLoaderSlaveHeaderLength, modules[0].HeaderLength);
 
             Assert.AreEqual("slave-calibration", modules[1].Name);
-            Assert.AreEqual(Gmlan.DataFormatCompressed, modules[1].DataFormat);
+            Assert.AreEqual(GMLAN.DataFormatCompressed, modules[1].DataFormat);
             Assert.AreEqual(0, modules[1].HeaderLength);
         }
 

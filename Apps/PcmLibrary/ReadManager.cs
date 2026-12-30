@@ -32,7 +32,7 @@ namespace PcmHacking
         private readonly List<PackageImage> capturedSlaveReferences = new List<PackageImage>();
 
         // Stateless message factory, for parsing DID responses.
-        private static readonly Gmlan gmlan = new Gmlan();
+        private static readonly GMLAN gmlan = new GMLAN();
 
         public int CrcPollingDelayMs { get; set; } = 50;
 
@@ -528,9 +528,8 @@ namespace PcmHacking
 
                     PcmType selectedType = PcmType.Undefined;
 
-                    await this.vehicle.ForceSendToolPresentNotification();
+                    // Nothing to keep alive yet: the bus is silenced and the PCM unlocked after this.
                     await this.invoke(async () => selectedType = await this.promptForPcmType());
-                    await this.vehicle.ForceSendToolPresentNotification();
 
                     if (selectedType == PcmType.Undefined)
                     {

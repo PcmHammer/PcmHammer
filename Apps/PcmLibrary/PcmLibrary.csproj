@@ -23,6 +23,15 @@
   </ItemGroup>
 
   <!--
+    The device's send, receive and setup members are for the protocol core only (step 7 of
+    Docs/comms-layer-design.md). The unit tests drive drivers directly to test them, so they are a
+    friend assembly.
+  -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tests" />
+  </ItemGroup>
+
+  <!--
     The slave library is embedded here rather than in each front end, so every UI gets it through the
     normal project reference. It is packed into one deflate stream instead of per-file resources: the
     images are near-identical, so compressing them together roughly halves the result again (85 KB

@@ -93,7 +93,8 @@ public sealed class LogLineBuffer
 
     /// <summary>
     /// UI thread. The whole log as one newline-separated string, for saving. Drains first so the most
-    /// recent lines - the tail of a capture - are never stranded in the queue.
+    /// recent lines - the tail of a capture - are never stranded in the queue. A saved log is plain
+    /// text, so each link becomes its text with the address after it (<see cref="LogText.ToPlainText"/>).
     /// </summary>
     public string Snapshot()
     {
@@ -102,7 +103,7 @@ public sealed class LogLineBuffer
         StringBuilder builder = new();
         foreach (string line in this.committed)
         {
-            builder.AppendLine(line);
+            builder.AppendLine(LogText.ToPlainText(line));
         }
 
         return builder.ToString();

@@ -9,6 +9,7 @@
         mc:Ignorable="d"
         WindowStartupLocation="CenterOwner"
         Width="540" SizeToContent="Height" CanResize="False"
+        Icon="/Assets/0411_256px.ico"
         Title="Crank Relearn">
     <views:CrankRelearnView/>
 </Window>

@@ -1033,18 +1033,12 @@ namespace PCMHammer.Viewmodels
             }
 
             SelectedDevice = workingDevice;
-            Protocol protocolEngine = new();
-
-            ToolPresentNotifier notifier = new(
-                workingDevice,
-                protocolEngine,
-                _logger
-            );
+            Protocol protocol = new(workingDevice, _logger);
 
             // Empty base path: the library resolves kernels from AppContext.BaseDirectory (next to the
             // exe, where BuildAll deploys them), matching WinForms. A literal here would look in a
             // relative folder that doesn't exist and fail with "Invalid directory".
-            Vehicle = new Vehicle(workingDevice, protocolEngine, _logger, notifier, string.Empty)
+            Vehicle = new Vehicle(protocol, _logger, string.Empty)
             {
                 Enable4xReadWrite = Enable4xCom
             };

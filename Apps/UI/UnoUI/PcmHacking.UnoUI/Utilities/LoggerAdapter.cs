@@ -42,7 +42,11 @@ namespace PcmHacking.UnoUI.Utilities
     /// <summary>
     /// See the description of IAsyncLogger.
     /// </summary>
-    public class LoggerAdapter : PcmHacking.ILogger
+    /// <remarks>
+    /// ILinkLogger: every view of the messages shows links (LogLinks on the Read, Write and Dump RAM
+    /// pages and the Log page), and the saved log turns them into anchors.
+    /// </remarks>
+    public class LoggerAdapter : PcmHacking.ILinkLogger
     {
         private ILogBuffer buffer;
 

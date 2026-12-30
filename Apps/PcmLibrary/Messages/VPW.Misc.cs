@@ -5,7 +5,7 @@ using System.Text;
 
 namespace PcmHacking
 {
-    public partial class Protocol
+    public partial class VPW
     {
         /// <summary>
         /// Tell the bus that a test device is present.

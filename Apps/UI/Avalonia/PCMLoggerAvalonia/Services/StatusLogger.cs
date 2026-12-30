@@ -7,7 +7,8 @@ namespace PCMLoggerAvalonia.Services;
 /// Minimal ILogger that forwards the library's user and debug messages to callbacks. The view model
 /// uses it to surface status; the status-strip updates are not shown in this first cut.
 /// </summary>
-public sealed class StatusLogger : ILogger
+// ILinkLogger: user messages go to the status line, which shows links (LogLinks).
+public sealed class StatusLogger : ILinkLogger
 {
     private readonly Action<string> onUserMessage;
     private readonly Action<string> onDebugMessage;

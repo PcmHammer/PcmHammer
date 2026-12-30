@@ -52,14 +52,14 @@ namespace PcmHacking
         public CancellationTokenSource ShutdownSignalSource = new CancellationTokenSource(); // Use this as a trigger to say we are ready to dispose the underlying device.
 
         /// <summary>
-        /// The device we'll use to talk to the PCM.
-        /// </summary>
-        private Device device;
-
-        /// <summary>
-        /// This class knows how to generate message to send to the PCM.
+        /// The protocol core: the only way to the device.
         /// </summary>
         private Protocol protocol;
+
+        /// <summary>
+        /// Builds and parses VPW messages. The core's own, so it shares the core's target.
+        /// </summary>
+        private readonly VPW vpw;
 
         /// <summary>
         /// This is how we send user-friendly status messages and developer-oriented debug messages to the UI.
@@ -69,20 +69,13 @@ namespace PcmHacking
         private readonly string _basePath;
 
         /// <summary>
-        /// Use this to periodically send tool-present messages during long operations, to 
-        /// discourage devices on the VPW bus from sending messages that could interfere
-        /// with whatever the application is doing.
-        /// </summary>
-        private ToolPresentNotifier notifier;
-
-        /// <summary>
         /// Gets a string that describes the device this instance is using.
         /// </summary>
         public string DeviceDescription
         {
             get
             {
-                return this.device.ToString();
+                return this.protocol.DeviceDescription;
             }
         }
 
@@ -90,7 +83,7 @@ namespace PcmHacking
         {
             get
             {
-                return this.device.MaxFlashWriteSendSize;
+                return this.protocol.MaxFlashWriteSendSize;
             }
         }
 
@@ -98,29 +91,29 @@ namespace PcmHacking
         {
             get
             {
-                return this.device.MaxReceiveSize;
+                return this.protocol.MaxReceiveSize;
             }
         }
 
         public bool Supports4X
         {
-            get => this.device.Supports4X;
+            get => this.protocol.Supports4X;
         }
 
         /// <summary>Buses the current device can passively monitor.</summary>
-        public IReadOnlyList<BusProtocol> MonitorableProtocols => this.device.MonitorableProtocols;
+        public IReadOnlyList<BusProtocol> MonitorableProtocols => this.protocol.MonitorableProtocols;
 
         /// <summary>Create a bus monitor over the current device.</summary>
-        public BusMonitor CreateBusMonitor() => new BusMonitor(this.device, this.logger);
+        public BusMonitor CreateBusMonitor() => new BusMonitor(this.protocol, this.logger);
 
         public bool Enable4xReadWrite
         {
             set
             {
-                this.device.Enable4xReadWrite = value;
+                this.protocol.Enable4xReadWrite = value;
             }
 
-            get => this.device.Enable4xReadWrite;
+            get => this.protocol.Enable4xReadWrite;
         }
 
         public Int32 UserDefinedKey
@@ -149,17 +142,19 @@ namespace PcmHacking
         /// <summary>
         /// Constructor.
         /// </summary>
+        /// <remarks>
+        /// Tool presents are the protocol core's job since step 6 of Docs/comms-layer-design.md:
+        /// the vehicle switches keep-alive on and off (<see cref="StartKeepAlive"/>), and the core
+        /// sends them.
+        /// </remarks>
         public Vehicle(
-            Device device,
             Protocol protocol,
             ILogger logger,
-            ToolPresentNotifier notifier,
             string basePath)
         {
-            this.device = device;
             this.protocol = protocol;
+            this.vpw = protocol.VPW;
             this.logger = logger;
-            this.notifier = notifier;
             _basePath = basePath;
         }
 
@@ -187,8 +182,8 @@ namespace PcmHacking
         {
             if (ShutdownSignalSource.IsCancellationRequested) // Prevent the disposal of the Vehicle class from disposing the device. This can then be held by ConnectionService to be passed back in.
             { 
-                this.device.Dispose();
-                this.device = null!;
+                this.protocol.Dispose();
+                this.protocol = null!;
             }
         }
 
@@ -197,7 +192,7 @@ namespace PcmHacking
         /// </summary>
         public async Task<bool> ResetConnection()
         {
-            Task<bool> task = this.device.Initialize();
+            Task<bool> task = this.protocol.Initialize();
             bool completedWithoutTimeout = await task.AwaitWithTimeout(TimeSpan.FromSeconds(10));
             if (!completedWithoutTimeout)
             {
@@ -213,38 +208,23 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Send a tool-present notfication.  (Or not, depending on how much 
-        /// time has passed since the last notificationw was sent.)
+        /// Keep the modules on the bus in their diagnostic state until the kernel exits: the core
+        /// sends a tool present whenever one is due (<see cref="Protocol.StartKeepAlive"/>).
         /// </summary>
-        /// <returns></returns>
-        public async Task SendToolPresentNotification()
-        {
-            if (!this.device.Supports4X && (this.device.MaxFlashWriteSendSize > 600 || this.device.MaxReceiveSize > 600))
-            {
-                await this.notifier.ForceNotify();
-            }
-            else
-            {
-                await this.notifier.Notify();
-            }
-        }
+        public void StartKeepAlive() => this.protocol.StartKeepAlive();
 
         /// <summary>
-        /// Send a tool-present notfication.  (Or not, depending on how much 
-        /// time has passed since the last notificationw was sent.)
+        /// Send a tool present now, due or not. The VPW read kernel needs one between blocks, and
+        /// a few steps send one at a set point.
         /// </summary>
-        /// <returns></returns>
-        public async Task ForceSendToolPresentNotification()
-        {
-            await this.notifier.ForceNotify();
-        }
+        public Task SendToolPresent() => this.protocol.SendKeepAlive();
 
         /// <summary>
         /// Change the device's timeout.
         /// </summary>
         public async Task<TimeoutScenario> SetDeviceTimeout(TimeoutScenario scenario)
         {
-            return await this.device.SetTimeout(scenario);
+            return await this.protocol.SetTimeout(scenario);
         }
 
         /// <summary>
@@ -252,24 +232,32 @@ namespace PcmHacking
         /// </summary>
         public void ClearDeviceMessageQueue()
         {
-            this.device.ClearMessageQueue();
+            this.protocol.ClearMessageQueue();
         }
 
         /// <summary>
-        /// Query factory. One could argue that this is in the wrong place.
+        /// Send one request and wait for its reply (<see cref="Protocol.Request{T}"/>), with a tool
+        /// present after each empty receive window so a slow module stays in its session, unless
+        /// <paramref name="keepAlive"/> is false. For the kernel sessions and verifier, which hold the
+        /// vehicle rather than the protocol.
         /// </summary>
-        public Query<T> CreateQuery<T>(
-            Func<Message> generator,
-            Func<Message, Response<T>> parser,
-            CancellationToken cancellationToken)
+        internal Task<Response<T>> Request<T>(
+            Message request,
+            Func<Message, Response<T>> decode,
+            CancellationToken cancellationToken,
+            int maxTimeouts = Protocol.DefaultMaxTimeouts,
+            int sends = Protocol.MaxSends,
+            bool clearInterface = true,
+            bool keepAlive = true)
         {
-            return new Query<T>(
-                this.device,
-                generator,
-                parser,
-                this.logger,
+            return this.protocol.Request(
+                request,
+                decode,
                 cancellationToken,
-                this.notifier);
+                maxTimeouts,
+                keepAliveWhileWaiting: keepAlive,
+                sends: sends,
+                clearInterface: clearInterface);
         }
 
         /// <summary>
@@ -277,29 +265,28 @@ namespace PcmHacking
         /// through this Vehicle (e.g. the VPW kernel read/verify loops, which don't hold a
         /// direct Device reference). While the returned scope is held, bus traffic that
         /// isn't a reply to the given request is dropped; dispose it when the exchange is
-        /// done. Mirrors how the Query class filters its own exchanges.
+        /// done. Mirrors how a request filters its own exchange.
         /// </summary>
         public IDisposable FilterRepliesTo(Message request)
         {
-            return this.device.FilterInbound(MessageFilters.RepliesFrom(request));
+            return this.protocol.ExpectRepliesTo(request);
         }
 
-        public async Task<bool> SendMessage(Message message)
+        /// <summary>
+        /// Send bytes someone typed and return everything heard until the bus is quiet, for an
+        /// exploring tool (<see cref="Protocol.Raw"/>).
+        /// </summary>
+        public Task<IReadOnlyList<Message>> SendRaw(Message message)
         {
-            return await this.device.SendMessage(message);
-        }
-
-        public async Task<Message> ReceiveMessage()
-        {
-            return await this.device.ReceiveMessage();
+            return this.protocol.Raw(message);
         }
 
 
         // TODO (message filtering, 1c): verify recovery-mode detection still works with
         // inbound filtering active. These listens have no preceding request to derive a
-        // filter from and run directly on the device (not via Query<T>), so they should be
-        // unaffected — but confirm on hardware that an unsolicited recovery broadcast is
-        // still seen once the filter feature is in use.
+        // filter from and take the core's gate (step 8), so no request's address rule is in
+        // force while they listen — but confirm on hardware that an unsolicited recovery
+        // broadcast is still seen once the filter feature is in use.
         /// <summary>How long to keep listening for a programming request before giving up on a bus.</summary>
         private static readonly TimeSpan ProgrammingRequestListenTime = TimeSpan.FromSeconds(1.5);
 
@@ -317,7 +304,7 @@ namespace PcmHacking
         {
             foreach (BusProtocol bus in Buses(preferred))
             {
-                if (cancellationToken.IsCancellationRequested || !await this.device.SetProtocol(bus))
+                if (cancellationToken.IsCancellationRequested || !await this.protocol.SetProtocol(bus))
                 {
                     continue;
                 }
@@ -329,7 +316,7 @@ namespace PcmHacking
                 DateTime deadline = DateTime.Now + ProgrammingRequestListenTime;
                 do
                 {
-                    byte? state = await this.device.ReadBroadcastState(Mode.ReportProgrammedState);
+                    byte? state = await this.protocol.ReadBroadcastState(Mode.ReportProgrammedState);
                     if (state.HasValue)
                     {
                         return new ProgrammingRequest(bus, state.Value);
@@ -339,7 +326,7 @@ namespace PcmHacking
             }
 
             // Nothing answered, so leave the device where the caller expects it.
-            if (await this.device.SetProtocol(preferred))
+            if (await this.protocol.SetProtocol(preferred))
             {
                 this.SetTarget(Target.Pcm);
             }
@@ -380,7 +367,9 @@ namespace PcmHacking
         /// </remarks>
         public async Task<bool> UnlockEcu(int keyAlgorithm, CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadProperty);
+            // Security access lasts only while tool presents keep coming, until the kernel exits.
+            this.protocol.StartKeepAlive();
+            await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
 
             // Enough for three seed/key rounds including one security time-delay lockout
             // (SecurityDelayLockout is 11s), plus slack for the message exchanges around them.
@@ -397,16 +386,39 @@ namespace PcmHacking
                 return true;
             }
 
-            Message seedRequest = this.protocol.CreateSeedRequest();
+            Message seedRequest = this.vpw.CreateSeedRequest();
 
-            // Seed and key are both Tool<->PCM exchanges, so one inbound filter (replies from
-            // the PCM, addressed to the tool) covers the whole unlock. The scope spans every
-            // seed re-request and security-delay wait, and is released the moment this method
-            // returns (success, denial, or give-up) so a failed/aborted unlock leaves no filter
-            // behind. The brute-force tool has its own bespoke seed/key loop in BruteForcer and
-            // is intentionally left unfiltered.
-            using (this.device.FilterInbound(MessageFilters.RepliesFrom(seedRequest)))
+            // The seed reply: 67 01 and the seed, or 67 01 37 when the PCM is already unlocked or a
+            // delay is running. The exchange check has already dropped everything that is not a
+            // 67 01 or a refusal of the seed request.
+            Response<(bool delayOrUnlocked, UInt16 seed)> DecodeSeed(Message message)
             {
+                byte[] bytes = message.GetBytes();
+                if (this.vpw.IsSecurityDelayActive(bytes))
+                {
+                    return Response.Create(ResponseStatus.Success, (true, (UInt16)0));
+                }
+
+                if (bytes.Length < 7)
+                {
+                    return Response.Create(ResponseStatus.Truncated, (false, (UInt16)0));
+                }
+
+                Response<UInt16> parsed = this.vpw.ParseSeed(bytes);
+                return parsed.Status == ResponseStatus.Success
+                    ? Response.Create(ResponseStatus.Success, (false, parsed.Value))
+                    : Response.Create(ResponseStatus.UnexpectedResponse, (false, (UInt16)0));
+            }
+
+            // The key reply: 67 02 and a status byte. A refusal, or a frame too short to carry the
+            // status, is not one.
+            Response<byte[]> DecodeKey(Message message)
+            {
+                byte[] bytes = message.GetBytes();
+                return bytes.Length >= 6 && bytes[3] == (Mode.Seed + Mode.Response) && bytes[4] == Submode.SendKey
+                    ? Response.Create(ResponseStatus.Success, bytes)
+                    : Response.Create(ResponseStatus.UnexpectedResponse, Array.Empty<byte>());
+            }
 
             // The PCM permits a couple of key attempts and then forces a time delay before each
             // further attempt. A wrong key or an outright denial will never succeed, so we fail fast on
@@ -431,20 +443,19 @@ namespace PcmHacking
                     return false;
                 }
 
-                this.device.ClearMessageQueue();
-
                 logger.AddDebugMessage("Sending seed request.");
 
                 bool seedReceived = false;
                 UInt16 seedValue = 0;
                 bool lockoutRetried = false;
 
-                // (Re)send the seed request and listen for the answer, mirroring how Query<T> drives
-                // every other request: resend if the PCM doesn't reply, and use tool-present pings to
-                // keep slow PCMs (e.g. the Black Box) awake while we wait, instead of giving up on the
-                // first timeout. A one-off security time-delay lockout is also ridden out here (wait +
-                // retry once). Query<T> resends just once; allow a little more margin here, but not so
-                // much that a genuinely dead bus takes a long time to report failure.
+                // (Re)send the seed request and listen for the answer: resend if the PCM doesn't
+                // reply, and use tool-present pings to keep slow PCMs (e.g. the Black Box) awake while
+                // we wait, instead of giving up on the first timeout. A one-off security time-delay
+                // lockout is also ridden out here (wait + retry once). Allow a little more margin than
+                // a plain request's one resend, but not so much that a genuinely dead bus takes a long
+                // time to report failure. Each round is one request, so the time budget is checked
+                // between them.
                 const int MaxSeedRequests = 3;
                 for (int sendAttempt = 1; (sendAttempt <= MaxSeedRequests) && !seedReceived; sendAttempt++)
                 {
@@ -459,80 +470,48 @@ namespace PcmHacking
                         return false;
                     }
 
-                    if (!await this.TrySendMessage(seedRequest, "seed request"))
+                    Response<(bool delayOrUnlocked, UInt16 seed)> seedResponse = await this.protocol.Request(
+                        seedRequest,
+                        DecodeSeed,
+                        cancellationToken,
+                        maxTimeouts: MaxReceiveAttempts,
+                        keepAliveWhileWaiting: true,
+                        sends: 1);
+
+                    if (seedResponse.Status == ResponseStatus.Cancelled)
                     {
-                        logger.AddUserMessage("Unable to send seed request.");
+                        logger.AddUserMessage("Unlock cancelled.");
                         return false;
                     }
 
-                    bool lockoutDetected = false;
-                    int timeouts = 0;
-
-                    // Read up to 50 times (just to avoid looping forever) but only tolerate
-                    // MaxReceiveAttempts timeouts before resending the request.
-                    for (int receiveAttempt = 1; receiveAttempt <= 50; receiveAttempt++)
+                    if (seedResponse.Status != ResponseStatus.Success)
                     {
-                        if (cancellationToken.IsCancellationRequested)
-                        {
-                            logger.AddUserMessage("Unlock cancelled.");
-                            return false;
-                        }
-
-                        if (BudgetSpent())
-                        {
-                            return false;
-                        }
-
-                        Message seedResponse = await this.device.ReceiveMessage();
-                        if (seedResponse == null)
-                        {
-                            timeouts++;
-                            if (timeouts >= MaxReceiveAttempts)
-                            {
-                                logger.AddDebugMessage(
-                                    $"No response to seed request. Attempt #{receiveAttempt}, Timeout #{timeouts}.");
-                                break;
-                            }
-
-                            // Keep the PCM awake and listen again rather than giving up.
-                            await this.notifier.ForceNotify();
-                            continue;
-                        }
-
-                        byte[] seedBytes = seedResponse.GetBytes();
-
-                        // 67 01 37 means both "already unlocked" and "seed refused, delay still
-                        // active" - same bytes, only context tells them apart. A delay can only exist
-                        // after a rejected key, so before any key this is "already unlocked". A truly
-                        // locked first request is still caught later when upload permission is refused.
-			// TODO: This works, but does not sound right. Investigate more deeply and update
-			// comment and/or logic.
-                        if (this.protocol.IsSecurityDelayActive(seedBytes))
-                        {
-                            if (!keyAttempted)
-                            {
-                                logger.AddUserMessage("PCM is already unlocked.");
-                                return true;
-                            }
-
-                            lockoutDetected = true;
-                            break;
-                        }
-
-                        logger.AddDebugMessage("Parsing seed value.");
-                        Response<UInt16> seedValueResponse = this.protocol.ParseSeed(seedBytes);
-                        if (seedValueResponse.Status == ResponseStatus.Success)
-                        {
-                            seedValue = seedValueResponse.Value;
-                            seedReceived = true;
-                            break;
-                        }
-
-                        logger.AddDebugMessage("Unable to parse seed response. Attempt #" + receiveAttempt.ToString());
+                        logger.AddDebugMessage($"No seed in reply to seed request #{sendAttempt} ({seedResponse.Status}).");
+                        continue;
                     }
 
-                    if (seedReceived)
+                    bool lockoutDetected = false;
+
+                    // 67 01 37 means both "already unlocked" and "seed refused, delay still
+                    // active" - same bytes, only context tells them apart. A delay can only exist
+                    // after a rejected key, so before any key this is "already unlocked". A truly
+                    // locked first request is still caught later when upload permission is refused.
+                    // TODO: This works, but does not sound right. Investigate more deeply and update
+                    // comment and/or logic.
+                    if (seedResponse.Value.delayOrUnlocked)
                     {
+                        if (!keyAttempted)
+                        {
+                            logger.AddUserMessage("PCM is already unlocked.");
+                            return true;
+                        }
+
+                        lockoutDetected = true;
+                    }
+                    else
+                    {
+                        seedValue = seedResponse.Value.seed;
+                        seedReceived = true;
                         break;
                     }
 
@@ -564,8 +543,8 @@ namespace PcmHacking
                         }
                     }
 
-                    // No usable seed this round; clear anything stale and let the loop resend.
-                    this.device.ClearMessageQueue();
+                    // No usable seed this round: the loop resends, and the request checks and clears
+                    // anything stale first.
                 }
 
                 if (!seedReceived)
@@ -601,52 +580,39 @@ namespace PcmHacking
 
                 logger.AddDebugMessage("Sending unlock request (" + seedValue.ToString("X4") + ", " + key.ToString("X4") + ")");
                 keyAttempted = true;
-                Message unlockRequest = this.protocol.CreateUnlockRequest(key);
-                if (!await this.TrySendMessage(unlockRequest, "unlock request"))
+                Message unlockRequest = this.vpw.CreateUnlockRequest(key);
+
+                if (BudgetSpent())
                 {
-                    logger.AddDebugMessage("Unable to send unlock request.");
+                    return false;
+                }
+
+                // Sent once, never again by the request: a key goes out only with a fresh seed.
+                Response<byte[]> keyResponse = await this.protocol.Request(
+                    unlockRequest,
+                    DecodeKey,
+                    cancellationToken,
+                    maxTimeouts: MaxReceiveAttempts - 1,
+                    sends: 1);
+
+                if (keyResponse.Status == ResponseStatus.Cancelled)
+                {
+                    logger.AddUserMessage("Unlock cancelled.");
                     return false;
                 }
 
                 bool retryAfterDelay = false;
-                bool gotMalformed = false;
-                for (int attempt = 1; attempt < MaxReceiveAttempts; attempt++)
+                if (keyResponse.Status == ResponseStatus.Success)
                 {
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        logger.AddUserMessage("Unlock cancelled.");
-                        return false;
-                    }
-
-                    if (BudgetSpent())
-                    {
-                        return false;
-                    }
-
-                    Message unlockResponse = await this.device.ReceiveMessage();
-                    if (unlockResponse == null)
-                    {
-                        logger.AddDebugMessage("No response to unlock request. Attempt #" + attempt.ToString());
-                        continue;
-                    }
-
-                    byte[] unlockBytes = unlockResponse.GetBytes();
-                    Response<bool> result = this.protocol.ParseUnlockResponse(unlockBytes, out string errorMessage);
+                    byte[] unlockBytes = keyResponse.Value;
+                    Response<bool> result = this.vpw.ParseUnlockResponse(unlockBytes, out string errorMessage);
                     if (errorMessage == null)
                     {
                         return result.Value;
                     }
 
                     logger.AddUserMessage(errorMessage);
-
-                    // Classify the response, but only when it is a well-formed sendKey reply (so a short
-                    // or unrelated message can neither be misread nor index past the end of the array).
-                    byte unlockCode =
-                        (unlockBytes.Length >= 6 &&
-                         unlockBytes[3] == (Mode.Seed + Mode.Response) &&
-                         unlockBytes[4] == Submode.SendKey)
-                        ? unlockBytes[5]
-                        : (byte)0x00;
+                    byte unlockCode = unlockBytes[5];
 
                     // A wrong key (0x35) or an outright denial (0x33) will never unlock - stop now.
                     if (unlockCode == 0x35 || unlockCode == 0x33)
@@ -656,26 +622,23 @@ namespace PcmHacking
 
                     // Too many attempts (0x36) or time-delay-not-expired (0x37): the key was not
                     // evaluated. Wait the forced delay and start the exchange over with a fresh seed.
-                    if (unlockCode == 0x36 || unlockCode == 0x37)
-                    {
-                        retryAfterDelay = true;
-                        break;
-                    }
-
-                    // Anything else (a truncated/garbled frame - e.g. a reply fragmented over
-                    // Bluetooth - or an unrelated message): keep listening for the real reply this
-                    // round, but remember we saw a non-answer so we can start over from a fresh seed
-                    // if no clean reply arrives.
-                    gotMalformed = true;
+                    retryAfterDelay = unlockCode == 0x36 || unlockCode == 0x37;
+                }
+                else
+                {
+                    logger.AddDebugMessage($"No status in reply to the unlock request ({keyResponse.Status}).");
                 }
 
-                // A malformed/truncated reply is a transient comms glitch, not a security decision
-                // (the PCM already answered; the link just mangled it). Re-run the whole exchange with
-                // a fresh seed and key immediately - no forced security delay - rather than giving up.
-                // This is what makes the re-unlock recover a flaky unlock over Bluetooth.
-                if (gotMalformed && !retryAfterDelay && unlockAttempt < MaxUnlockAttempts)
+                // No clean answer: nothing came, the link mangled the reply (e.g. a reply fragmented
+                // over Bluetooth, which the exchange check drops), the PCM refused the request, or it
+                // sent a status we do not know. None of these is a security decision, so re-run the
+                // whole exchange with a fresh seed and key immediately - no forced security delay -
+                // rather than giving up. This is what makes the re-unlock recover a flaky unlock over
+                // Bluetooth. Before step 5 a reply that never came at all ended the unlock here; the
+                // check cannot tell that from a mangled one, which the core drops.
+                if (!retryAfterDelay && unlockAttempt < MaxUnlockAttempts)
                 {
-                    logger.AddUserMessage("Unlock reply was incomplete; retrying with a fresh seed.");
+                    logger.AddUserMessage("Unlock reply was missing or incomplete; retrying with a fresh seed.");
                     continue;
                 }
 
@@ -698,7 +661,6 @@ namespace PcmHacking
 
             logger.AddUserMessage("Unable to process unlock response.");
             return false;
-            } // using (FilterInbound)
         }
 
         /// <summary>
@@ -708,7 +670,7 @@ namespace PcmHacking
         {
             for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                if (await this.device.SendMessage(message))
+                if (await this.protocol.SendMessage(message))
                 {
                     return true;
                 }
@@ -720,130 +682,57 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Wait for an incoming message.
+        /// Send a block to a running kernel or the PCM's loader once, and wait for its ack. True when
+        /// it was acked.
         /// </summary>
-        private async Task<Message?> ReceiveMessage(CancellationToken cancellationToken)
+        /// <remarks>
+        /// The caller owns the retries. A refusal ends the wait, as it did before step 5. The
+        /// interface's buffer is not emptied first.
+        /// </remarks>
+        private async Task<bool> SendAndWaitForSuccess(Message request, Func<Message, Response<bool>> decode, CancellationToken cancellationToken)
         {
-            Message? response = null;
+            Response<bool> response = await this.protocol.Request(
+                request,
+                decode,
+                cancellationToken,
+                maxTimeouts: MaxReceiveAttempts,
+                keepAliveWhileWaiting: true,
+                sends: 1,
+                clearInterface: false);
 
-            for (int pause = 0; pause < 3; pause++)
-            {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    return null;
-                }
-
-                response = await this.device.ReceiveMessage();
-                if (response == null)
-                {
-                    logger.AddDebugMessage("No response to read request yet.");
-                    await Task.Delay(10);
-                    continue;
-                }
-
-                break;
-            }
-
-            return response;
-        }
-
-        /// <summary>
-        /// Read messages from the device, ignoring irrelevant messages.
-        /// </summary>
-        private async Task<bool> WaitForSuccess(Func<Message, Response<bool>> filter, CancellationToken cancellationToken, int attempts = MaxReceiveAttempts, Message? request = null)
-        {
-            // When the caller passes the request it just sent (e.g. a flash-write block), filter
-            // inbound traffic to replies from that module for the duration of this wait. Callers
-            // that don't (legacy) get the previous unfiltered behavior.
-            IDisposable? filterScope = request != null
-                ? this.device.FilterInbound(MessageFilters.RepliesFrom(request))
-                : null;
-            using (filterScope)
-            {
-                for (int attempt = 1; attempt <= attempts; attempt++)
-                {
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        break;
-                    }
-
-                    Message message = await this.device.ReceiveMessage();
-                    if (message == null)
-                    {
-                        await this.SendToolPresentNotification();
-                        continue;
-                    }
-
-                    Response<bool> response = filter(message);
-                    if ((response.Status != ResponseStatus.Success) && (response.Status != ResponseStatus.Refused))
-                    {
-                        logger.AddDebugMessage("Ignoring message: " + response.Status + "  " + message.ToString());
-                        continue;
-                    }
-
-                    logger.AddDebugMessage("Found response, " + response.Status);
-                    return response.Value;
-                }
-            }
-
-            return false;
+            logger.AddDebugMessage("Upload block: " + response.Status);
+            return response.Status == ResponseStatus.Success && response.Value;
         }
 
         /// <summary>
         /// Send and receive a read-memory request.
         /// </summary>
+        /// <remarks>
+        /// Sent once: the kernel reader retries a block itself, and tells the user when it does. The
+        /// interface's buffer is not emptied first, as before step 5. A checksum failure ends the
+        /// request at once (it used to wait out the receive attempts), so the retry comes sooner.
+        /// </remarks>
         public async Task<Response<byte[]>> ReadMemory(
             Func<Message> messageFactory,
             Func<Message, Response<byte[]>> messageParser,
             CancellationToken cancellationToken)
         {
-            Message message = messageFactory();
+            Response<byte[]> response = await this.protocol.Request(
+                messageFactory(),
+                messageParser,
+                cancellationToken,
+                maxTimeouts: MaxReceiveAttempts,
+                sends: 1,
+                clearInterface: false);
 
-            if (!await this.device.SendMessage(message))
-            {
-                logger.AddDebugMessage("Unable to send read request.");
-                return Response.Create<byte[]>(ResponseStatus.Error, new byte[0]);
-            }
-
-            ResponseStatus lastStatus = ResponseStatus.Error;
-            // Filter the read payload to replies from the PCM we addressed. This is the bulk,
-            // highest-volume loop, so on an in-car (noisy) bus it benefits most from dropping
-            // off-conversation traffic before it eats into the receive budget.
-            using (this.device.FilterInbound(MessageFilters.RepliesFrom(message)))
-            {
-                for (int receiveAttempt = 1; receiveAttempt <= MaxReceiveAttempts; receiveAttempt++)
-                {
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        return Response.Create<byte[]>(ResponseStatus.Cancelled, new byte[0]);
-                    }
-
-                    Message payloadMessage = await this.device.ReceiveMessage();
-                    if (payloadMessage == null)
-                    {
-                        logger.AddDebugMessage("No payload following read request.");
-                        continue;
-                    }
-
-                    logger.AddDebugMessage("Processing message");
-
-                    Response<byte[]> payloadResponse = messageParser(payloadMessage);
-                    if (payloadResponse.Status == ResponseStatus.Success)
-                    {
-                        return payloadResponse;
-                    }
-
-                    lastStatus = payloadResponse.Status;
-                    logger.AddDebugMessage("Unable to process response: " + lastStatus + " " + payloadMessage.ToString());
-                }
-            }
-
-            return Response.Create<byte[]>(lastStatus, new byte[0]);
+            return response.Status == ResponseStatus.Success
+                ? response
+                : Response.Create<byte[]>(response.Status, new byte[0]);
         }
        
         public async Task<Response<int>> BeginCrankRelearn()
         {
-            Message request = this.protocol.CreateCrankRelearnRequest();
+            Message request = this.vpw.CreateCrankRelearnRequest();
             if (!await this.TrySendMessage(request, "Crank relearn request"))
             {
                 logger.AddDebugMessage("Unable to send crank relearn request.");

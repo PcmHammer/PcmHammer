@@ -228,7 +228,7 @@ namespace PcmHacking
                     continue;
                 }
 
-                range.DesiredCrc = Gmlan.ComputeCrc32(image, (int)range.Address, (int)range.Size);
+                range.DesiredCrc = GMLAN.ComputeCrc32(image, (int)range.Address, (int)range.Size);
 
                 Response<uint> actual = await this.commands.GetRangeCrc(baseAddress + range.Address, range.Size, cancellationToken);
                 if (actual.Status == ResponseStatus.Cancelled || cancellationToken.IsCancellationRequested)

@@ -82,7 +82,7 @@ namespace Tests
         {
             // A module with one code to report still fills the message with zeroes.
             List<ushort> codes = new List<ushort>();
-            Protocol.ReadCodePairs(new byte[] { 0x43, 0x01, 0x43, 0x00, 0x00, 0x00, 0x00 }, 1, codes);
+            VPW.ReadCodePairs(new byte[] { 0x43, 0x01, 0x43, 0x00, 0x00, 0x00, 0x00 }, 1, codes);
 
             CollectionAssert.AreEqual(new[] { (ushort)0x0143 }, codes);
         }
@@ -94,7 +94,7 @@ namespace Tests
             // supports these services answers "service not supported".
             CollectionAssert.AreEqual(
                 new byte[] { 0x68, 0x6A, 0xF0, 0x03 },
-                new Protocol().CreateTroubleCodeRequest(DiagnosticCodeKind.Stored).GetBytes());
+                new VPW().CreateTroubleCodeRequest(DiagnosticCodeKind.Stored).GetBytes());
         }
 
         [TestMethod]
@@ -102,7 +102,7 @@ namespace Tests
         {
             // 48 6B 10 43 then three code pairs, zero-padded. The reply goes to the emissions
             // address rather than back to the tool, which is why it must not be matched on 0xF0.
-            Protocol protocol = new Protocol();
+            VPW protocol = new VPW();
 
             TroubleCodeReply reply = protocol.ParseTroubleCodes(
                 new Message(new byte[] { 0x48, 0x6B, 0x10, 0x43, 0x01, 0x43, 0x18, 0x70, 0x00, 0x00 }),
@@ -118,7 +118,7 @@ namespace Tests
         [TestMethod]
         public void VPW_AnEmptyReplyIsNoCodesRatherThanNoAnswer()
         {
-            Protocol protocol = new Protocol();
+            VPW protocol = new VPW();
 
             TroubleCodeReply reply = protocol.ParseTroubleCodes(
                 new Message(new byte[] { 0x48, 0x6B, 0x10, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }),
@@ -135,7 +135,7 @@ namespace Tests
         {
             // 6C F0 10 7F 03 11 - service not supported, which is definitive and must not be
             // waited out: each pointless retry costs a full receive timeout.
-            Protocol protocol = new Protocol();
+            VPW protocol = new VPW();
 
             Assert.AreEqual(
                 TroubleCodeReply.Refused,
@@ -152,7 +152,7 @@ namespace Tests
         public void VPW_IgnoresTrafficThatIsNotAnAnswer()
         {
             // A streaming log row, which is what used to be read instead of the reply.
-            Protocol protocol = new Protocol();
+            VPW protocol = new VPW();
 
             Assert.AreEqual(
                 TroubleCodeReply.Unrelated,
@@ -166,7 +166,7 @@ namespace Tests
         [TestMethod]
         public void StatusMask_RequestsAreAddressedToThePcm()
         {
-            Protocol protocol = new Protocol();
+            VPW protocol = new VPW();
 
             // Trailing FF 00 selects the list. FF FF would ask for a count, and anything else is
             // refused as an unsupported subfunction.
@@ -180,7 +180,7 @@ namespace Tests
         {
             // Bit 0 is set on every enabled fault, so a mask containing it reports the whole
             // supported-code table. Bits 2 and 5 mean a monitor has not run, which is not a fault.
-            Assert.AreEqual(0x00, Protocol.TroubleCodeFailureMask & 0x25);
+            Assert.AreEqual(0x00, VPW.TroubleCodeFailureMask & 0x25);
         }
 
         [TestMethod]
@@ -188,23 +188,23 @@ namespace Tests
         {
             // Captured from a bench PCM: a monitor that has never run, which is not a failure.
             Assert.AreEqual("not run since last clear, not run this key-on",
-                Protocol.DescribeTroubleCodeStatus(0x25));
+                VPW.DescribeTroubleCodeStatus(0x25));
 
             // Bit 0 alone says only that the calibration enables the fault.
-            Assert.AreEqual("enabled", Protocol.DescribeTroubleCodeStatus(0x01));
+            Assert.AreEqual("enabled", VPW.DescribeTroubleCodeStatus(0x01));
 
             Assert.AreEqual("failing now, lamp on, history, failed this key-on",
-                Protocol.DescribeTroubleCodeStatus(0xD2));
+                VPW.DescribeTroubleCodeStatus(0xD2));
 
             // The bit this mask includes and other tools leave out, on its own: an immature
             // failure, and it has to read as one rather than as a live fault.
-            Assert.AreEqual("failed since last clear", Protocol.DescribeTroubleCodeStatus(0x09));
+            Assert.AreEqual("failed since last clear", VPW.DescribeTroubleCodeStatus(0x09));
         }
 
         [TestMethod]
         public void StatusMask_ReadsACodeAndStopsAtTheTerminator()
         {
-            Protocol protocol = new Protocol();
+            VPW protocol = new VPW();
 
             Assert.IsTrue(protocol.TryParseTroubleCodeByStatus(
                 new Message(new byte[] { 0x6C, 0xF0, 0x10, 0x59, 0x01, 0x43, 0x8F }),
@@ -224,7 +224,7 @@ namespace Tests
         [TestMethod]
         public void StatusMask_ReadsACaptureFromTheBench()
         {
-            Protocol protocol = new Protocol();
+            VPW protocol = new VPW();
 
             Assert.IsTrue(protocol.TryParseTroubleCodeByStatus(
                 new Message(new byte[] { 0x6C, 0xF0, 0x10, 0x59, 0x02, 0x30, 0x25 }),
@@ -239,25 +239,25 @@ namespace Tests
         public void StatusMask_RecognisesARefusal()
         {
             // So the generic services are tried instead of the module being called empty.
-            Assert.IsTrue(new Protocol().IsTroubleCodeStatusRefusal(
+            Assert.IsTrue(new VPW().IsTroubleCodeStatusRefusal(
                 new Message(new byte[] { 0x6C, 0xF0, 0x10, 0x7F, 0x19, 0x12 })));
 
-            Assert.IsFalse(new Protocol().IsTroubleCodeStatusRefusal(
+            Assert.IsFalse(new VPW().IsTroubleCodeStatusRefusal(
                 new Message(new byte[] { 0x6C, 0xF0, 0x10, 0x7F, 0x03, 0x11 })));
         }
 
         [TestMethod]
         public void TroubleCodeMode_MapsEachListToItsService()
         {
-            Assert.AreEqual(0x03, Protocol.TroubleCodeMode(DiagnosticCodeKind.Stored));
-            Assert.AreEqual(0x07, Protocol.TroubleCodeMode(DiagnosticCodeKind.Pending));
-            Assert.AreEqual(0x0A, Protocol.TroubleCodeMode(DiagnosticCodeKind.Permanent));
+            Assert.AreEqual(0x03, VPW.TroubleCodeMode(DiagnosticCodeKind.Stored));
+            Assert.AreEqual(0x07, VPW.TroubleCodeMode(DiagnosticCodeKind.Pending));
+            Assert.AreEqual(0x0A, VPW.TroubleCodeMode(DiagnosticCodeKind.Permanent));
         }
 
         [TestMethod]
         public void Gmlan_ParsesCodesAndRejectsARefusal()
         {
-            Gmlan gmlan = new Gmlan();
+            GMLAN gmlan = new GMLAN();
 
             Response<List<ushort>> parsed = gmlan.ParseTroubleCodes(
                 new Message(new byte[] { 0x43, 0x02, 0x01, 0x43, 0x18, 0x70 }),
@@ -276,7 +276,7 @@ namespace Tests
         public void Gmlan_ParsesTheRepliesSeenOnHardware()
         {
             // Captured from an E39a: a count of zero for stored and pending, three permanent codes.
-            Gmlan gmlan = new Gmlan();
+            GMLAN gmlan = new GMLAN();
 
             Assert.AreEqual(
                 0,

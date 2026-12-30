@@ -49,7 +49,7 @@ namespace PcmHacking
         }
     }
 
-    public partial class Protocol
+    public partial class VPW
     {
         /// <summary>
         /// Create a request message that will configure a single value to include in a given dpid.
@@ -130,6 +130,20 @@ namespace PcmHacking
 
             byte[] header = new byte[] { Priority.Physical0, TargetVPWId, ToolId, Mode.SendDynamicData, (byte)requestType };
             return new Message(header.Concat(dpidBytes).ToArray());
+        }
+
+        /// <summary>
+        /// Stop every DPID the PCM is sending: the halt with no DPIDs, <c>2A 00</c>.
+        /// </summary>
+        /// <remarks>
+        /// The P08 takes only this form. It refuses the halt that names DPIDs
+        /// (<see cref="DpidRequestType.Halt"/>, code 12) and keeps streaming, and answers this one
+        /// <c>6A 00</c>. Not yet tried on other PCMs, so the slow logger sends it only to a PCM with
+        /// no one-row request.
+        /// </remarks>
+        public Message HaltAllDpids()
+        {
+            return new Message(new byte[] { Priority.Physical0, TargetVPWId, ToolId, Mode.SendDynamicData, Submode.HaltStream });
         }
 
         /// <summary>

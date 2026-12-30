@@ -12,7 +12,7 @@ namespace PcmHacking
     public class VPWKernelSession : IKernelSession
     {
         private readonly Vehicle vehicle;
-        private readonly Protocol protocol = new Protocol();
+        private readonly VPW vpw = new VPW();
         private readonly ILogger logger;
 
         private OSIDInfo pcmInfo = null!;
@@ -57,8 +57,10 @@ namespace PcmHacking
             this.pcmInfo = pcmInfo;
             this.blockTimeoutSet = false;
 
-            // Start with known state.
-            await this.vehicle.ForceSendToolPresentNotification();
+            // Start with known state. The modules are kept quiet until the kernel exits: the protocol
+            // core sends a tool present whenever one is due.
+            this.vehicle.StartKeepAlive();
+            await this.vehicle.SendToolPresent();
             this.vehicle.ClearDeviceMessageQueue();
 
             // A kernel already running (a write started after a live kernel was found) needs no
@@ -85,8 +87,6 @@ namespace PcmHacking
                     this.logger.AddUserMessage("4X communications disabled by configuration.");
                 }
 
-                await this.vehicle.SendToolPresentNotification();
-
                 if (pcmInfo.LoaderRequired
                     && !await this.Upload(pcmInfo.LoaderFileName, "loader", cancellationToken))
                 {
@@ -111,7 +111,6 @@ namespace PcmHacking
                 await this.ReportIacDriver(pcmInfo, cancellationToken);
             }
 
-            await this.vehicle.SendToolPresentNotification();
             if (cancellationToken.IsCancellationRequested)
             {
                 return false;
@@ -143,8 +142,8 @@ namespace PcmHacking
             }
 
             return await this.vehicle.ReadMemory(
-                () => this.protocol.CreateReadRequest((int)address, length),
-                message => this.protocol.ParsePayload(message, length, (int)address),
+                () => this.vpw.CreateReadRequest((int)address, length),
+                message => this.vpw.ParsePayload(message, length, (int)address),
                 cancellationToken);
         }
 
@@ -153,7 +152,7 @@ namespace PcmHacking
         /// will RX 2 messages then drop one.
         /// </remarks>
         public Task KeepAlive(CancellationToken cancellationToken)
-            => this.vehicle.ForceSendToolPresentNotification();
+            => this.vehicle.SendToolPresent();
 
         public void ResetTransport() => this.vehicle.ClearDeviceMessageQueue();
 
@@ -170,7 +169,7 @@ namespace PcmHacking
                 image,
                 this.FlashChip.MemoryRanges,
                 this.vehicle,
-                this.protocol,
+                this.vpw,
                 this.pcmInfo,
                 (UInt32)imageSize,
                 this.logger)
@@ -204,7 +203,6 @@ namespace PcmHacking
         public async Task<bool> VerifyOperatingSystem(
             FileValidator validator, bool needToCheckOperatingSystem, WriteType writeType, CancellationToken cancellationToken)
         {
-            await this.vehicle.SendToolPresentNotification();
             await this.vehicle.SetDeviceTimeout(TimeoutScenario.ReadProperty);
             Response<UInt32> osidResponse = await this.vehicle.QueryOperatingSystemIdFromKernel(cancellationToken);
             if (needToCheckOperatingSystem && (osidResponse.Status != ResponseStatus.Success))
@@ -228,7 +226,7 @@ namespace PcmHacking
                 image,
                 this.FlashChip!.MemoryRanges,
                 this.vehicle,
-                this.protocol,
+                this.vpw,
                 this.pcmInfo,
                 effectiveImageSize,
                 this.logger)
@@ -248,13 +246,11 @@ namespace PcmHacking
             this.logger.AddUserMessage("Erasing.");
 
             await this.vehicle.SetDeviceTimeout(TimeoutScenario.EraseMemoryBlock);
-            Query<byte> eraseRequest = this.vehicle.CreateQuery<byte>(
-                () => this.protocol.CreateFlashEraseBlockRequest(range.Address),
-                this.protocol.ParseFlashEraseBlock,
-                cancellationToken);
-
-            eraseRequest.MaxTimeouts = 3;
-            Response<byte> eraseResponse = await eraseRequest.Execute();
+            Response<byte> eraseResponse = await this.vehicle.Request(
+                this.vpw.CreateFlashEraseBlockRequest(range.Address),
+                this.vpw.ParseFlashEraseBlock,
+                cancellationToken,
+                maxTimeouts: 3);
 
             if (eraseResponse.Status != ResponseStatus.Success)
             {
@@ -287,8 +283,6 @@ namespace PcmHacking
                     return Response.Create(ResponseStatus.Cancelled, false, retryCount);
                 }
 
-                await this.vehicle.SendToolPresentNotification();
-
                 int startAddress = (int)(range.Address + index);
                 UInt32 thisPayloadSize = (UInt32)Math.Min(devicePayloadSize, (int)range.Size - index);
 
@@ -296,7 +290,7 @@ namespace PcmHacking
                     "Sending payload with offset 0x{0:X4}, start address 0x{1:X6}, length 0x{2:X4}.",
                     index, startAddress, thisPayloadSize));
 
-                Message payloadMessage = this.protocol.CreateBlockMessage(
+                Message payloadMessage = this.vpw.CreateBlockMessage(
                     image, startAddress, (int)thisPayloadSize, startAddress,
                     justTestWrite ? BlockCopyType.TestWrite : BlockCopyType.Copy);
 
@@ -373,8 +367,6 @@ namespace PcmHacking
             {
                 return false;
             }
-
-            await this.vehicle.SendToolPresentNotification();
 
             if (!await this.vehicle.PCMExecute(this.pcmInfo, file.Value, cancellationToken))
             {

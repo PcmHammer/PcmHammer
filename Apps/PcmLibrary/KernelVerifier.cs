@@ -22,12 +22,18 @@ namespace PcmHacking
         private readonly byte[] image;
         private readonly IEnumerable<MemoryRange> ranges;
         private readonly Vehicle vehicle;
-        private readonly Protocol protocol;
+        private readonly VPW vpw;
         private readonly OSIDInfo pcmInfo;
         private readonly UInt32 effectiveImageSize;
         private readonly ILogger logger;
 
         public int PollingDelayMs { get; set; } = 50;
+
+        /// <summary>
+        /// Receive windows one CRC poll waits for its reply before the next poll goes out: the first,
+        /// and five more for a reply that is late.
+        /// </summary>
+        private const int CrcPollWindows = 6;
 
         /// <param name="effectiveImageSize">
         /// How much of the flash chip is actually in use and should be verified. This is normally
@@ -40,7 +46,7 @@ namespace PcmHacking
             byte[] image,
             IEnumerable<MemoryRange> ranges,
             Vehicle vehicle,
-            Protocol protocol,
+            VPW vpw,
             OSIDInfo pcmInfo,
             UInt32 effectiveImageSize,
             ILogger logger)
@@ -48,7 +54,7 @@ namespace PcmHacking
             this.image = image;
             this.ranges = ranges;
             this.vehicle = vehicle;
-            this.protocol = protocol;
+            this.vpw = vpw;
             this.pcmInfo = pcmInfo;
             this.effectiveImageSize = effectiveImageSize;
             this.logger = logger;
@@ -81,7 +87,6 @@ namespace PcmHacking
             bool anyTimeout = false;
             bool anyMismatch = false;
 
-            await this.vehicle.SendToolPresentNotification();
             await this.vehicle.SetDeviceTimeout(TimeoutScenario.ReadCrc);
 
             logger.AddUserMessage("Requesting CRCs from PCM.");
@@ -100,7 +105,6 @@ namespace PcmHacking
                     continue;
                 }
 
-                await this.vehicle.SendToolPresentNotification();
                 this.vehicle.ClearDeviceMessageQueue();
                 logger.StatusUpdateActivity($"Processing CRC for range {range.Address:X6}-{range.Address + (range.Size - 1):X6}");
 
@@ -111,10 +115,7 @@ namespace PcmHacking
                 int consecutiveTimeouts = 0;
                 UInt32 crc = 0;
 
-                Message query = this.protocol.CreateCrcQuery(range.Address, range.Size);
-                // Filter inbound traffic to CRC replies from the PCM for this range's poll loop.
-                using (this.vehicle.FilterRepliesTo(query))
-                {
+                Message query = this.vpw.CreateCrcQuery(range.Address, range.Size);
                 while (true)
                 {
                     if (cancellationToken.IsCancellationRequested)
@@ -124,32 +125,44 @@ namespace PcmHacking
 
                     logger.StatusUpdateActivity($"Processing CRC for range {range.Address:X6}-{range.Address + (range.Size - 1):X6}");
 
-                    await this.vehicle.SendToolPresentNotification();
+                    // One poll, sent once, with six receive windows for its reply. As the loop before
+                    // d201a9a7 did (and Windows 2.00 Preview still does), keep listening after a timeout
+                    // before sending the query again. The reply is often just late: a P59 64 KiB CRC
+                    // takes about 1.02 s against a 1 s receive timeout, and re-sending while the kernel
+                    // is busy can hang it. So this loop sends the next poll, after a pause, and there are
+                    // no tool presents between the windows; the protocol core sends one before the poll
+                    // when one is due. The exchange check reads past anything that is not this range's
+                    // reply or a refusal, such as a late reply for the range before.
+                    Response<UInt32> crcResponse = await this.vehicle.Request(
+                        query,
+                        message => this.vpw.ParseCrc(message, range.Address, range.Size),
+                        cancellationToken,
+                        maxTimeouts: CrcPollWindows,
+                        sends: 1,
+                        clearInterface: false,
+                        keepAlive: false);
 
-                    if (!await this.vehicle.SendMessage(query))
+                    if (crcResponse.Status == ResponseStatus.Cancelled)
+                    {
+                        return CrcVerificationResult.Cancelled;
+                    }
+
+                    if (crcResponse.Status == ResponseStatus.Success)
+                    {
+                        success = true;
+                        crc = crcResponse.Value;
+                        break;
+                    }
+
+                    // A poll that could not be sent counts as one with no answer, so a link that has
+                    // gone stops the check instead of looping.
+                    bool unanswered = crcResponse.Status == ResponseStatus.Timeout || crcResponse.Status == ResponseStatus.Error;
+                    if (crcResponse.Status == ResponseStatus.Error)
                     {
                         logger.AddUserMessage($"CRC query failed reading range {range.Address.ToString("X8")} / {range.Size.ToString("X8")}");
-                        continue;
                     }
 
-                    Message response = await this.vehicle.ReceiveMessage();
-
-                    // As the loop before d201a9a7 did (and Windows 2.00 Preview still does),
-                    // keep listening after a timeout before sending the query again. The reply is often
-                    // just late: a P59 64 KiB CRC takes about 1.02 s against a 1 s receive timeout, and
-                    // re-sending while the kernel is busy can hang it.
-                    for (int listen = 0; response == null && listen < 5; listen++)
-                    {
-                        if (cancellationToken.IsCancellationRequested)
-                        {
-                            return CrcVerificationResult.Cancelled;
-                        }
-
-                        logger.AddDebugMessage($"CRC read failed, re-trying {range.Address.ToString("X8")} / {range.Size.ToString("X8")}");
-                        response = await this.vehicle.ReceiveMessage();
-                    }
-
-                    if (response == null)
+                    if (unanswered)
                     {
                         consecutiveTimeouts++;
                         if (consecutiveTimeouts >= 6)
@@ -164,19 +177,10 @@ namespace PcmHacking
                         continue;
                     }
 
+                    // Refused: the kernel is not ready to answer for this range yet. Poll again.
                     consecutiveTimeouts = 0;
-
-                    Response<UInt32> crcResponse = this.protocol.ParseCrc(response, range.Address, range.Size);
-                    if (crcResponse.Status != ResponseStatus.Success)
-                    {
-                        await Task.Delay(retryDelay);
-                        continue;
-                    }
-                    success = true;
-                    crc = crcResponse.Value;
-                    break;
+                    await Task.Delay(retryDelay);
                 }
-                } // using (FilterRepliesTo)
 
                 logger.StatusUpdateProgressBar(0, false);
 
@@ -200,7 +204,6 @@ namespace PcmHacking
                 logger.AddUserMessage(string.Format(formatString, range.Address, range.Address + (range.Size - 1), range.DesiredCrc, range.ActualCrc, match ? "Same" : "Different", range_type));
             }
 
-            await this.vehicle.SendToolPresentNotification();
             this.vehicle.ClearDeviceMessageQueue();
 
             if (anyTimeout) return CrcVerificationResult.Timeout;

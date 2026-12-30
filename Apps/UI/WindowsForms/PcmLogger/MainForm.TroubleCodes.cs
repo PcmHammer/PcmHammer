@@ -134,7 +134,7 @@ namespace PcmHacking
                 ListViewItem item = new ListViewItem(code.Name);
 
                 item.SubItems.Add(code.Status.HasValue
-                    ? Protocol.DescribeTroubleCodeStatus(code.Status.Value)
+                    ? VPW.DescribeTroubleCodeStatus(code.Status.Value)
                     : code.Kind.ToString());
 
                 // Named rather than guessed at when the definitions have nothing for it.

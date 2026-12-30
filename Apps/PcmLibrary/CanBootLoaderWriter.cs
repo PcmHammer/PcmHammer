@@ -27,7 +27,7 @@ namespace PcmHacking
         private static readonly TimeSpan ReturnToNormalSettleTime = TimeSpan.FromMilliseconds(500);
 
         // Message factory. Stateless, so the wire format has one source of truth.
-        private static readonly Gmlan gmlan = new Gmlan();
+        private static readonly GMLAN gmlan = new GMLAN();
 
         private readonly Vehicle vehicle;
         private readonly CanCommands commands;
@@ -189,7 +189,7 @@ namespace PcmHacking
         /// </summary>
         private bool IsAccepted(byte[] request, byte[] response)
         {
-            bool rejected = response.Length >= 1 && response[0] == Gmlan.NegativeResponse;
+            bool rejected = response.Length >= 1 && response[0] == GMLAN.NegativeResponse;
 
             if (this.pcmInfo.BootLoaderMasterHandshakeDid != 0
                 && IsHandshake(request, this.pcmInfo.BootLoaderMasterHandshakeDid))
@@ -205,7 +205,7 @@ namespace PcmHacking
             if (IsSlaveHandshake(request))
             {
                 if (response.Length < 2
-                    || response[0] != Gmlan.ReadDataByIdentifierResponse
+                    || response[0] != GMLAN.ReadDataByIdentifierResponse
                     || response[1] != request[1])
                 {
                     this.logger.AddUserMessage("The slave CPU did not answer, so it cannot be programmed.");
@@ -429,10 +429,10 @@ namespace PcmHacking
         }
 
         private static bool IsHandshake(byte[] request, byte did) =>
-            request.Length >= 2 && request[0] == Gmlan.ReadDataByIdentifier && request[1] == did;
+            request.Length >= 2 && request[0] == GMLAN.ReadDataByIdentifier && request[1] == did;
 
         private static bool IsReturnToNormal(byte[] request) =>
-            request.Length == 1 && request[0] == Gmlan.ReturnToNormalMode;
+            request.Length == 1 && request[0] == GMLAN.ReturnToNormalMode;
 
         private bool IsSlaveHandshake(byte[] request)
         {
@@ -449,7 +449,7 @@ namespace PcmHacking
 
         /// <summary>Payload bytes a message carries; anything but TransferData moves no data.</summary>
         private static int DataByteCount(byte[] message) =>
-            message.Length > TransferDataHeaderLength && message[0] == Gmlan.TransferData
+            message.Length > TransferDataHeaderLength && message[0] == GMLAN.TransferData
                 ? message.Length - TransferDataHeaderLength
                 : 0;
 
@@ -462,22 +462,22 @@ namespace PcmHacking
 
             switch (request[0])
             {
-                case Gmlan.RequestDownload:
+                case GMLAN.RequestDownload:
                     return "RequestDownload";
 
-                case Gmlan.TransferData:
+                case GMLAN.TransferData:
                     uint address = request.Length >= TransferDataHeaderLength
                         ? ((uint)request[2] << 24) | ((uint)request[3] << 16) | ((uint)request[4] << 8) | request[5]
                         : 0;
                     return string.Format("TransferData to 0x{0:X6}", address);
 
-                case Gmlan.ReadDataByIdentifier:
+                case GMLAN.ReadDataByIdentifier:
                     return string.Format("ReadDataByIdentifier 0x{0:X2}", request.Length > 1 ? request[1] : 0);
 
-                case Gmlan.ReturnToNormalMode:
+                case GMLAN.ReturnToNormalMode:
                     return "ReturnToNormal";
 
-                case Gmlan.DeviceControl:
+                case GMLAN.DeviceControl:
                     return "DeviceControl";
 
                 default:

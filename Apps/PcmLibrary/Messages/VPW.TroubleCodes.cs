@@ -17,7 +17,7 @@ namespace PcmHacking
         Refused,
     }
 
-    public partial class Protocol
+    public partial class VPW
     {
         /// <summary>Functional address for the emissions-related modules.</summary>
         private const byte EmissionsModules = 0x6A;

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace PcmHacking
@@ -54,16 +55,28 @@ namespace PcmHacking
         public int ReceiveTimeoutMilliseconds => this.receiveTimeoutMs;
 
         // Software ISO-TP over this device's raw CAN frames, presenting whole payloads like every
-        // other device so Query/filtering work unchanged.
+        // other device so requests and filtering work unchanged.
         private readonly IsoTpTransport isoTp;
 
         // Bytes received from the port but not yet consumed as complete lines. SLCAN replies arrive
         // as carriage-return terminated ASCII lines; a multi-frame burst can deliver several lines (or
         // a partial line) per read, so we buffer across reads and extract whole lines as they complete.
+        // Once the channel is open only the reader touches it.
         private readonly List<byte> rxBuffer = new List<byte>();
 
         /// <summary>How long to wait for the first byte of a response, in milliseconds.</summary>
         private int receiveTimeoutMs = 1000;
+
+        // One line on the wire at a time: the reader sends Flow Control while a send is in progress,
+        // and two lines written at once would interleave.
+        private readonly SemaphoreSlim writeLock = new SemaphoreSlim(1, 1);
+
+        // How long one pass of the reader waits for bytes before checking whether it should stop.
+        private const int ReaderWaitMilliseconds = 50;
+
+        // While monitoring, every frame goes here, whatever its id, for ReceiveCanFrame.
+        private readonly AsyncQueue<(uint id, byte[] frame)> monitoredFrames = new AsyncQueue<(uint id, byte[] frame)>(4096);
+        private volatile bool monitoring;
 
         public SlcanDevice(IPort port, ILogger logger) : base(port, logger)
         {
@@ -72,7 +85,10 @@ namespace PcmHacking
             this.MaxSendSize = 4096 + 10 + 2;
             this.MaxReceiveSize = 4096 + 10 + 2;
             this.Supports4X = false;
-            this.isoTp = new IsoTpTransport(this);
+
+            // The reader hands every frame to the transport, so it never reads the port itself.
+            this.isoTp = new IsoTpTransport(this, pushed: true, log: this.Logger.AddDebugMessage);
+            this.WatchForLostReplies(this.isoTp);
         }
 
         public override string GetDeviceType()
@@ -83,6 +99,11 @@ namespace PcmHacking
         public override async Task<bool> Initialize()
         {
             this.Logger.AddDebugMessage("Initializing " + this.ToString());
+
+            // Initializing again closes the channel below, so the reader stops and the channel has to
+            // be opened again by the next SetProtocol.
+            this.StopReader();
+            this.canChannelReady = false;
 
             SerialPortConfiguration configuration = new SerialPortConfiguration
             {
@@ -114,7 +135,7 @@ namespace PcmHacking
             return true;
         }
 
-        public override async Task<bool> SendMessage(Message message)
+        protected internal override async Task<bool> SendMessage(Message message)
         {
             if (!this.canChannelReady)
             {
@@ -122,34 +143,101 @@ namespace PcmHacking
             }
 
             // Log the whole payload once; the individual ISO-TP frames are plumbing.
-            this.Logger.AddDebugMessage($"TX: {this.TxCanId:X3} {message.GetBytes().ToHex()}");
+            this.LogSentCan(message);
             return await this.isoTp.SendMessage(message);
         }
 
-        protected override async Task Receive()
+        /// <summary>
+        /// Nothing to read on demand: until the channel is open there is no bus traffic, and once it
+        /// is, the background reader queues every message as it arrives.
+        /// </summary>
+        protected override Task Receive()
         {
-            if (!this.canChannelReady)
+            return Task.CompletedTask;
+        }
+
+        /// <inheritdoc/>
+        protected override int ReaderReceiveTimeoutMilliseconds => this.receiveTimeoutMs;
+
+        /// <summary>
+        /// One pass of the background reader: take whatever bytes have arrived and handle each
+        /// complete line.
+        /// </summary>
+        protected override async Task ReadOnce(CancellationToken cancellationToken)
+        {
+            int available = await this.WaitForBytes(ReaderWaitMilliseconds, cancellationToken);
+            if (available <= 0)
             {
                 return;
             }
 
-            // Reassemble until the inbound filter accepts a message or the bus goes quiet, so a burst
-            // of off-conversation traffic is filtered without being mistaken for silence.
-            while (true)
+            byte[] buffer = new byte[available];
+            int read = await this.Port.Receive(buffer, 0, available);
+            for (int i = 0; i < read; i++)
             {
-                Message? assembled = await this.isoTp.ReceiveMessage();
-                if (assembled == null)
+                this.rxBuffer.Add(buffer[i]);
+            }
+
+            while (this.TryTakeLine(out string line))
+            {
+                await this.HandleLine(line);
+            }
+        }
+
+        /// <summary>
+        /// Sort one line from the adapter: a CAN frame goes to the monitor, or to ISO-TP and then
+        /// the queue; acks and blank lines are dropped; error markers are logged.
+        /// </summary>
+        private async Task HandleLine(string line)
+        {
+            if (line.Length == 0)
+            {
+                return;
+            }
+
+            if (line[0] == '?' || line[0] == '\a')
+            {
+                this.Logger.AddDebugMessage("SLCAN error response: " + line);
+                return;
+            }
+
+            if (!TryParseFrame(line, out uint id, out byte[] data))
+            {
+                // 'z'/'Z' transmit acks are expected. A line that starts like a frame but does not
+                // read as one means bytes were lost or run together on the way from the adapter.
+                char kind = line[0];
+                if (kind == 't' || kind == 'T' || kind == 'r' || kind == 'R')
                 {
-                    return;
+                    this.Logger.AddDebugMessage("SLCAN: unreadable frame line: " + line);
                 }
 
-                // Report the reassembled payload once; the ISO-TP frames are hidden.
-                if (this.Enqueue(assembled, logReceived: false))
-                {
-                    this.Logger.AddDebugMessage($"RX: {this.RxCanId:X3} {assembled.GetBytes().ToHex()}");
-                    return;
-                }
+                return;
             }
+
+            if (this.monitoring)
+            {
+                this.monitoredFrames.Enqueue((id, data));
+                return;
+            }
+
+            // The address check by CAN id happens here, frame by frame, before anything is put
+            // together: this adapter has no hardware filter, so every frame on the bus arrives.
+            (bool ours, Message? message) = await this.isoTp.OnFrame(id, data);
+            if (!ours)
+            {
+                this.CountDropped();
+                return;
+            }
+
+            if (message == null)
+            {
+                // Part of a message, or flow control for a send: the conversation is still moving.
+                this.NoteProgress();
+                return;
+            }
+
+            // Report the reassembled payload once; the ISO-TP frames are hidden.
+            this.Enqueue(message, this.DescribeReceivedCan);
         }
 
         /// <summary>SLCAN is CAN only, so only CAN 500k can be monitored.</summary>
@@ -159,7 +247,7 @@ namespace PcmHacking
         /// Select the bus protocol. SLCAN is CAN only: CAN 500k opens the channel at 500 kbit/s;
         /// anything else (VPW) is unsupported, so detection skips this device for those buses.
         /// </summary>
-        public override async Task<bool> SetProtocol(BusProtocol protocol)
+        protected internal override async Task<bool> SetProtocol(BusProtocol protocol)
         {
             if (protocol != BusProtocol.Can500k)
             {
@@ -184,10 +272,38 @@ namespace PcmHacking
 
             this.canChannelReady = true;
             this.Logger.AddDebugMessage($"SLCAN CAN ready: 500k, tx {this.TxCanId:X3}, rx {this.RxCanId:X3}, software ISO-TP.");
+
+            // From here on the reader is the only thing that reads the port.
+            this.StartReader();
             return true;
         }
 
-        public override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
+        /// <summary>
+        /// Open the channel and send every frame, whatever its id, to <see cref="ReceiveCanFrame"/>.
+        /// </summary>
+        protected internal override async Task<bool> BeginMonitor(BusProtocol protocol)
+        {
+            if (!await this.SetProtocol(protocol))
+            {
+                return false;
+            }
+
+            this.monitoredFrames.Clear();
+            this.monitoring = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Go back to the conversation with the target module.
+        /// </summary>
+        protected internal override Task EndMonitor()
+        {
+            this.monitoring = false;
+            this.monitoredFrames.Clear();
+            return Task.CompletedTask;
+        }
+
+        protected internal override Task<TimeoutScenario> SetTimeout(TimeoutScenario scenario)
         {
             TimeoutScenario previous = this.currentTimeoutScenario;
             this.currentTimeoutScenario = scenario;
@@ -195,8 +311,15 @@ namespace PcmHacking
             return Task.FromResult(previous);
         }
 
-        public override void ClearMessageBuffer()
+        protected internal override void ClearMessageBuffer()
         {
+            // While the reader runs it owns the port and keeps it empty; the queue it fills has
+            // already been cleared by the caller.
+            if (this.ReaderRunning)
+            {
+                return;
+            }
+
             // Drop any buffered serial bytes and partial line, but do NOT close the CAN channel.
             this.rxBuffer.Clear();
             this.Port.DiscardBuffers();
@@ -208,7 +331,7 @@ namespace PcmHacking
             return Task.FromResult(false);
         }
 
-        public override Task<byte?> ReadBroadcastState(byte command)
+        protected internal override Task<byte?> ReadBroadcastState(byte command)
         {
             // CAN PCMs report a programmed state too, but they answer a $A2 request with $E2 rather
             // than broadcasting unprompted, so this passive listen cannot find them. Reading it on CAN
@@ -227,6 +350,8 @@ namespace PcmHacking
         {
             if (disposing)
             {
+                this.StopReader();
+
                 try
                 {
                     // Close the CAN channel so the adapter stops streaming frames once we release the
@@ -271,6 +396,13 @@ namespace PcmHacking
         /// </summary>
         public async Task<(uint id, byte[] frame)> ReceiveCanFrame()
         {
+            if (this.ReaderRunning)
+            {
+                // The reader owns the port; while monitoring it queues every frame here.
+                (bool ok, (uint id, byte[] frame) received) = await this.monitoredFrames.DequeueAsync(this.receiveTimeoutMs);
+                return ok ? received : (0u, Array.Empty<byte>());
+            }
+
             Stopwatch stopwatch = Stopwatch.StartNew();
             while (true)
             {
@@ -373,7 +505,33 @@ namespace PcmHacking
         private async Task WriteCommand(string command)
         {
             byte[] bytes = Encoding.ASCII.GetBytes(command + "\r");
-            await this.Port.Send(bytes);
+            await this.writeLock.WaitAsync();
+            try
+            {
+                await this.Port.Send(bytes);
+                this.NotePortActivity();
+            }
+            finally
+            {
+                this.writeLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// Take the next complete line from the receive buffer, if there is one.
+        /// </summary>
+        private bool TryTakeLine(out string line)
+        {
+            int cut = this.rxBuffer.FindIndex(b => b == (byte)'\r' || b == (byte)'\n');
+            if (cut < 0)
+            {
+                line = string.Empty;
+                return false;
+            }
+
+            line = Encoding.ASCII.GetString(this.rxBuffer.GetRange(0, cut).ToArray());
+            this.rxBuffer.RemoveRange(0, cut + 1);
+            return true;
         }
 
         /// <summary>

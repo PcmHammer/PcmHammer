@@ -56,7 +56,7 @@ namespace PcmHacking
         {
             try
             {
-                this.device.ClearMessageQueue();
+                this.protocol.ClearMessageQueue();
                 if (File.Exists("test-kernel.bin"))
                 {
                     Response<byte[]> response = await LoadKernelFromFile("test-kernel.bin");
@@ -156,7 +156,7 @@ namespace PcmHacking
                     message[5 + index] = (byte)(0xAA + (0x11 * (index % 4)));
                 }
 
-                await this.device.SendMessage(new Message(message));
+                await this.protocol.SendMessage(new Message(message));
                 await Task.Delay(3000, cancellationToken);
             }
         }
@@ -171,10 +171,10 @@ namespace PcmHacking
             logger.AddUserMessage("Requesting CRCs from PCM...");
             foreach (MemoryRange range in ranges)
             {
-                this.device.ClearMessageQueue();
+                this.protocol.ClearMessageQueue();
                 bool success = false;
                 UInt32 crc = 0;
-                await this.device.SetTimeout(TimeoutScenario.ReadCrc);
+                await this.protocol.SetTimeout(TimeoutScenario.ReadCrc);
 
                 // You might think that a shorter retry delay would speed things up,
                 // but 1500ms delay gets CRC results in about 3.5 seconds.
@@ -182,9 +182,7 @@ namespace PcmHacking
                 // delay resulted in 5 second CRC responses. The PCM needs to spend
                 // its time caculating CRCs rather than responding to messages.
                 int retryDelay = 1500;
-                Message query = this.protocol.CreateCrcQuery(range.Address, range.Size);
-                using (this.device.FilterInbound(MessageFilters.RepliesFrom(query)))
-                {
+                Message query = this.vpw.CreateCrcQuery(range.Address, range.Size);
                 for (int attempts = 0; attempts < 100; attempts++)
                 {
                     if (cancellationToken.IsCancellationRequested)
@@ -192,20 +190,19 @@ namespace PcmHacking
                         break;
                     }
 
-                    if (!await this.device.SendMessage(query))
+                    // One receive window a poll; this loop sends the next one after the pause.
+                    Response<UInt32> crcResponse = await this.protocol.Request(
+                        query,
+                        message => this.vpw.ParseCrc(message, range.Address, range.Size),
+                        cancellationToken,
+                        maxTimeouts: 1,
+                        sends: 1,
+                        clearInterface: false);
+                    if (crcResponse.Status == ResponseStatus.Cancelled)
                     {
-                        await Task.Delay(retryDelay);
-                        continue;
+                        break;
                     }
 
-                    Message response = await this.device.ReceiveMessage();
-                    if (response == null)
-                    {
-                        await Task.Delay(retryDelay);
-                        continue;
-                    }
-
-                    Response<UInt32> crcResponse = this.protocol.ParseCrc(response, range.Address, range.Size);
                     if (crcResponse.Status != ResponseStatus.Success)
                     {
                         await Task.Delay(retryDelay);
@@ -216,9 +213,8 @@ namespace PcmHacking
                     crc = crcResponse.Value;
                     break;
                 }
-                } // using (FilterInbound)
 
-                this.device.ClearMessageQueue();
+                this.protocol.ClearMessageQueue();
 
                 if (!success)
                 {
@@ -246,22 +242,22 @@ namespace PcmHacking
         /// <returns></returns>
         private async Task InvestigateKernelVersionQueryTiming()
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadProperty);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
 
             int successRate = 0;
             for (int attempts = 0; attempts < 100; attempts++)
             {
-                Message vq = this.protocol.CreateKernelVersionQuery();
-                await this.device.SendMessage(vq);
-                Message vr = await this.device.ReceiveMessage();
-                if (vr != null)
+                Response<UInt64> resp = await this.protocol.Request(
+                    this.vpw.CreateKernelVersionQuery(),
+                    this.vpw.ParseKernelVersion,
+                    CancellationToken.None,
+                    maxTimeouts: 1,
+                    sends: 1,
+                    clearInterface: false);
+                if (resp.Status == ResponseStatus.Success)
                 {
-                    Response<UInt64> resp = this.protocol.ParseKernelVersion(vr);
-                    if (resp.Status == ResponseStatus.Success)
-                    {
-                        logger.AddDebugMessage("Got Kernel Version");
-                        successRate++;
-                    }
+                    logger.AddDebugMessage("Got Kernel Version");
+                    successRate++;
                 }
 
                 await Task.Delay(0);
@@ -278,23 +274,23 @@ namespace PcmHacking
         /// <returns></returns>
         private async Task InvestigateFlashChipId()
         {
-            await this.device.SetTimeout(TimeoutScenario.ReadProperty);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
 
             int successRate = 0;
             for (int attempts = 0; attempts < 1; attempts++)
             {
-                Message vq = this.protocol.CreateFlashMemoryTypeQuery();
-                await this.device.SendMessage(vq);
-                Message responseMessage = await this.device.ReceiveMessage();
-                if (responseMessage != null)
+                Response<UInt32> resp = await this.protocol.Request(
+                    this.vpw.CreateFlashMemoryTypeQuery(),
+                    this.vpw.ParseFlashMemoryType,
+                    CancellationToken.None,
+                    maxTimeouts: 1,
+                    sends: 1,
+                    clearInterface: false);
+                if (resp.Status == ResponseStatus.Success)
                 {
-                    Response<UInt32> resp = this.protocol.ParseFlashMemoryType(responseMessage);
-                    if (resp.Status == ResponseStatus.Success)
-                    {
-                        logger.AddUserMessage("Flash chip ID: " + resp.Value.ToString("X8"));
-                        logger.AddDebugMessage("Got Kernel Version");
-                        successRate++;
-                    }
+                    logger.AddUserMessage("Flash chip ID: " + resp.Value.ToString("X8"));
+                    logger.AddDebugMessage("Got Kernel Version");
+                    successRate++;
                 }
 
                 await Task.Delay(0);
@@ -310,7 +306,7 @@ namespace PcmHacking
         /// </summary>
         private async Task InvestigateDataCorruption(CancellationToken cancellationToken)
         {
-            await this.device.SetTimeout(TimeoutScenario.Maximum);
+            await this.protocol.SetTimeout(TimeoutScenario.Maximum);
 
             for (int length = 2010; length < 2055; length += 16)
             //for (int iterations = 0; iterations < 100; iterations++)
@@ -322,7 +318,7 @@ namespace PcmHacking
                     payload[index] = 1;
                 }
 
-                Message blockMessage = protocol.CreateBlockMessage(
+                Message blockMessage = this.vpw.CreateBlockMessage(
                     payload,
                     0,
                     length,
@@ -336,13 +332,7 @@ namespace PcmHacking
                         return;
                     }
 
-                    if (!await device.SendMessage(blockMessage))
-                    {
-                        logger.AddDebugMessage("WritePayload: Unable to send message.");
-                        continue;
-                    }
-
-                    if (await this.WaitForSuccess(this.protocol.ParseUploadResponse, cancellationToken, request: blockMessage))
+                    if (await this.SendAndWaitForSuccess(blockMessage, this.vpw.ParseUploadResponse, cancellationToken))
                     {
                         break;
                     }

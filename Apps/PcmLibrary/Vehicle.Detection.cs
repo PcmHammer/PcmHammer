@@ -48,7 +48,10 @@ namespace PcmHacking
         {
             if (this.reportedUnusableBuses.Add(bus))
             {
-                this.logger.AddUserMessage($"This device does not support the {bus} bus, skiping the {bus} bus scan.");
+                // The device has already said why, where it knows (the ELM and the AVT 838 name the
+                // interface to use instead); this line says what detection does about it.
+                string name = DeviceCatalog.ProtocolLabel(bus);
+                this.logger.AddUserMessage($"This device does not support the {name} bus, skipping the {name} bus scan.");
             }
         }
 
@@ -83,13 +86,13 @@ namespace PcmHacking
             foreach (BusProtocol bus in detectionBuses)
             {
                 if (cancellationToken.IsCancellationRequested) break;
-                if (!await this.device.SetProtocol(bus))
+                if (!await this.protocol.SetProtocol(bus))
                 {
                     this.ReportUnusableBus(bus);
                     continue;
                 }
 
-                await this.device.SetTimeout(TimeoutScenario.Detect);
+                await this.protocol.SetTimeout(TimeoutScenario.Detect);
 
                 foreach (Target target in detectionTargets)
                 {
@@ -140,13 +143,13 @@ namespace PcmHacking
             foreach (BusProtocol bus in this.BusesToProbe())
             {
                 if (cancellationToken.IsCancellationRequested) break;
-                if (!await this.device.SetProtocol(bus))
+                if (!await this.protocol.SetProtocol(bus))
                 {
                     this.ReportUnusableBus(bus);
                     continue;
                 }
 
-                await this.device.SetTimeout(TimeoutScenario.Detect);
+                await this.protocol.SetTimeout(TimeoutScenario.Detect);
 
                 this.SetTarget(Target.Pcm);
                 Response<uint> osid = await this.ProbeOsid(bus, cancellationToken);
@@ -164,7 +167,7 @@ namespace PcmHacking
         }
 
         /// <summary>Create a CanCommands bound to this vehicle's device.</summary>
-        public CanCommands CreateCanCommands() => new CanCommands(this.device, this.logger, this.UserDefinedKey, this.SecurityKeyProvider);
+        public CanCommands CreateCanCommands() => new CanCommands(this.protocol, this.logger, this.UserDefinedKey, this.SecurityKeyProvider);
 
         /// <summary>
         /// Point the command layer at a specific module: set the VPW destination used by the
@@ -173,9 +176,9 @@ namespace PcmHacking
         /// </summary>
         public void SetTarget(Target target)
         {
-            this.protocol.TargetVPWId = target.VPWId;
+            this.vpw.TargetVPWId = target.VPWId;
 
-            if (this.device is ICanTarget canTarget)
+            if (this.protocol.CanTarget is ICanTarget canTarget)
             {
                 canTarget.TxCanId = target.CanRequestId;
                 canTarget.RxCanId = target.CanResponseId;
@@ -188,16 +191,16 @@ namespace PcmHacking
         /// </summary>
         public async Task SelectModule(DetectedModule module)
         {
-            await this.device.SetProtocol(module.Bus);
+            await this.protocol.SetProtocol(module.Bus);
             this.SetTarget(module.Target);
-            await this.device.SetTimeout(TimeoutScenario.ReadProperty);
+            await this.protocol.SetTimeout(TimeoutScenario.ReadProperty);
         }
 
         /// <summary>
         /// Put the device on the given bus (e.g. back to VPW after a scan found nothing on CAN).
         /// Returns false if the device cannot do that bus.
         /// </summary>
-        public Task<bool> SelectBus(BusProtocol bus) => this.device.SetProtocol(bus);
+        public Task<bool> SelectBus(BusProtocol bus) => this.protocol.SetProtocol(bus);
 
         /// <summary>
         /// Put the device on whichever bus this PCM's profile says it lives on, and point it at the
@@ -237,13 +240,11 @@ namespace PcmHacking
                 // empty (all zeroes or all ones) is treated as no answer, so the next DID is tried.
                 // A negative or absent DID returns fast, so this costs at most one extra probe.
                 Response<uint> result = Response.Create(ResponseStatus.Timeout, 0u);
-                foreach (byte did in Gmlan.OperatingSystemDids)
+                foreach (byte did in GMLAN.OperatingSystemDids)
                 {
                     if (cancellationToken.IsCancellationRequested) break;
-                    Query<uint> canQuery = this.CreateCanOsidQuery(did, cancellationToken);
-                    canQuery.MaxTimeouts = 1;   // detection: fail fast on a bus with nothing there
-                    Response<uint> candidate = await canQuery.Execute();
-                    if (candidate.Status == ResponseStatus.Success && Gmlan.IsUsableOsid(candidate.Value))
+                    Response<uint> candidate = await this.RequestCanOsid(did, cancellationToken);
+                    if (candidate.Status == ResponseStatus.Success && GMLAN.IsUsableOsid(candidate.Value))
                     {
                         return candidate;
                     }
@@ -255,29 +256,25 @@ namespace PcmHacking
                 return result;
             }
 
-            Query<uint> query = new Query<uint>(
-                this.device,
-                this.protocol.CreateOperatingSystemIdReadRequest,
-                message => this.protocol.ParseUInt32FromBlockReadResponse(message, BlockId.OperatingSystemID),
-                this.logger, cancellationToken, this.notifier)
-            {
-                MaxTimeouts = 1   // detection: fail fast on a bus with nothing there
-            };
-            return await query.Execute();
+            return await this.protocol.Request(
+                this.vpw.CreateOperatingSystemIdReadRequest(),
+                message => this.vpw.ParseUInt32FromBlockReadResponse(message, BlockId.OperatingSystemID),
+                cancellationToken,
+                maxTimeouts: 1);  // detection: fail fast on a bus with nothing there
         }
 
         /// <summary>
-        /// Build a CAN OSID probe for one DID: GMLAN ReadDataByIdentifier (1A did) with the leading four
+        /// A CAN OSID probe for one DID: GMLAN ReadDataByIdentifier (1A did) with the leading four
         /// data bytes read as a big-endian uint32. Drops the device's transmit-echo frame (leads with
         /// 0x00) the same way CanCommands.AcceptResponses does, so detection is no more permissive than
-        /// the operations that follow it.
+        /// the operations that follow it. One receive window: detection fails fast on a bus with
+        /// nothing there.
         /// </summary>
-        private Query<uint> CreateCanOsidQuery(byte did, CancellationToken cancellationToken)
+        private Task<Response<uint>> RequestCanOsid(byte did, CancellationToken cancellationToken)
         {
-            Gmlan gmlan = new Gmlan();
-            return new Query<uint>(
-                this.device,
-                () => gmlan.CreateReadByIdRequest(did),
+            GMLAN gmlan = new GMLAN();
+            return this.protocol.Request(
+                gmlan.CreateReadByIdRequest(did),
                 (message) =>
                 {
                     Response<byte[]> data = gmlan.ParseReadByIdResponse(message, did);
@@ -288,8 +285,9 @@ namespace PcmHacking
                     uint value = (uint)((data.Value[0] << 24) | (data.Value[1] << 16) | (data.Value[2] << 8) | data.Value[3]);
                     return Response.Create(ResponseStatus.Success, value);
                 },
-                this.logger, cancellationToken, notifier: null,
-                acceptInbound: _ => (m =>
+                cancellationToken,
+                maxTimeouts: 1,
+                accept: _ => (m =>
                 {
                     byte[] bytes = m?.GetBytes() ?? System.Array.Empty<byte>();
                     return bytes.Length > 0 && bytes[0] != 0x00;

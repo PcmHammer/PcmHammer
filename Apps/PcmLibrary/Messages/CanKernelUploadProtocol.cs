@@ -82,7 +82,7 @@ namespace PcmHacking
         /// Build the upload plan - the RequestDownload message and the ordered transfer blocks - sized to
         /// <paramref name="maxBlockSize"/> (the device's CAN payload capacity).
         /// </summary>
-        public abstract CanKernelUpload BuildUpload(Gmlan gmlan, byte[] payload, uint loadAddress, uint runAddress, int maxBlockSize);
+        public abstract CanKernelUpload BuildUpload(GMLAN gmlan, byte[] payload, uint loadAddress, uint runAddress, int maxBlockSize);
 
         /// <summary>Does <paramref name="response"/> acknowledge the executing block (kernel launched)?</summary>
         public abstract bool IsExecutingBlockAck(byte[] response);
@@ -101,7 +101,7 @@ namespace PcmHacking
         // small interface's CAN buffer is never exceeded.
         private const int ExecChunkHeaderLength = 10;
 
-        public override CanKernelUpload BuildUpload(Gmlan gmlan, byte[] payload, uint loadAddress, uint runAddress, int maxBlockSize)
+        public override CanKernelUpload BuildUpload(GMLAN gmlan, byte[] payload, uint loadAddress, uint runAddress, int maxBlockSize)
         {
             int blockSize = maxBlockSize - ExecChunkHeaderLength;
             if (blockSize < 1)
@@ -141,9 +141,9 @@ namespace PcmHacking
         }
 
         public override bool IsExecutingBlockAck(byte[] response)
-            => response.Length > 0 && response[0] == Gmlan.ExecChunkAck; // 0x99
+            => response.Length > 0 && response[0] == GMLAN.ExecChunkAck; // 0x99
 
-        private static CanUploadBlock MakeBlock(Gmlan gmlan, byte[] payload, int offset, int length, uint loadAddress, uint runAddress)
+        private static CanUploadBlock MakeBlock(GMLAN gmlan, byte[] payload, int offset, int length, uint loadAddress, uint runAddress)
         {
             byte[] code = new byte[length];
             Buffer.BlockCopy(payload, offset, code, 0, length);
@@ -172,7 +172,7 @@ namespace PcmHacking
         // Copy-block header: 0x36 0x00 + 4-byte address.
         private const int CopyChunkHeaderLength = 6;
 
-        public override CanKernelUpload BuildUpload(Gmlan gmlan, byte[] payload, uint loadAddress, uint runAddress, int maxBlockSize)
+        public override CanKernelUpload BuildUpload(GMLAN gmlan, byte[] payload, uint loadAddress, uint runAddress, int maxBlockSize)
         {
             int blockSize = maxBlockSize - CopyChunkHeaderLength;
             if (blockSize < 1)
@@ -201,7 +201,7 @@ namespace PcmHacking
         }
 
         public override bool IsExecutingBlockAck(byte[] response)
-            => response.Length > 0 && (response[0] == Gmlan.NonExecChunkAck   // 0x76: boot loader accepted execute
-                                    || response[0] == Gmlan.ExecChunkAck);     // 0x99: kernel startup announce
+            => response.Length > 0 && (response[0] == GMLAN.NonExecChunkAck   // 0x76: boot loader accepted execute
+                                    || response[0] == GMLAN.ExecChunkAck);     // 0x99: kernel startup announce
     }
 }

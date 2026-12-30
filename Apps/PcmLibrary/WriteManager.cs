@@ -64,12 +64,6 @@ namespace PcmHacking
         }
 
         /// <summary>
-        /// Write an already-loaded package (the UI's in-memory working document). Slave handling is
-        /// derived, not chosen: if the package carries slave modules and the PCM supports a boot loader
-        /// write, a full write programs the whole PCM through the boot loader; otherwise the master image
-        /// is written the normal way and any slave in the PCM is left in place.
-        /// </summary>
-        /// <summary>
         /// Write to a PCM that is in recovery mode. The PCM type is supplied by the user because a PCM
         /// in recovery reports no operating system; detection, the OSID query and the kernel probe are
         /// all skipped. See <see cref="RecoveryMode"/>.
@@ -116,6 +110,12 @@ namespace PcmHacking
             logger.AddUserMessage(RecoveryMode.DescribeProgrammingRequest(request));
         }
 
+        /// <summary>
+        /// Write an already-loaded package (the UI's in-memory working document). Slave handling is
+        /// derived, not chosen: if the package carries slave modules and the PCM supports a boot loader
+        /// write, a full write programs the whole PCM through the boot loader; otherwise the master image
+        /// is written the normal way and any slave in the PCM is left in place.
+        /// </summary>
         public async Task<bool> Write(PcmPackage package, PcmType forcedPcmType = PcmType.Undefined)
         {
             PackageImage? main = SelectMainImage(package);
@@ -240,7 +240,7 @@ namespace PcmHacking
                     Response<byte[]> response = await commands.ReadDataByIdentifier(pcmInfo.SlaveModules[i].Did, this.cancellationToken);
                     if (response.Status != ResponseStatus.Success
                         || response.Value.Length < 6
-                        || response.Value[0] != Gmlan.ReadDataByIdentifierResponse)
+                        || response.Value[0] != GMLAN.ReadDataByIdentifierResponse)
                     {
                         return;
                     }
@@ -586,7 +586,7 @@ namespace PcmHacking
                 Response<byte[]> response = await commands.ReadDataByIdentifier(id.Did, this.cancellationToken);
                 if (response.Status != ResponseStatus.Success
                     || response.Value.Length < 6
-                    || response.Value[0] != Gmlan.ReadDataByIdentifierResponse)
+                    || response.Value[0] != GMLAN.ReadDataByIdentifierResponse)
                 {
                     return true;
                 }
