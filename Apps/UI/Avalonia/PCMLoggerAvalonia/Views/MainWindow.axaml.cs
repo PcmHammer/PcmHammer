@@ -6,6 +6,9 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
+using CommunityToolkit.Mvvm.Input;
+using PcmSuite.Base.UI.Services;
+using PcmSuite.Base.UI.Views;
 using PCMLoggerAvalonia.ViewModels;
 using Button = Avalonia.Controls.Button;
 using HorizontalAlignment = Avalonia.Layout.HorizontalAlignment;
@@ -27,6 +30,97 @@ public partial class MainWindow : Window
         InitializeComponent();
         this.Closing += this.OnWindowClosing;
         this.Opened += this.OnWindowOpened;
+        Menu.AboutCommand = new RelayCommand(ShowAbout);
+        Menu.CreditsCommand = new RelayCommand(() => new CreditsWindow().Show(this));
+        CreditsCatalog.Add(new CreditsPart("PCM Hammer", ReadCredits));
+
+        // The frame's Connect button and Settings page replace the Logger's own: hide those.
+        if (DataContext is MainWindowViewModel vm)
+        {
+            ApplyFrame(vm);
+        }
+
+        this.DataContextChanged += (_, _) =>
+        {
+            if (DataContext is MainWindowViewModel changed)
+            {
+                ApplyFrame(changed);
+            }
+        };
+    }
+
+    private void ApplyFrame(MainWindowViewModel vm)
+    {
+        vm.ShowConnectButton = false;
+        vm.ShowSettingsTab = false;
+        // The first tab is the hidden Configuration page, so start on Parameters once the window is on screen.
+        Dispatcher.UIThread.Post(() => ShowPage("Parameters"), DispatcherPriority.Loaded);
+    }
+
+    private static string ReadCredits()
+    {
+        using System.IO.Stream stream = Avalonia.Platform.AssetLoader.Open(new Uri("avares://PCMLoggerAvalonia/credits.html"));
+        using System.IO.StreamReader reader = new(stream);
+        return reader.ReadToEnd();
+    }
+
+    private void Settings_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ShowPage("Settings");
+
+    private void Page_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string page })
+        {
+            ShowPage(page);
+        }
+    }
+
+    // Shows a Logger page by its tab header. Settings is the Configuration tab shown on its own, without the toolbar
+    // or the tab row; leaving it for another page brings both back.
+    private void ShowPage(string page)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+        {
+            return;
+        }
+
+        vm.IsSettingsPage = page == "Settings";
+        if (page == "Dashboard")
+        {
+            vm.ShowDashboard = true;
+        }
+        else if (page == "Monitors")
+        {
+            vm.ShowMonitors = true;
+        }
+
+        string header = page == "Settings" ? "Configuration" : page;
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                TabControl? tabs = this.GetVisualDescendants().OfType<TabControl>().FirstOrDefault();
+                TabItem? item = tabs?.Items.OfType<TabItem>().FirstOrDefault(t => t.Header as string == header);
+                if (tabs != null && item != null)
+                {
+                    tabs.SelectedItem = item;
+                }
+            },
+            DispatcherPriority.Loaded);
+    }
+
+    private void Exit_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Close();
+
+    private async void DeviceConnection_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm)
+        {
+            await vm.SelectDeviceAsync(this);
+        }
+    }
+
+    private void ShowAbout()
+    {
+        string version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
+        new InfoWindow("About " + AppIdentity.Name, AppIdentity.Name + "\n" + AppIdentity.Subtitle + "\nVersion " + version).ShowDialog(this);
     }
 
     // A recording is kept in a temporary folder until it is saved, so if the logger crashed (or was killed) while

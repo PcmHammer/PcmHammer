@@ -2,17 +2,80 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:PCMLoggerAvalonia.ViewModels"
         xmlns:views="using:PCMLoggerAvalonia.Views"
+        xmlns:ctrl="using:PCMLoggerAvalonia.Controls"
+        xmlns:shell="using:PcmSuite.Base.UI.Views"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         x:Class="PCMLoggerAvalonia.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Width="1040" Height="620"
+        Width="1040" Height="680"
         Icon="/Assets/pcmlogger_256px.ico"
-        Title="{Binding WindowTitle}">
+        Title="{Binding WindowTitle}"
+        WindowDecorations="BorderOnly"
+        Background="{DynamicResource ShellGradientBrush}">
 
-    <!-- Desktop host: the UI itself lives in MainView (a UserControl) so the same content can be hosted
-         either in this Window (desktop) or as a single-view root on mobile. MainView inherits this
-         window's DataContext. -->
-    <views:MainView/>
+    <!-- Desktop host: the shared frame (header and menu bar from PcmBaseUI) around MainView. The UI itself lives in
+         MainView (a UserControl) so the same content can be hosted either in this Window (desktop) or as a single-view
+         root on mobile. MainView inherits this window's DataContext. -->
+    <DockPanel>
+        <shell:ShellHeader x:Name="Header" DockPanel.Dock="Top">
+            <shell:ShellHeader.CenterContent>
+                <Border Classes="chip chip-cyan">
+                    <TextBlock Text="{Binding DeviceSummary}" Classes="mono" FontSize="11" MaxWidth="320"
+                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource CyanBrightBrush}"/>
+                </Border>
+            </shell:ShellHeader.CenterContent>
+            <shell:ShellHeader.RightContent>
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Border Classes="chip chip-danger" Padding="10,6" IsVisible="{Binding !IsConnected}">
+                        <TextBlock Text="DISCONNECTED" FontSize="11" FontWeight="700" Foreground="{DynamicResource DangerBrush}"/>
+                    </Border>
+                    <Border Classes="chip" Padding="10,6" IsVisible="{Binding IsConnected}">
+                        <TextBlock Text="CONNECTED" FontSize="11" FontWeight="700" Foreground="{DynamicResource SuccessBrush}"/>
+                    </Border>
+                    <!-- Connect is the accent button; once connected it becomes a plain red-outlined Disconnect. -->
+                    <Button Classes.cyan="{Binding !IsConnected}" Classes.danger="{Binding IsConnected}" VerticalAlignment="Center" MinWidth="96"
+                            Content="{Binding ConnectButtonText, Converter={x:Static ctrl:AccessKey.Plain}}"
+                            Command="{Binding ToggleConnectionCommand}"/>
+                </StackPanel>
+            </shell:ShellHeader.RightContent>
+        </shell:ShellHeader>
+
+        <shell:ShellMenu x:Name="Menu" DockPanel.Dock="Top">
+            <shell:ShellMenu.FileItems>
+                <MenuItem Header="E_xit" Click="Exit_Click"/>
+            </shell:ShellMenu.FileItems>
+            <shell:ShellMenu.ConfigurationItems>
+                <MenuItem Header="Device Connection..." Click="DeviceConnection_Click"/>
+                <MenuItem Header="Settings" Click="Settings_Click"/>
+            </shell:ShellMenu.ConfigurationItems>
+            <shell:ShellMenu.ModuleMenus>
+                <MenuItem Header="_Logger">
+                    <MenuItem Header="Parameters" Click="Page_Click" Tag="Parameters"/>
+                    <MenuItem Header="Live Values" Click="Page_Click" Tag="Live Values"/>
+                    <MenuItem Header="Dashboard" Click="Page_Click" Tag="Dashboard"/>
+                    <MenuItem Header="Monitors" Click="Page_Click" Tag="Monitors"/>
+                    <MenuItem Header="Trouble Codes" Click="Page_Click" Tag="Trouble Codes"/>
+                    <Separator/>
+                    <MenuItem Header="Load Log for Playback..." Command="{Binding LoadLogCommand}"/>
+                    <Separator/>
+                    <MenuItem Header="{Binding StartStopButtonText, Converter={x:Static ctrl:AccessKey.Plain}}" Command="{Binding ToggleLoggingCommand}"/>
+                    <MenuItem Header="{Binding RecordButtonText, Converter={x:Static ctrl:AccessKey.Plain}}" Command="{Binding ToggleRecordingCommand}"/>
+                    <Separator/>
+                    <MenuItem Header="New Profile" Command="{Binding NewProfileCommand}"/>
+                    <MenuItem Header="Open Profile..." Command="{Binding OpenProfileCommand}"/>
+                    <MenuItem Header="Save Profile" Command="{Binding SaveProfileCommand}"/>
+                    <MenuItem Header="Save Profile As..." Command="{Binding SaveProfileAsCommand}"/>
+                    <Separator/>
+                    <MenuItem Header="Read Trouble Codes" Command="{Binding ReadCodesCommand}"/>
+                </MenuItem>
+            </shell:ShellMenu.ModuleMenus>
+            <shell:ShellMenu.HelpItems>
+                <MenuItem Header="_Documentation" Click="Page_Click" Tag="Help" InputGesture="F1"/>
+            </shell:ShellMenu.HelpItems>
+        </shell:ShellMenu>
+
+        <views:MainView Margin="0,4,0,0"/>
+    </DockPanel>
 </Window>

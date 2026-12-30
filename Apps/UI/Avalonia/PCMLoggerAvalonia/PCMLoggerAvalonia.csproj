@@ -72,6 +72,10 @@
 	<!-- Cross-platform reference: always included (the shared logging engine lives here). -->
 	<ItemGroup>
 		<ProjectReference Include="..\..\..\PcmLibrary\PcmLibrary.csproj" />
+		<!-- The shared look and frame (header, menu bar, themes). -->
+		<ProjectReference Include="..\BaseUI\PcmBaseUI.csproj" />
+		<!-- The frame's Credits window shows PCM Hammer's credits page. -->
+		<AvaloniaResource Include="..\..\Shared\credits.html" Link="credits.html" />
 	</ItemGroup>
 
 	<!-- Device/transport layer: the serial path is used on Linux; J2534 is present but unused there.

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using PcmSuite.Base.UI.Services;
 using PCMLoggerAvalonia.ViewModels;
 using PCMLoggerAvalonia.Views;
 
@@ -19,7 +20,11 @@ public partial class App : global::Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // Desktop: host MainView in a Window. MainView inherits the window's DataContext.
+            // Desktop: host MainView in a Window, inside the shared frame. MainView inherits the window's DataContext.
+            AppIdentity.Name = "PcmLogger";
+            MainWindowViewModel.SharedTheme = true;
+            ThemeSettings.DefaultStyle = ThemeSettings.Classic;
+            ThemeSettings.Apply(ThemeSettings.Load());
             MainWindowViewModel viewModel = new();
             desktop.MainWindow = new MainWindow
             {

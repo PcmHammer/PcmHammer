@@ -12,6 +12,7 @@ using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using PcmHacking;
 using PCMLoggerAvalonia.Controls;
+using PcmSuite.Base.UI.Services;
 using PCMLoggerAvalonia.ViewModels;
 
 namespace PCMLoggerAvalonia.Views;
@@ -45,6 +46,8 @@ public partial class MainView : UserControl
     public MainView()
     {
         InitializeComponent();
+        // The frame's own Appearance section (theme and style); shown only inside the frame.
+        AppearanceHost.Content = SettingsCatalog.All.First(e => e.Order == SettingsCatalog.AppearanceOrder).Build();
         Current = this;
 
         // Re-evaluate the responsive layout when the view is resized or the view model changes.
