@@ -125,6 +125,16 @@ public partial class MainWindow : Window
             DispatcherPriority.Loaded);
     }
 
+    // Logger > Load Log for Playback: shows the Monitors page, where a saved log plays back, then asks for the log.
+    private void LoadLogForPlayback_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm)
+        {
+            ShowPage("Monitors");
+            vm.LoadLogCommand.Execute(null);
+        }
+    }
+
     private void Exit_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Close();
 
     private async void DeviceConnection_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

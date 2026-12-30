@@ -58,7 +58,7 @@
                     <MenuItem Header="Monitors" Click="Page_Click" Tag="Monitors"/>
                     <MenuItem Header="Trouble Codes" Click="Page_Click" Tag="Trouble Codes"/>
                     <Separator/>
-                    <MenuItem Header="Load Log for Playback..." Command="{Binding LoadLogCommand}"/>
+                    <MenuItem Header="Load Log for Playback..." Click="LoadLogForPlayback_Click"/>
                     <Separator/>
                     <MenuItem Header="{Binding StartStopButtonText, Converter={x:Static ctrl:AccessKey.Plain}}" Command="{Binding ToggleLoggingCommand}"/>
                     <MenuItem Header="{Binding RecordButtonText, Converter={x:Static ctrl:AccessKey.Plain}}" Command="{Binding ToggleRecordingCommand}"/>
