@@ -21,10 +21,14 @@
     <DockPanel>
         <shell:ShellHeader x:Name="Header" DockPanel.Dock="Top">
             <shell:ShellHeader.CenterContent>
-                <Border Classes="chip chip-cyan">
-                    <TextBlock Text="{Binding DeviceSummary}" Classes="mono" FontSize="11" MaxWidth="320"
-                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource CyanBrightBrush}"/>
-                </Border>
+                <!-- The chosen interface; clicking it opens Device Connection, as in the PcmTuner -->
+                <Button Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
+                        Click="DeviceConnection_Click" Cursor="Hand" ToolTip.Tip="Device Connection...">
+                    <Border Classes="chip chip-cyan">
+                        <TextBlock Text="{Binding DeviceSummary}" Classes="mono" FontSize="11" MaxWidth="320"
+                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource CyanBrightBrush}"/>
+                    </Border>
+                </Button>
             </shell:ShellHeader.CenterContent>
             <shell:ShellHeader.RightContent>
                 <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
@@ -52,12 +56,6 @@
             </shell:ShellMenu.ConfigurationItems>
             <shell:ShellMenu.ModuleMenus>
                 <MenuItem Header="_Logger">
-                    <MenuItem Header="Parameters" Click="Page_Click" Tag="Parameters"/>
-                    <MenuItem Header="Live Values" Click="Page_Click" Tag="Live Values"/>
-                    <MenuItem Header="Dashboard" Click="Page_Click" Tag="Dashboard"/>
-                    <MenuItem Header="Monitors" Click="Page_Click" Tag="Monitors"/>
-                    <MenuItem Header="Trouble Codes" Click="Page_Click" Tag="Trouble Codes"/>
-                    <Separator/>
                     <MenuItem Header="Load Log for Playback..." Click="LoadLogForPlayback_Click"/>
                     <Separator/>
                     <MenuItem Header="{Binding StartStopButtonText, Converter={x:Static ctrl:AccessKey.Plain}}" Command="{Binding ToggleLoggingCommand}"/>
