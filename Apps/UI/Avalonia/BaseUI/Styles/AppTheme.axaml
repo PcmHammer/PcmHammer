@@ -1,0 +1,211 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:styling="using:FluentAvalonia.Styling"
+        xmlns:svc="using:PcmSuite.Base.UI.Services">
+  <!-- The program's look (theme, accent, surfaces, brushes). A host includes this one file from its App.axaml. -->
+  <styling:FluentAvaloniaTheme />
+  <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+  <StyleInclude Source="avares://PcmSuite.Base.UI/Styles/AppStyles.axaml" />
+
+  <Styles.Resources>
+   <ResourceDictionary>
+    <!-- Fluent system accent: ignition orange drives selection, tabs and focus rings. -->
+    <Color x:Key="SystemAccentColor">#FF7A29</Color>
+    <Color x:Key="SystemAccentColorLight1">#FF9345</Color>
+    <Color x:Key="SystemAccentColorLight2">#FFAC70</Color>
+    <Color x:Key="SystemAccentColorLight3">#FFC69A</Color>
+    <Color x:Key="SystemAccentColorDark1">#D85F12</Color>
+    <Color x:Key="SystemAccentColorDark2">#B34B0A</Color>
+    <Color x:Key="SystemAccentColorDark3">#8C3A06</Color>
+
+    <ResourceDictionary.ThemeDictionaries>
+      <!-- Extra styles, one pair of files each in Styles/Themes (see ThemeSettings). Ignition, the default look, is the Dark and Light dictionaries below. -->
+      <ResourceDictionary x:Key="{x:Static svc:ThemeSettings.ClassicDark}">
+        <ResourceDictionary.MergedDictionaries><ResourceInclude Source="avares://PcmSuite.Base.UI/Styles/Themes/ClassicDark.axaml" /></ResourceDictionary.MergedDictionaries>
+      </ResourceDictionary>
+      <ResourceDictionary x:Key="{x:Static svc:ThemeSettings.ClassicLight}">
+        <ResourceDictionary.MergedDictionaries><ResourceInclude Source="avares://PcmSuite.Base.UI/Styles/Themes/ClassicLight.axaml" /></ResourceDictionary.MergedDictionaries>
+      </ResourceDictionary>
+      <ResourceDictionary x:Key="Dark">
+        <!-- Surfaces -->
+        <SolidColorBrush x:Key="ShellBackgroundBrush" Color="#0A0D13" />
+        <LinearGradientBrush x:Key="ShellGradientBrush" StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#111822" Offset="0" />
+          <GradientStop Color="#0A0D13" Offset="0.55" />
+          <GradientStop Color="#150F19" Offset="1" />
+        </LinearGradientBrush>
+
+        <SolidColorBrush x:Key="PanelBackgroundBrush" Color="#121823" />
+        <LinearGradientBrush x:Key="PanelGradientBrush" StartPoint="0,0" EndPoint="0,1">
+          <GradientStop Color="#19222F" Offset="0" />
+          <GradientStop Color="#111722" Offset="1" />
+        </LinearGradientBrush>
+        <SolidColorBrush x:Key="PanelBorderBrush" Color="#2A3545" />
+
+        <SolidColorBrush x:Key="HeaderBackgroundBrush" Color="#101620" />
+        <LinearGradientBrush x:Key="HeaderGradientBrush" StartPoint="0,0" EndPoint="0,1">
+          <GradientStop Color="#182231" Offset="0" />
+          <GradientStop Color="#0E131C" Offset="1" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="TitleBarGradientBrush" StartPoint="0,0" EndPoint="1,0">
+          <GradientStop Color="#1B2431" Offset="0" />
+          <GradientStop Color="#0E131B" Offset="0.55" />
+          <GradientStop Color="#23151A" Offset="1" />
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="CardGradientBrush" StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#1B2533" Offset="0" />
+          <GradientStop Color="#121924" Offset="1" />
+        </LinearGradientBrush>
+
+        <!-- Signature accents -->
+        <SolidColorBrush x:Key="AccentBrush" Color="#FF7A29" />
+        <SolidColorBrush x:Key="AccentBrightBrush" Color="#FFAB5E" />
+        <SolidColorBrush x:Key="AccentDeepBrush" Color="#B34B0A" />
+        <LinearGradientBrush x:Key="AccentGradientBrush" StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#FFB057" Offset="0" />
+          <GradientStop Color="#FF7A29" Offset="0.5" />
+          <GradientStop Color="#E5510A" Offset="1" />
+        </LinearGradientBrush>
+
+        <SolidColorBrush x:Key="CyanAccentBrush" Color="#35D6E8" />
+        <SolidColorBrush x:Key="CyanBrightBrush" Color="#8BEDF7" />
+        <LinearGradientBrush x:Key="CyanGradientBrush" StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#7FE9F5" Offset="0" />
+          <GradientStop Color="#1AB9D2" Offset="1" />
+        </LinearGradientBrush>
+
+        <!-- Text + status -->
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F3F6FA" />
+        <SolidColorBrush x:Key="SubtleTextBrush" Color="#95A2B5" />
+        <SolidColorBrush x:Key="MutedTextBrush" Color="#647287" />
+        <SolidColorBrush x:Key="SuccessBrush" Color="#46D39A" />
+        <SolidColorBrush x:Key="WarningBrush" Color="#F5B942" />
+        <SolidColorBrush x:Key="DangerBrush" Color="#FF5C64" />
+
+        <!-- Controls -->
+        <SolidColorBrush x:Key="ButtonSurfaceBrush" Color="#1C2634" />
+        <SolidColorBrush x:Key="ButtonHoverBrush" Color="#27364A" />
+        <SolidColorBrush x:Key="ButtonBorderBrush" Color="#334154" />
+
+        <LinearGradientBrush x:Key="HeatLegendBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+          <GradientStop Color="#123A5A" Offset="0" />
+          <GradientStop Color="#147E7A" Offset="0.35" />
+          <GradientStop Color="#C98A16" Offset="0.6" />
+          <GradientStop Color="#F26A1B" Offset="0.8" />
+          <GradientStop Color="#E23D2E" Offset="1" />
+        </LinearGradientBrush>
+
+        <!-- Surfaces used by controls and views (named so the Light theme can change them) -->
+        <SolidColorBrush x:Key="ChipBgBrush" Color="#151E2A" />
+        <SolidColorBrush x:Key="DividerBrush" Color="#334154" />
+        <SolidColorBrush x:Key="ChipCyanBgBrush" Color="#0E2730" />
+        <SolidColorBrush x:Key="ChipCyanBorderBrush" Color="#1C7281" />
+        <SolidColorBrush x:Key="ChipDangerBgBrush" Color="#331B22" />
+        <SolidColorBrush x:Key="ChipDangerBorderBrush" Color="#7C3540" />
+        <SolidColorBrush x:Key="HoverSurfaceBrush" Color="#1B2532" />
+        <SolidColorBrush x:Key="DangerBorderBrush" Color="#5A2A33" />
+        <SolidColorBrush x:Key="DangerHoverBrush" Color="#3A1E26" />
+        <SolidColorBrush x:Key="InputBgBrush" Color="#0D131C" />
+        <SolidColorBrush x:Key="InsetBrush" Color="#16202C" />
+        <SolidColorBrush x:Key="WindowBtnHoverBrush" Color="#2A3749" />
+        <SolidColorBrush x:Key="SelectionBrush" Color="#3A2A1C" />
+        <SolidColorBrush x:Key="GridBgBrush" Color="#0C1119" />
+        <SolidColorBrush x:Key="GridLineBrush" Color="#1D2835" />
+        <SolidColorBrush x:Key="GridRowBrush" Color="#111925" />
+        <SolidColorBrush x:Key="ChartBgBrush" Color="#0D121A" />
+        <SolidColorBrush x:Key="ChartHeadBrush" Color="#111927" />
+      </ResourceDictionary>
+      <ResourceDictionary x:Key="Light">
+        <!-- Surfaces -->
+        <SolidColorBrush x:Key="ShellBackgroundBrush" Color="#EEF1F5" />
+        <LinearGradientBrush x:Key="ShellGradientBrush" StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#F7F9FC" Offset="0" />
+          <GradientStop Color="#EEF1F5" Offset="0.55" />
+          <GradientStop Color="#F2EFF3" Offset="1" />
+        </LinearGradientBrush>
+
+        <SolidColorBrush x:Key="PanelBackgroundBrush" Color="#FFFFFF" />
+        <LinearGradientBrush x:Key="PanelGradientBrush" StartPoint="0,0" EndPoint="0,1">
+          <GradientStop Color="#FFFFFF" Offset="0" />
+          <GradientStop Color="#F5F7FA" Offset="1" />
+        </LinearGradientBrush>
+        <SolidColorBrush x:Key="PanelBorderBrush" Color="#CBD3DE" />
+
+        <SolidColorBrush x:Key="HeaderBackgroundBrush" Color="#F2F5F9" />
+        <LinearGradientBrush x:Key="HeaderGradientBrush" StartPoint="0,0" EndPoint="0,1">
+          <GradientStop Color="#F7F9FC" Offset="0" />
+          <GradientStop Color="#E9EDF3" Offset="1" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="TitleBarGradientBrush" StartPoint="0,0" EndPoint="1,0">
+          <GradientStop Color="#F7F9FC" Offset="0" />
+          <GradientStop Color="#EDF0F5" Offset="0.55" />
+          <GradientStop Color="#F6ECEE" Offset="1" />
+        </LinearGradientBrush>
+
+        <LinearGradientBrush x:Key="CardGradientBrush" StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#FFFFFF" Offset="0" />
+          <GradientStop Color="#F3F6FA" Offset="1" />
+        </LinearGradientBrush>
+
+        <!-- Signature accents (darker orange and cyan so they read on white) -->
+        <SolidColorBrush x:Key="AccentBrush" Color="#E8650F" />
+        <SolidColorBrush x:Key="AccentBrightBrush" Color="#C2500A" />
+        <SolidColorBrush x:Key="AccentDeepBrush" Color="#A33F06" />
+        <LinearGradientBrush x:Key="AccentGradientBrush" StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#FFB057" Offset="0" />
+          <GradientStop Color="#FF7A29" Offset="0.5" />
+          <GradientStop Color="#E5510A" Offset="1" />
+        </LinearGradientBrush>
+
+        <SolidColorBrush x:Key="CyanAccentBrush" Color="#0E8FA3" />
+        <SolidColorBrush x:Key="CyanBrightBrush" Color="#0A6F80" />
+        <LinearGradientBrush x:Key="CyanGradientBrush" StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#7FE9F5" Offset="0" />
+          <GradientStop Color="#1AB9D2" Offset="1" />
+        </LinearGradientBrush>
+
+        <!-- Text + status -->
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#14202E" />
+        <SolidColorBrush x:Key="SubtleTextBrush" Color="#55657A" />
+        <SolidColorBrush x:Key="MutedTextBrush" Color="#7B8A9E" />
+        <SolidColorBrush x:Key="SuccessBrush" Color="#1E9E6B" />
+        <SolidColorBrush x:Key="WarningBrush" Color="#B7791F" />
+        <SolidColorBrush x:Key="DangerBrush" Color="#D43D48" />
+
+        <!-- Controls -->
+        <SolidColorBrush x:Key="ButtonSurfaceBrush" Color="#E9EDF3" />
+        <SolidColorBrush x:Key="ButtonHoverBrush" Color="#DCE3EC" />
+        <SolidColorBrush x:Key="ButtonBorderBrush" Color="#BCC6D3" />
+
+        <LinearGradientBrush x:Key="HeatLegendBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+          <GradientStop Color="#123A5A" Offset="0" />
+          <GradientStop Color="#147E7A" Offset="0.35" />
+          <GradientStop Color="#C98A16" Offset="0.6" />
+          <GradientStop Color="#F26A1B" Offset="0.8" />
+          <GradientStop Color="#E23D2E" Offset="1" />
+        </LinearGradientBrush>
+
+        <SolidColorBrush x:Key="ChipBgBrush" Color="#E9EDF3" />
+        <SolidColorBrush x:Key="DividerBrush" Color="#BCC6D3" />
+        <SolidColorBrush x:Key="ChipCyanBgBrush" Color="#DDF2F6" />
+        <SolidColorBrush x:Key="ChipCyanBorderBrush" Color="#8CCFDB" />
+        <SolidColorBrush x:Key="ChipDangerBgBrush" Color="#FBE4E7" />
+        <SolidColorBrush x:Key="ChipDangerBorderBrush" Color="#E39AA4" />
+        <SolidColorBrush x:Key="HoverSurfaceBrush" Color="#E2E8F0" />
+        <SolidColorBrush x:Key="DangerBorderBrush" Color="#E3A1AA" />
+        <SolidColorBrush x:Key="DangerHoverBrush" Color="#F9D6DB" />
+        <SolidColorBrush x:Key="InputBgBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="InsetBrush" Color="#E8ECF2" />
+        <SolidColorBrush x:Key="WindowBtnHoverBrush" Color="#D5DCE6" />
+        <SolidColorBrush x:Key="SelectionBrush" Color="#FFE4CC" />
+        <SolidColorBrush x:Key="GridBgBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="GridLineBrush" Color="#DDE3EB" />
+        <SolidColorBrush x:Key="GridRowBrush" Color="#F6F8FB" />
+        <SolidColorBrush x:Key="ChartBgBrush" Color="#F4F6F9" />
+        <SolidColorBrush x:Key="ChartHeadBrush" Color="#E9EDF3" />
+      </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+   </ResourceDictionary>
+  </Styles.Resources>
+</Styles>
