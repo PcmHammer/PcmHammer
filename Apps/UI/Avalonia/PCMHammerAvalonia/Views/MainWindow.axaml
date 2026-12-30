@@ -21,10 +21,15 @@
         <StackPanel>
             <shell:ShellHeader x:Name="Header">
                 <shell:ShellHeader.CenterContent>
-                    <Border Classes="chip chip-cyan">
-                        <TextBlock Text="{Binding DeviceDescription}" Classes="mono" FontSize="11" MaxWidth="360"
-                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource CyanBrightBrush}"/>
-                    </Border>
+                    <!-- The chosen interface; clicking it opens Device Connection, as in the PcmTuner -->
+                    <Button Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
+                            Command="{Binding SelectDeviceCommand}" Cursor="Hand"
+                            ToolTip.Tip="Device Connection...">
+                        <Border Classes="chip chip-cyan">
+                            <TextBlock Text="{Binding DeviceDescription}" Classes="mono" FontSize="11" MaxWidth="360"
+                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource CyanBrightBrush}"/>
+                        </Border>
+                    </Button>
                 </shell:ShellHeader.CenterContent>
             </shell:ShellHeader>
             <shell:ShellMenu x:Name="Menu">
@@ -36,6 +41,7 @@
                 </shell:ShellMenu.FileItems>
                 <shell:ShellMenu.ConfigurationItems>
                     <MenuItem Header="Device Connection..." Command="{Binding SelectDeviceCommand}"/>
+                    <MenuItem Header="Re-_Initialize Device" Command="{Binding ReInitializeDeviceCommand}"/>
                     <MenuItem Header="_User Defined Key" Command="{Binding UserDefinedKeyCommand}" ToggleType="CheckBox" IsChecked="{Binding IsUserDefinedKeySet, Mode=OneWay}" />
                     <MenuItem Header="_Settings" Command="{Binding SettingsCommand}"/>
                 </shell:ShellMenu.ConfigurationItems>
@@ -76,20 +82,6 @@
                     BorderThickness="0,0,1,0"
                     Padding="12,4">
                 <StackPanel Spacing="8">
-                    <GroupBox Header="Device">
-                        <StackPanel Spacing="5">
-                            <TextBlock Text="{Binding DeviceDescription}" TextTrimming="CharacterEllipsis"
-                                       ToolTip.Tip="{Binding DeviceDescription}"/>
-                            <Button Content="_Select Device"    
-                                    Command="{Binding SelectDeviceCommand}"
-                                    CommandParameter="{Binding RelativeSource={RelativeSource AncestorType=Window}}"
-                                    HorizontalAlignment="Stretch"/>
-                            <Button Content="Re-_Initialize Device" 
-                                    Command="{Binding ReInitializeDeviceCommand}" 
-                                    HorizontalAlignment="Stretch"/>
-                        </StackPanel>
-                    </GroupBox>
-                
                     <GroupBox Header="Operations">
                         <StackPanel Spacing="5">
                             <!-- The default button, as WinForms' AcceptButton: Enter identifies the PCM unless another button has the focus -->
