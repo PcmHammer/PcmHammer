@@ -72,6 +72,8 @@
 	<!-- Cross-platform reference: always included -->
 	<ItemGroup>
 		<ProjectReference Include="..\..\..\PcmLibrary\PcmLibrary.csproj" />
+		<!-- The shared look and frame (header, menu bar, themes). -->
+		<ProjectReference Include="..\BaseUI\PcmBaseUI.csproj" />
 	</ItemGroup>
 
 	<!-- Windows-only reference: completely omitted from Android builds -->

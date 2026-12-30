@@ -10,11 +10,14 @@ using PcmHacking;
 using PcmHacking.UI;
 using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.ViewModels;
+using CommunityToolkit.Mvvm.Input;
+using PcmSuite.Base.UI.Services;
+using PcmSuite.Base.UI.Views;
 using System;
 
 namespace PCMHammerAvalonia.Views;
 
-public partial class MainWindow : ChromeWindow
+public partial class MainWindow : Window
 {
     private readonly MainWindowViewModel _viewModel;
     private bool _isCleanedUp = false;
@@ -38,6 +41,8 @@ public partial class MainWindow : ChromeWindow
     public MainWindow()
     {
         InitializeComponent();
+        Menu.CreditsCommand = new RelayCommand(() => ShowTab("Credits"));
+        Menu.AboutCommand = new RelayCommand(ShowAbout);
         // As WinForms: the title carries the build date (or release version), e.g. "PCM Hammer Build: 2026-12-12 07:45:35".
         Title = AppInfo.GetNameAndVersion("PCM Hammer", Generated.BuildTime).Replace('\n', ' ');
         _viewModel = new MainWindowViewModel(this);
@@ -379,29 +384,24 @@ public partial class MainWindow : ChromeWindow
         }
     }
 
-    private void Border_PointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+    private void Documentation_Click(object? sender, RoutedEventArgs e) => ShowTab("Help");
+
+    // Shows one of the log, Help or Credits tabs by its header.
+    private void ShowTab(string header)
     {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        foreach (object? item in MainTabControl.Items)
         {
-            // Don't drag if clicking on a MenuItem or any control within a menu
-            if (!IsWithinMenuItem(e.Source as Visual))
+            if (item is TabItem tab && tab.Header as string == header)
             {
-                BeginMoveDrag(e);
+                MainTabControl.SelectedItem = tab;
+                return;
             }
         }
     }
 
-    private static bool IsWithinMenuItem(Visual? source)
+    private void ShowAbout()
     {
-        Visual? current = source;
-        while (current != null)
-        {
-            if (current is MenuItem or Menu)
-            {
-                return true;
-            }
-            current = current.GetVisualParent();
-        }
-        return false;
+        string version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
+        new InfoWindow("About " + AppIdentity.Name, AppIdentity.Name + "\n" + AppIdentity.Subtitle + "\nVersion " + version).ShowDialog(this);
     }
 }

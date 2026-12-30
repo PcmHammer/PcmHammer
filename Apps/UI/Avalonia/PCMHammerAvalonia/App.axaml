@@ -12,7 +12,7 @@
     </Application.DataTemplates>
 
     <Application.Styles>
-        <styling:FluentAvaloniaTheme />
+        <StyleInclude Source="avares://PcmSuite.Base.UI/Styles/AppTheme.axaml" />
     
         <Style Selector="Button.CopyButtonStyle">
             <Setter Property="Background" Value="Transparent"/>

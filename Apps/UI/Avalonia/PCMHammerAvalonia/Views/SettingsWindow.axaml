@@ -34,6 +34,11 @@
     </Window.Styles>
 
     <StackPanel Margin="16">
+        <!-- Appearance Section: the shared frame's theme and style choice -->
+        <HeaderedContentControl Header="Appearance">
+            <ContentControl x:Name="AppearanceHost"/>
+        </HeaderedContentControl>
+
         <!-- Window Section -->
         <HeaderedContentControl Header="Window">
             <StackPanel Spacing="4">
