@@ -276,7 +276,7 @@ public sealed class MarkdownView : UserControl
 
     private InlineUIContainer Link(string label, string target, double size)
     {
-        bool dark = this.ActualThemeVariant == ThemeVariant.Dark;
+        bool dark = PcmSuite.Base.UI.Services.ThemeSettings.IsDark(this.ActualThemeVariant);
         Button button = new()
         {
             Padding = new Thickness(0),

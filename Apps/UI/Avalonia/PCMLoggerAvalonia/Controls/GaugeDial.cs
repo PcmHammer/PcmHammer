@@ -155,7 +155,7 @@ public sealed class GaugeDial : UserControl
         double radius = size * 0.40;
         double thickness = Math.Max(4, size * 0.055);
 
-        bool dark = this.ActualThemeVariant == ThemeVariant.Dark;
+        bool dark = PcmSuite.Base.UI.Services.ThemeSettings.IsDark(this.ActualThemeVariant);
         Color trackColor = dark ? Color.FromArgb(0xFF, 0x3A, 0x3A, 0x3A) : Color.FromArgb(0xFF, 0xD8, 0xD8, 0xD8);
         Color inkColor = dark ? Color.FromArgb(0xFF, 0xD0, 0xD0, 0xD0) : Color.FromArgb(0xFF, 0x40, 0x40, 0x40);
         Color alarmColor = tile.AlarmColor;

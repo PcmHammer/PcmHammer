@@ -78,7 +78,7 @@ public sealed class BarGauge : Control
             return;
         }
 
-        bool dark = this.ActualThemeVariant == ThemeVariant.Dark;
+        bool dark = PcmSuite.Base.UI.Services.ThemeSettings.IsDark(this.ActualThemeVariant);
         Color trackColor = dark ? Color.FromArgb(0xFF, 0x3A, 0x3A, 0x3A) : Color.FromArgb(0xFF, 0xD8, 0xD8, 0xD8);
         Color inkColor = dark ? Color.FromArgb(0xFF, 0xC8, 0xC8, 0xC8) : Color.FromArgb(0xFF, 0x50, 0x50, 0x50);
         IBrush inkBrush = new SolidColorBrush(inkColor);
