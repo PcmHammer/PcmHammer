@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PcmSuite.Base.UI.Views.PromptWindow"
+        Title="Input"
+        Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        MinWidth="340"
+        Background="{DynamicResource ShellGradientBrush}">
+
+  <Border Margin="10" Padding="18" Classes="panel">
+    <StackPanel Spacing="14">
+      <TextBlock x:Name="TitleText" FontSize="13" FontWeight="800" LetterSpacing="1.2"
+                 Foreground="{DynamicResource AccentBrightBrush}" />
+      <TextBlock x:Name="MessageText" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}"
+                 TextWrapping="Wrap" />
+      <TextBox x:Name="ValueBox" FontSize="13" />
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <Button Content="CANCEL" Classes="ghost" Click="Cancel_Click" />
+        <Button Content="OK" Classes="primary" Click="Ok_Click" />
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

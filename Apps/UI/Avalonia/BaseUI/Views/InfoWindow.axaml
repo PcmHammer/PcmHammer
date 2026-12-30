@@ -1,0 +1,18 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PcmSuite.Base.UI.Views.InfoWindow"
+        Width="560" Height="440" MinWidth="360" MinHeight="240"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ShellGradientBrush}">
+  <Border Margin="10" Padding="18" Classes="panel">
+    <DockPanel>
+      <Button x:Name="CloseButton" DockPanel.Dock="Bottom" Content="CLOSE" HorizontalAlignment="Right" Margin="0,12,0,0" />
+      <TextBlock x:Name="HeadingText" DockPanel.Dock="Top" FontSize="16" FontWeight="800" Margin="0,0,0,8"
+                 Foreground="{DynamicResource AccentBrightBrush}" TextWrapping="Wrap" />
+      <Border DockPanel.Dock="Top" Classes="accent-rule" Margin="0,0,0,10" />
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <TextBlock x:Name="BodyText" Classes="mono" FontSize="12" TextWrapping="Wrap" />
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>
