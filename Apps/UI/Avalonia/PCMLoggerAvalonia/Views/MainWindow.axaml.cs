@@ -174,6 +174,16 @@ public partial class MainWindow : Window
         CloseDocuments();
     }
 
+    // Logger > Read Trouble Codes: shows the Trouble Codes page, where the result appears, then reads.
+    private void ReadTroubleCodes_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm)
+        {
+            ShowPage("Trouble Codes");
+            vm.ReadCodesCommand.Execute(null);
+        }
+    }
+
     // Logger > Load Log for Playback: shows the Monitors page, where a saved log plays back, then asks for the log.
     private void LoadLogForPlayback_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {

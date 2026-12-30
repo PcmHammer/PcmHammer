@@ -56,6 +56,12 @@
             </shell:ShellMenu.ConfigurationItems>
             <shell:ShellMenu.ModuleMenus>
                 <MenuItem Header="_Logger">
+                    <MenuItem Header="Parameters" Click="Page_Click" Tag="Parameters"/>
+                    <MenuItem Header="Live Values" Click="Page_Click" Tag="Live Values"/>
+                    <MenuItem Header="Dashboard" Click="Page_Click" Tag="Dashboard"/>
+                    <MenuItem Header="Monitors" Click="Page_Click" Tag="Monitors"/>
+                    <MenuItem Header="Trouble Codes" Click="Page_Click" Tag="Trouble Codes"/>
+                    <Separator/>
                     <MenuItem Header="Load Log for Playback..." Click="LoadLogForPlayback_Click"/>
                     <Separator/>
                     <MenuItem Header="{Binding StartStopButtonText, Converter={x:Static ctrl:AccessKey.Plain}}" Command="{Binding ToggleLoggingCommand}"/>
@@ -66,7 +72,7 @@
                     <MenuItem Header="Save Profile" Command="{Binding SaveProfileCommand}"/>
                     <MenuItem Header="Save Profile As..." Command="{Binding SaveProfileAsCommand}"/>
                     <Separator/>
-                    <MenuItem Header="Read Trouble Codes" Command="{Binding ReadCodesCommand}"/>
+                    <MenuItem Header="Read Trouble Codes" Click="ReadTroubleCodes_Click"/>
                 </MenuItem>
             </shell:ShellMenu.ModuleMenus>
             <shell:ShellMenu.HelpItems>
