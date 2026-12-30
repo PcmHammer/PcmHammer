@@ -43,6 +43,10 @@ public partial class MainWindow : Window
         InitializeComponent();
         Menu.CreditsCommand = new RelayCommand(() => ShowDocument(CreditsTab, CreditsViewContainer, HelpPages.CreditsMarkdown));
         Menu.AboutCommand = new RelayCommand(ShowAbout);
+        // Choosing anything else (a button, or a menu command) closes the Help and Credits tabs, so the result of
+        // what was chosen is not hidden behind them.
+        AddHandler(Avalonia.Controls.Button.ClickEvent, AnyButtonClicked, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(MenuItem.ClickEvent, AnyMenuItemClicked, RoutingStrategies.Bubble, handledEventsToo: true);
         // As WinForms: the title carries the build date (or release version), e.g. "PCM Hammer Build: 2026-12-12 07:45:35".
         Title = AppInfo.GetNameAndVersion("PCM Hammer", Generated.BuildTime).Replace('\n', ' ');
         _viewModel = new MainWindowViewModel(this);
@@ -340,6 +344,51 @@ public partial class MainWindow : Window
         }
 
         e.Handled = true;
+    }
+
+    private void CloseDocuments()
+    {
+        foreach (TabItem tab in new[] { HelpTab, CreditsTab })
+        {
+            if (tab.IsVisible)
+            {
+                tab.IsVisible = false;
+                if (ReferenceEquals(MainTabControl.SelectedItem, tab))
+                {
+                    MainTabControl.SelectedIndex = 0;
+                }
+            }
+        }
+    }
+
+    // The tabs' own close buttons are handled by CloseDocument_Click (they carry a Tag).
+    private void AnyButtonClicked(object? sender, RoutedEventArgs e)
+    {
+        // The close buttons, and the links inside the pages themselves (they are buttons too), leave the pages open.
+        if (e.Source is Avalonia.Controls.Button { Tag: string }
+            || (e.Source as Visual)?.FindAncestorOfType<MarkdownView>() != null)
+        {
+            return;
+        }
+
+        CloseDocuments();
+    }
+
+    // Only commands close the pages: not a menu that merely opens a submenu, and not the items that open a page.
+    private void AnyMenuItemClicked(object? sender, RoutedEventArgs e)
+    {
+        if (e.Source is not MenuItem { HasSubMenu: false } item)
+        {
+            return;
+        }
+
+        string header = (item.Header as string ?? string.Empty).Replace("_", string.Empty);
+        if (header is "Documentation" or "Credits" or "About")
+        {
+            return;
+        }
+
+        CloseDocuments();
     }
 
     private void Documentation_Click(object? sender, RoutedEventArgs e) => ShowDocument(HelpTab, HelpViewContainer, HelpPages.HelpMarkdown);
