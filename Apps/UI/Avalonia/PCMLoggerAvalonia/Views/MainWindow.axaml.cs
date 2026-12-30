@@ -31,6 +31,10 @@ public partial class MainWindow : Window
         this.Closing += this.OnWindowClosing;
         this.Opened += this.OnWindowOpened;
         Menu.AboutCommand = new RelayCommand(ShowAbout);
+        // Choosing anything else (a button, or a menu command) closes the Help and Credits tabs, so the result of
+        // what was chosen is not hidden behind them.
+        AddHandler(Button.ClickEvent, AnyButtonClicked, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(MenuItem.ClickEvent, AnyMenuItemClicked, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         Menu.CreditsCommand = new RelayCommand(() => ShowPage("Credits"));
         CreditsCatalog.Add(new CreditsPart("PCM Hammer", ReadCredits));
 
@@ -123,6 +127,51 @@ public partial class MainWindow : Window
                 }
             },
             DispatcherPriority.Loaded);
+    }
+
+    private void CloseDocuments()
+    {
+        if (DataContext is not MainWindowViewModel vm || (!vm.ShowHelpTab && !vm.ShowCreditsTab))
+        {
+            return;
+        }
+
+        vm.ShowHelpTab = false;
+        vm.ShowCreditsTab = false;
+        TabControl? tabs = this.GetVisualDescendants().OfType<TabControl>().FirstOrDefault();
+        if (tabs?.SelectedItem is TabItem { Header: "Help" or "Credits" })
+        {
+            tabs.SelectedItem = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Header as string == "Parameters");
+        }
+    }
+
+    // The tabs' own close buttons (they carry a Tag) and the links inside the pages (buttons too) leave the pages open.
+    private void AnyButtonClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (e.Source is Button { Tag: string }
+            || (e.Source as Avalonia.Visual)?.GetVisualAncestors().OfType<TabItem>().Any(t => t.Header is "Help" or "Credits") == true)
+        {
+            return;
+        }
+
+        CloseDocuments();
+    }
+
+    // Only commands close the pages: not a menu that merely opens a submenu, and not the items that open a page.
+    private void AnyMenuItemClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (e.Source is not MenuItem { HasSubMenu: false } item)
+        {
+            return;
+        }
+
+        string header = (item.Header as string ?? string.Empty).Replace("_", string.Empty);
+        if (header is "Documentation" or "Credits" or "About")
+        {
+            return;
+        }
+
+        CloseDocuments();
     }
 
     // Logger > Load Log for Playback: shows the Monitors page, where a saved log plays back, then asks for the log.
