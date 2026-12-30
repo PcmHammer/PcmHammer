@@ -41,7 +41,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Menu.CreditsCommand = new RelayCommand(() => ShowDocument(CreditsTab, CreditsViewContainer, "credits.html"));
+        Menu.CreditsCommand = new RelayCommand(() => ShowDocument(CreditsTab, CreditsViewContainer, HelpPages.CreditsMarkdown));
         Menu.AboutCommand = new RelayCommand(ShowAbout);
         // As WinForms: the title carries the build date (or release version), e.g. "PCM Hammer Build: 2026-12-12 07:45:35".
         Title = AppInfo.GetNameAndVersion("PCM Hammer", Generated.BuildTime).Replace('\n', ' ');
@@ -316,21 +316,14 @@ public partial class MainWindow : Window
     }
 
     // Help and Credits show in the Results / Debug Log area, as tabs that appear when chosen from the menu bar
-    // and go away with their close button. The page is loaded the first time it is shown.
-    private void ShowDocument(TabItem tab, Border container, string resourceName)
+    // and go away with their close button. Each page is drawn the first time it is shown.
+    private void ShowDocument(TabItem tab, Border container, Func<string> markdown)
     {
         if (container.Child == null)
         {
-            if (Design.IsDesignMode)
-            {
-                container.Child = new TextBlock { Text = tab.Name + " content would be displayed here." };
-            }
-            else
-            {
-                var browser = new NativeWebView();
-                LoadEmbeddedHtml(resourceName, browser);
-                container.Child = browser;
-            }
+            MarkdownView view = new();
+            view.Render(markdown());
+            container.Child = view;
         }
 
         tab.IsVisible = true;
@@ -349,69 +342,7 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    // What the Results pane shows as its background: the window's background with the tab area's translucent
-    // layer on top. Read from the theme so that it follows Theme and Style, and so that the Help and Credits
-    // pages can be given exactly that colour (the web view cannot be transparent).
-    private Color ResultsBackground()
-    {
-        Color under = Colors.Black;
-        if (Avalonia.Application.Current!.TryGetResource("ShellGradientBrush", ActualThemeVariant, out object? window))
-        {
-            under = window switch
-            {
-                ISolidColorBrush solid => solid.Color,
-                IGradientBrush gradient when gradient.GradientStops.Count > 0 => gradient.GradientStops[0].Color,
-                _ => under,
-            };
-        }
-
-        if (Avalonia.Application.Current.TryGetResource("LayerFillColorAltBrush", ActualThemeVariant, out object? layer) && layer is ISolidColorBrush over)
-        {
-            double a = over.Color.A / 255.0;
-            return Color.FromRgb(
-                (byte)Math.Round(under.R + (over.Color.R - under.R) * a),
-                (byte)Math.Round(under.G + (over.Color.G - under.G) * a),
-                (byte)Math.Round(under.B + (over.Color.B - under.B) * a));
-        }
-
-        return under;
-    }
-
-    private void LoadEmbeddedHtml(string resourceName, NativeWebView browser)
-    {
-        try
-        {
-            Uri resourceUri = new($"avares://PCMHammerAvalonia/{resourceName}", UriKind.Absolute);
-
-            if (AssetLoader.Exists(resourceUri))
-            {
-                using Stream stream = AssetLoader.Open(resourceUri);
-                using StreamReader reader = new(stream);
-                string htmlContent = reader.ReadToEnd();
-                // The pages set no colours and the web view is transparent, so give them the Results tab's
-                // background and the window's text colour, and link colours that read on either.
-                Color back = ResultsBackground();
-                bool dark = (back.R * 299 + back.G * 587 + back.B * 114) / 1000 < 128;
-                htmlContent = htmlContent.Replace("</head>", "<style>"
-                    + $"html {{ background: #{back.R:X2}{back.G:X2}{back.B:X2}; color: {(dark ? "#fff" : "#000")}; }}"
-                    + (dark ? " a { color: #6CB0FF; } .status { color: #aaa; }" : " a { color: #0B66C3; }")
-                    + "</style></head>");
-
-                // Not a data: URI, which leaves the in-page contents links dead.
-                browser.NavigateToString(htmlContent);
-            }
-            else
-            {
-                System.Diagnostics.Debug.WriteLine($"Resource not found: {resourceUri}");
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Error loading document: {ex.Message}");
-        }
-    }
-
-    private void Documentation_Click(object? sender, RoutedEventArgs e) => ShowDocument(HelpTab, HelpViewContainer, "help.html");
+    private void Documentation_Click(object? sender, RoutedEventArgs e) => ShowDocument(HelpTab, HelpViewContainer, HelpPages.HelpMarkdown);
 
     private void ShowAbout()
     {
