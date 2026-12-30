@@ -49,6 +49,11 @@
             <Button Content="Sa_ve Log" Command="{Binding SaveLogCommand}"
                     IsEnabled="{Binding HasUnsavedRecording}" MinWidth="90"
                     ToolTip.Tip="Keep the last recording: choose where to save it" ToolTip.ShowOnDisabled="True"/>
+            <!-- Profile commands next to the session buttons, with the profile's name (as the PcmTuner logger has them) -->
+            <Button Content="_Open…" Command="{Binding OpenProfileCommand}" Margin="12,0,0,0"/>
+            <Button Content="_Save…" Command="{Binding SaveProfileCommand}"/>
+            <TextBlock Text="{Binding ProfileTitle}" VerticalAlignment="Center" Margin="4,0,0,0"
+                       AutomationProperties.Name="Current profile"/>
         </WrapPanel>
 
         <!-- Content: the tab bar on the left, the always-visible live-value pane on the right -->
@@ -176,13 +181,11 @@
             <!-- Parameters: every supported PID; tick Enable to log it (the WinForms Parameters tab) -->
             <TabItem Header="Parameters">
                 <Grid RowDefinitions="Auto,Auto,*">
-                    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*" Margin="0,0,0,6">
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*" Margin="0,0,0,6">
                         <Button Grid.Column="0" Content="_New Profile" Command="{Binding NewProfileCommand}" Margin="0,0,6,0"/>
-                        <Button Grid.Column="1" Content="_Open Profile" Command="{Binding OpenProfileCommand}" Margin="0,0,6,0"/>
-                        <Button Grid.Column="2" Content="_Save Profile" Command="{Binding SaveProfileCommand}" Margin="0,0,6,0"/>
-                        <Button Grid.Column="3" Content="Save _As…" Command="{Binding SaveProfileAsCommand}" Margin="0,0,6,0"/>
+                        <Button Grid.Column="1" Content="Save _As…" Command="{Binding SaveProfileAsCommand}" Margin="0,0,6,0"/>
                         <!-- Recently opened or saved profiles, newest first. -->
-                        <DropDownButton Grid.Column="4" x:Name="RecentProfilesButton" Content="R_ecent" Margin="0,0,10,0">
+                        <DropDownButton Grid.Column="2" x:Name="RecentProfilesButton" Content="R_ecent" Margin="0,0,10,0">
                             <DropDownButton.Flyout>
                                 <Flyout Placement="BottomEdgeAlignedLeft">
                                     <ListBox x:Name="RecentProfilesList" ItemsSource="{Binding RecentProfiles}"
@@ -197,7 +200,7 @@
                                 </Flyout>
                             </DropDownButton.Flyout>
                         </DropDownButton>
-                        <TextBox Grid.Column="5" PlaceholderText="Search…" Text="{Binding ParameterFilter}"/>
+                        <TextBox Grid.Column="3" PlaceholderText="Search…" Text="{Binding ParameterFilter}"/>
                     </Grid>
                     <!-- Click a header to sort; click again to reverse -->
                     <Grid Grid.Row="1" ColumnDefinitions="60,60,*,150" Margin="2,2,2,4">
