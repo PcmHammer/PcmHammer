@@ -78,6 +78,46 @@ public partial class MobileMainView : UserControl
         }
     }
 
+    // Debug, Help and Credits are chosen from the menu, not the bottom row. The one chosen shows as a tab until another
+    // is picked, so the row keeps the views used while logging.
+    private void ShowPage_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Avalonia.Controls.Button { Tag: string name } || this.FindControl<TabItem>(name) is not { } tab)
+        {
+            return;
+        }
+
+        if (name == "CreditsTab" && tab.Content == null)
+        {
+            var view = new PcmSuite.Base.UI.Views.MarkdownView();
+            view.Render(CreditsPage.Markdown());
+            tab.Content = view;
+        }
+
+        tab.IsVisible = true;
+        this.FindControl<TabControl>("PhoneTabs")!.SelectedItem = tab;
+        this.FindControl<Avalonia.Controls.Primitives.ToggleButton>("MenuToggle")!.IsChecked = false;
+    }
+
+    // Leaving one of those pages takes its tab out of the row again.
+    private void PhoneTabs_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        // The monitor picker's own selection changes bubble up here too.
+        if (sender is not TabControl tabs || !ReferenceEquals(e.Source, tabs))
+        {
+            return;
+        }
+
+        // By the tab's own name, not FindControl: this also runs while the screen is still being built.
+        foreach (TabItem tab in tabs.Items.OfType<TabItem>())
+        {
+            if (tab.Name is "DebugTab" or "HelpTab" or "CreditsTab" && !ReferenceEquals(tabs.SelectedItem, tab))
+            {
+                tab.IsVisible = false;
+            }
+        }
+    }
+
     private void MonitorPicker_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_monitorVm == null) return;

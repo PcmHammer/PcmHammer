@@ -36,7 +36,6 @@ public partial class MainWindow : Window
         AddHandler(Button.ClickEvent, AnyButtonClicked, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(MenuItem.ClickEvent, AnyMenuItemClicked, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         Menu.CreditsCommand = new RelayCommand(() => ShowPage("Credits"));
-        CreditsCatalog.Add(new CreditsPart("PCM Hammer", ReadCredits));
 
         // The frame's Connect button and Settings page replace the Logger's own: hide those.
         if (DataContext is MainWindowViewModel vm)
@@ -61,13 +60,6 @@ public partial class MainWindow : Window
         vm.ShowHelpTab = false;
         // The first tab is the hidden Configuration page, so start on Parameters once the window is on screen.
         Dispatcher.UIThread.Post(() => ShowPage("Parameters"), DispatcherPriority.Loaded);
-    }
-
-    private static string ReadCredits()
-    {
-        using System.IO.Stream stream = Avalonia.Platform.AssetLoader.Open(new Uri("avares://PCMLoggerAvalonia/credits.html"));
-        using System.IO.StreamReader reader = new(stream);
-        return reader.ReadToEnd();
     }
 
     private void Settings_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ShowPage("Settings");
@@ -119,7 +111,7 @@ public partial class MainWindow : Window
                     if (page == "Credits" && item.Content == null)
                     {
                         var view = new MarkdownView();
-                        view.Render(CreditsCatalog.BuildMarkdown());
+                        view.Render(PCMLoggerAvalonia.Controls.CreditsPage.Markdown());
                         item.Content = view;
                     }
 
