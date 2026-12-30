@@ -339,7 +339,7 @@ public partial class MainWindow : Window
 
     private void CloseDocument_Click(object? sender, RoutedEventArgs e)
     {
-        TabItem? tab = (sender as Button)?.Tag as string == nameof(HelpTab) ? HelpTab : CreditsTab;
+        TabItem? tab = (sender as Avalonia.Controls.Button)?.Tag as string == nameof(HelpTab) ? HelpTab : CreditsTab;
         tab.IsVisible = false;
         if (ReferenceEquals(MainTabControl.SelectedItem, tab))
         {
@@ -355,7 +355,7 @@ public partial class MainWindow : Window
     private Color ResultsBackground()
     {
         Color under = Colors.Black;
-        if (Application.Current!.TryGetResource("ShellGradientBrush", ActualThemeVariant, out object? window))
+        if (Avalonia.Application.Current!.TryGetResource("ShellGradientBrush", ActualThemeVariant, out object? window))
         {
             under = window switch
             {
@@ -365,7 +365,7 @@ public partial class MainWindow : Window
             };
         }
 
-        if (Application.Current.TryGetResource("LayerFillColorAltBrush", ActualThemeVariant, out object? layer) && layer is ISolidColorBrush over)
+        if (Avalonia.Application.Current.TryGetResource("LayerFillColorAltBrush", ActualThemeVariant, out object? layer) && layer is ISolidColorBrush over)
         {
             double a = over.Color.A / 255.0;
             return Color.FromRgb(
