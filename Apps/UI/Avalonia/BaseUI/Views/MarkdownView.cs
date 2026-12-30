@@ -140,8 +140,12 @@ public sealed class MarkdownView : UserControl
     private static string Slug(string text) =>
         Regex.Replace(text.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
 
+    // A page is drawn before it is placed in a window, and until then the control has no theme of its own: use the app's.
+    private ThemeVariant CurrentVariant =>
+        TopLevel.GetTopLevel(this) != null ? this.ActualThemeVariant : Avalonia.Application.Current?.ActualThemeVariant ?? ThemeVariant.Default;
+
     private IBrush LineBrush() =>
-        this.TryFindResource("SystemControlBackgroundBaseMediumLowBrush", this.ActualThemeVariant, out object? brush) && brush is IBrush b
+        this.TryFindResource("SystemControlBackgroundBaseMediumLowBrush", CurrentVariant, out object? brush) && brush is IBrush b
             ? b
             : FallbackLine;
 
@@ -276,7 +280,7 @@ public sealed class MarkdownView : UserControl
 
     private InlineUIContainer Link(string label, string target, double size)
     {
-        bool dark = PcmSuite.Base.UI.Services.ThemeSettings.IsDark(this.ActualThemeVariant);
+        bool dark = PcmSuite.Base.UI.Services.ThemeSettings.IsDark(CurrentVariant);
         Button button = new()
         {
             Padding = new Thickness(0),
