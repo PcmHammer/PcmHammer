@@ -22,7 +22,17 @@ public partial class ShellHeader : UserControl
     public static readonly StyledProperty<object?> RightContentProperty =
         AvaloniaProperty.Register<ShellHeader, object?>(nameof(RightContent));
 
+    /// <summary>The program's logo, drawn at the left of the strip. Unset, the strip shows the PCM Hammer logo.</summary>
+    public static readonly StyledProperty<Avalonia.Media.IImage?> LogoProperty =
+        AvaloniaProperty.Register<ShellHeader, Avalonia.Media.IImage?>(nameof(Logo));
+
     public ShellHeader() => InitializeComponent();
+
+    public Avalonia.Media.IImage? Logo
+    {
+        get => GetValue(LogoProperty);
+        set => SetValue(LogoProperty, value);
+    }
 
     public object? CenterContent
     {
@@ -47,6 +57,7 @@ public partial class ShellHeader : UserControl
     {
         base.OnPropertyChanged(change);
         if (change.Property == CenterContentProperty) this.FindControl<ContentControl>("CenterHost")!.Content = change.NewValue;
+        else if (change.Property == LogoProperty && change.NewValue is Avalonia.Media.IImage logo) this.FindControl<Image>("LogoImage")!.Source = logo;
         else if (change.Property == RightContentProperty) this.FindControl<ContentControl>("RightHost")!.Content = change.NewValue;
     }
 
