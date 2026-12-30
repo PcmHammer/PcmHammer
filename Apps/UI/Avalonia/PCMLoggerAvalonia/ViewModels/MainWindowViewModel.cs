@@ -339,6 +339,12 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private bool _showSettingsTab = true;
     [ObservableProperty] private bool _isSettingsPage;
 
+    // Also in the frame: Help and Credits are not permanent tabs. The menu bar shows them as tabs that close
+    // again (the phone, which has no frame, keeps its own Help tab).
+    [ObservableProperty] private bool _inFrame;
+    [ObservableProperty] private bool _showHelpTab = true;
+    [ObservableProperty] private bool _showCreditsTab;
+
     partial void OnSelectedThemeChanged(string value)
     {
         if (SharedTheme)

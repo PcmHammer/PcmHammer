@@ -55,7 +55,7 @@
         <Grid Grid.Row="1" Margin="0,8,0,0" ColumnDefinitions="*,Auto">
 
         <!-- The WinForms-style tab bar: Configuration first, then the views (shown per the View toggles) -->
-        <TabControl Grid.Column="0" Classes.settingsOnly="{Binding IsSettingsPage}">
+        <TabControl x:Name="MainTabs" Grid.Column="0" Classes.settingsOnly="{Binding IsSettingsPage}">
             <TabControl.Styles>
                 <!-- Settings shown on its own (from the frame's menu): no tab row above it -->
                 <Style Selector="TabControl.settingsOnly /template/ ItemsPresenter#PART_ItemsPresenter">
@@ -546,9 +546,36 @@
                 </Grid>
             </TabItem>
 
-            <!-- Help: the manual (Assets/help.md), drawn by HelpView; read the first time the tab is opened. -->
-            <TabItem Header="Help">
+            <!-- Help: the manual (Assets/help.md), drawn by HelpView; read the first time the tab is opened.
+                 In the shared frame it shows only when chosen from the menu bar, and closes with its X. -->
+            <TabItem Header="Help" IsVisible="{Binding ShowHelpTab}">
+                <TabItem.HeaderTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                            <Button Content="&#x2715;" Padding="4,0" MinHeight="0" MinWidth="0" Background="Transparent"
+                                    BorderThickness="0" FontSize="11" ToolTip.Tip="Close" Tag="{Binding}"
+                                    IsVisible="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).InFrame}"
+                                    Click="CloseDocument_Click"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </TabItem.HeaderTemplate>
                 <ctrl:HelpView/>
+            </TabItem>
+
+            <!-- Credits: filled in by the window the first time it is chosen from the frame's menu bar. -->
+            <TabItem Header="Credits" IsVisible="{Binding ShowCreditsTab}">
+                <TabItem.HeaderTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                            <Button Content="&#x2715;" Padding="4,0" MinHeight="0" MinWidth="0" Background="Transparent"
+                                    BorderThickness="0" FontSize="11" ToolTip.Tip="Close" Tag="{Binding}"
+                                    IsVisible="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).InFrame}"
+                                    Click="CloseDocument_Click"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </TabItem.HeaderTemplate>
             </TabItem>
         </TabControl>
 

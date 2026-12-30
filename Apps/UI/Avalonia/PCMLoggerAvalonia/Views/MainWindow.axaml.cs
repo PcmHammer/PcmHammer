@@ -31,7 +31,7 @@ public partial class MainWindow : Window
         this.Closing += this.OnWindowClosing;
         this.Opened += this.OnWindowOpened;
         Menu.AboutCommand = new RelayCommand(ShowAbout);
-        Menu.CreditsCommand = new RelayCommand(() => new CreditsWindow().Show(this));
+        Menu.CreditsCommand = new RelayCommand(() => ShowPage("Credits"));
         CreditsCatalog.Add(new CreditsPart("PCM Hammer", ReadCredits));
 
         // The frame's Connect button and Settings page replace the Logger's own: hide those.
@@ -53,6 +53,8 @@ public partial class MainWindow : Window
     {
         vm.ShowConnectButton = false;
         vm.ShowSettingsTab = false;
+        vm.InFrame = true;
+        vm.ShowHelpTab = false;
         // The first tab is the hidden Configuration page, so start on Parameters once the window is on screen.
         Dispatcher.UIThread.Post(() => ShowPage("Parameters"), DispatcherPriority.Loaded);
     }
@@ -92,6 +94,14 @@ public partial class MainWindow : Window
         {
             vm.ShowMonitors = true;
         }
+        else if (page == "Help")
+        {
+            vm.ShowHelpTab = true;
+        }
+        else if (page == "Credits")
+        {
+            vm.ShowCreditsTab = true;
+        }
 
         string header = page == "Settings" ? "Configuration" : page;
         Dispatcher.UIThread.Post(
@@ -101,6 +111,14 @@ public partial class MainWindow : Window
                 TabItem? item = tabs?.Items.OfType<TabItem>().FirstOrDefault(t => t.Header as string == header);
                 if (tabs != null && item != null)
                 {
+                    // The Credits page is drawn the first time it is asked for.
+                    if (page == "Credits" && item.Content == null)
+                    {
+                        var view = new MarkdownView();
+                        view.Render(CreditsCatalog.BuildMarkdown());
+                        item.Content = view;
+                    }
+
                     tabs.SelectedItem = item;
                 }
             },

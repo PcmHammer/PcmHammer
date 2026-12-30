@@ -43,6 +43,22 @@ public partial class MainView : UserControl
 
     private MainWindowViewModel? _responsiveVm;
 
+    // The X on the Help and Credits tabs (shown only in the shared frame): hide the tab and go back to Parameters.
+    private void CloseDocument_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm && sender is Avalonia.Controls.Button { Tag: string header })
+        {
+            if (header == "Help") vm.ShowHelpTab = false;
+            if (header == "Credits") vm.ShowCreditsTab = false;
+            if (this.FindControl<TabControl>("MainTabs") is { } tabs)
+            {
+                tabs.SelectedItem = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Header as string == "Parameters");
+            }
+        }
+
+        e.Handled = true;
+    }
+
     public MainView()
     {
         InitializeComponent();
