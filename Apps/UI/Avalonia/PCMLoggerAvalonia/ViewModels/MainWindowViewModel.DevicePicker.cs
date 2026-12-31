@@ -12,8 +12,10 @@ public partial class MainWindowViewModel
     /// <summary>Choose the PCM's interface.</summary>
     public async Task SelectDeviceAsync(TopLevel? topLevel)
     {
-        // As in WinForms, release the interface first so that Auto Detect and Test can open it.
-        if (this.IsConnected)
+        // As in WinForms, release the interface first so that Auto Detect and Test can open it, and connect
+        // again afterwards (to the new choice, or to the old one if the dialog is cancelled).
+        bool wasConnected = this.IsConnected;
+        if (wasConnected)
         {
             await this.Disconnect();
         }
@@ -37,6 +39,11 @@ public partial class MainWindowViewModel
 
         if (choice == null)
         {
+            if (wasConnected)
+            {
+                await this.Connect();
+            }
+
             return;
         }
 
@@ -50,6 +57,11 @@ public partial class MainWindowViewModel
         this.Enable4x = choice.Enable4x;
         this.UpdateDeviceSummary();
         this.SaveDeviceSelection();
+
+        if (wasConnected && !this.NoInterface)
+        {
+            await this.Connect();
+        }
     }
 
     /// <summary>Choose the interface for the auxiliary bus with the same picker.</summary>
