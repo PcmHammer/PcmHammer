@@ -148,8 +148,9 @@ public partial class MainWindow : Window
     // The tabs' own close buttons (they carry a Tag) and the links inside the pages (buttons too) leave the pages open.
     private void AnyButtonClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
+        // (A page's content is hosted by the tab control, not inside its tab item, so look for the page itself.)
         if (e.Source is Button { Tag: string }
-            || (e.Source as Avalonia.Visual)?.GetVisualAncestors().OfType<TabItem>().Any(t => t.Header is "Help" or "Credits") == true)
+            || (e.Source as Avalonia.Visual)?.GetVisualAncestors().Any(v => v is Controls.HelpView || v is MarkdownView || v is Controls.MarkdownView) == true)
         {
             return;
         }
