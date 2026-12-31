@@ -1,0 +1,52 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:PCMHammerAvalonia.ViewModels"
+             x:Class="PCMHammerAvalonia.Views.DialogBoxes.SecurityKeyView"
+             x:DataType="vm:SecurityKeyViewModel">
+
+    <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+
+        <TextBlock Text="{Binding PromptText}" TextWrapping="Wrap"/>
+
+        <!-- Selectable, so the seed can be copied to whatever works out the key. -->
+        <SelectableTextBlock Grid.Row="1"
+                   Text="{Binding SeedText}"
+                   Margin="0,6,0,12"
+                   FontSize="16"
+                   FontWeight="Bold"
+                   FontFamily="Consolas, Monospace"/>
+
+        <TextBlock Grid.Row="2" Text="{Binding EnterText}"/>
+
+        <TextBox x:Name="SecurityKeyTextBox"
+                 Grid.Row="3"
+                 Margin="0,6,0,0"
+                 FontFamily="Consolas, Monospace"
+                 MaxLength="{Binding MaxKeyLength}"
+                 Text="{Binding KeyText}"/>
+
+        <!-- Shown when OK is pressed with a key of the wrong length. -->
+        <TextBlock Grid.Row="4"
+                   Text="{Binding ErrorText}"
+                   IsVisible="{Binding ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   Foreground="OrangeRed"
+                   TextWrapping="Wrap"
+                   Margin="0,8,0,0"/>
+
+        <Grid Grid.Row="5" ColumnDefinitions="*,*" Margin="0,12,0,0">
+            <Button Content="Cancel"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center"
+                    Margin="5,0"
+                    HotKey="Escape"
+                    Command="{Binding CancelCommand}"/>
+            <Button Content="OK"
+                    Grid.Column="1"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center"
+                    Margin="5,0"
+                    HotKey="Enter"
+                    Command="{Binding AcceptCommand}"/>
+        </Grid>
+    </Grid>
+</UserControl>
