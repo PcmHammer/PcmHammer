@@ -150,7 +150,7 @@ public partial class MainWindow : Window
     {
         // (A page's content is hosted by the tab control, not inside its tab item, so look for the page itself.)
         if (e.Source is Button { Tag: string }
-            || (e.Source as Avalonia.Visual)?.GetVisualAncestors().Any(v => v is Controls.HelpView || v is MarkdownView || v is Controls.MarkdownView) == true)
+            || (e.Source as Avalonia.Visual)?.GetVisualAncestors().Any(v => v is Controls.HelpView || v is MarkdownView) == true)
         {
             return;
         }

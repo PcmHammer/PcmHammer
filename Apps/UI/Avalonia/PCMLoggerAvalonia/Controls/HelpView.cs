@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
 using Avalonia.VisualTree;
+using PcmSuite.Base.UI.Views;
 using Stream = System.IO.Stream;
 using StreamReader = System.IO.StreamReader;
 using TextWrapping = Avalonia.Media.TextWrapping;
