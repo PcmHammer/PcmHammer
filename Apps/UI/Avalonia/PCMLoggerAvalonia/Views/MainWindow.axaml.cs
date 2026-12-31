@@ -207,8 +207,9 @@ public partial class MainWindow : Window
 
     private void ShowAbout()
     {
-        string version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
-        new InfoWindow("About " + AppIdentity.Name, AppIdentity.Name + "\n" + AppIdentity.Subtitle + "\nVersion " + version).ShowDialog(this);
+        // As in WinForms and PcmHammer: "Build: <date>" for a development build, "Version: x.y.z" for a release.
+        string version = PcmHacking.AppInfo.GetVersionOrBuildLine(Generated.BuildTime);
+        new InfoWindow("About " + AppIdentity.Name, AppIdentity.Name + "\n" + AppIdentity.Subtitle + "\n" + version).ShowDialog(this);
     }
 
     // A recording is kept in a temporary folder until it is saved, so if the logger crashed (or was killed) while
