@@ -31,16 +31,39 @@ public sealed class MarkdownView : UserControl
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
     private readonly StackPanel _panel = new() { Spacing = 8, Margin = new Thickness(16, 8, 16, 32) };
     private readonly Dictionary<string, Control> _anchors = new();
+    private string? _source;
+    private bool _renderedDark;
 
     public MarkdownView()
     {
         _scroll.Content = _panel;
         this.Content = _scroll;
+        this.ActualThemeVariantChanged += (_, _) => this.RenderAgainIfThemeChanged();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        this.RenderAgainIfThemeChanged();
+    }
+
+    // The links and rules are drawn in colours chosen for the theme at the time. A page that is drawn before it is on
+    // screen (the Android Flasher does this) can guess wrong, so draw it again, in place, once the real theme is known.
+    private void RenderAgainIfThemeChanged()
+    {
+        if (_source != null && PcmSuite.Base.UI.Services.ThemeSettings.IsDark(CurrentVariant) != _renderedDark)
+        {
+            Vector offset = _scroll.Offset;
+            this.Render(_source);
+            _scroll.Offset = offset;
+        }
     }
 
     /// <summary>Replace what is shown with the given Markdown.</summary>
     public void Render(string markdown)
     {
+        _source = markdown;
+        _renderedDark = PcmSuite.Base.UI.Services.ThemeSettings.IsDark(CurrentVariant);
         _panel.Children.Clear();
         _anchors.Clear();
 
