@@ -106,4 +106,10 @@
 	  </Compile>
 	</ItemGroup>
 
+	<!-- Android connection layer (serial and Bluetooth ports, port discovery, DeviceFactory): one copy
+	     for PcmHammer and PcmLogger, in Apps/UI/Avalonia/Shared/Android and linked into each app. -->
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<Compile Include="..\Shared\Android\*.cs" Link="Platforms\Android\%(Filename)%(Extension)" />
+	</ItemGroup>
+
 </Project>
