@@ -112,4 +112,10 @@
 		<Compile Include="..\Shared\Android\*.cs" Link="Platforms\Android\%(Filename)%(Extension)" />
 	</ItemGroup>
 
+	<!-- The Select Device screen, one copy for PcmHammer and PcmLogger (Apps/UI/Avalonia/Shared/DevicePicker). -->
+	<ItemGroup>
+		<Compile Include="..\Shared\DevicePicker\*.cs" Link="DevicePicker\%(Filename)%(Extension)" />
+		<AvaloniaXaml Include="..\Shared\DevicePicker\*.axaml" Link="DevicePicker\%(Filename)%(Extension)" />
+	</ItemGroup>
+
 </Project>

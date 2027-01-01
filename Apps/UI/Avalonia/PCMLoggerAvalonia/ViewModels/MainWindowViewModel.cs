@@ -962,89 +962,6 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>J2534 pass-through drivers only exist on Windows.</summary>
     public static bool IsJ2534Supported => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
-#if !ANDROID
-    /// <summary>The serial ports currently present, for the Select Device dialog. Desktop only - the
-    /// dialog and its Windows-only PortDiscovery/SerialPortInfo are not built for Android, which uses
-    /// its own serial enumeration (see PickSerialPort) and the Android DeviceFactory.</summary>
-    public IReadOnlyList<SerialPortInfo> GetSerialPorts() => DesktopBluetoothPorts.AugmentPortList(PortDiscovery.GetPorts(_logger), _logger).ToList();
-
-    /// <summary>The installed J2534 devices (Windows only; empty elsewhere).</summary>
-    public IReadOnlyList<string> GetJ2534Devices()
-    {
-        if (!IsJ2534Supported)
-        {
-            return Array.Empty<string>();
-        }
-
-        try
-        {
-            return J2534DeviceFinder.FindInstalledJ2534DLLs(_logger).Select(d => d.Name).ToList();
-        }
-        catch
-        {
-            return Array.Empty<string>();
-        }
-    }
-#endif
-
-#if ANDROID
-    /// <summary>A device the Android picker can offer: a friendly label and the value to connect with
-    /// (a Bluetooth MAC for a paired adapter, or a serial port name).</summary>
-    public readonly record struct AndroidDeviceChoice(string Display, string Value);
-
-    /// <summary>Shows Android's own prompt if the Bluetooth permission is missing, so the picker can list
-    /// the paired adapters. True when it is granted, which tells "not allowed" apart from "nothing is
-    /// paired" when GetAndroidDevices comes back empty.</summary>
-    public Task<bool> EnsureBluetoothPermissionAsync() => BluetoothSerialPort.EnsurePermissionAsync();
-
-    /// <summary>Paired Bluetooth adapters first (the usual phone path), then any USB-OTG serial ports.</summary>
-    public IReadOnlyList<AndroidDeviceChoice> GetAndroidDevices()
-    {
-        List<AndroidDeviceChoice> devices = new();
-
-        // Each source is enumerated defensively: Bluetooth can be off and USB-serial enumeration hits
-        // /sys/class/tty, which the Android app sandbox denies (UnauthorizedAccessException). Neither
-        // must be allowed to throw out of here, or the picker takes the whole app down.
-        try
-        {
-            foreach ((string name, string addr) in BluetoothSerialPort.GetPairedDevices())
-            {
-                devices.Add(new AndroidDeviceChoice($"{name}  (Bluetooth)", addr));
-            }
-        }
-        catch (Exception exception)
-        {
-            _logger.AddDebugMessage("Could not list paired Bluetooth devices: " + exception.Message);
-        }
-
-        try
-        {
-            foreach (string port in System.IO.Ports.SerialPort.GetPortNames())
-            {
-                devices.Add(new AndroidDeviceChoice($"{port}  (USB serial)", port));
-            }
-        }
-        catch (Exception exception)
-        {
-            // Expected on a stock (non-rooted) phone: /sys/class/tty is not readable by an app. USB-OTG
-            // serial adapters would need a USB-host driver anyway; Bluetooth is the supported path.
-            _logger.AddDebugMessage("USB serial ports are not available on this device: " + exception.Message);
-        }
-
-        return devices;
-    }
-
-    /// <summary>Record the Android picker's choice; Connect auto-detects the adapter on it.</summary>
-    public void SelectAndroidDevice(AndroidDeviceChoice choice)
-    {
-        this.NoInterface = false;
-        this.UseJ2534 = false;
-        this.SelectedPortName = choice.Value;
-        this.SelectedDeviceType = null;
-        this.UpdateDeviceSummary();
-        this.SaveDeviceSelection();
-    }
-#endif
 
     /// <summary>
     /// Add a new gauge at a default spot (the caller opens the editor to configure it). It starts with no
@@ -2113,6 +2030,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public MainWindowViewModel()
     {
+        // As the WinForms logger: the device list includes interfaces that are only good for logging.
+        DeviceCatalog.Use = DeviceUse.Logging;
+
         // The sorted Parameters list follows ParameterRows whenever it is filled or cleared.
         this.ParameterRows.CollectionChanged += (_, _) => this.ScheduleDisplayedRowsRebuild();
 

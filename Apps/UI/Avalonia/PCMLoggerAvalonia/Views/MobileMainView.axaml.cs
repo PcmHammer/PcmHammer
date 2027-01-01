@@ -180,48 +180,11 @@ public partial class MobileMainView : UserControl
         }
     }
 
-#if ANDROID
     private async void SelectDevice_Click(object? sender, RoutedEventArgs e)
     {
-        if (this.DataContext is not MainWindowViewModel vm) return;
-
-        // Without the permission Android lists no paired adapters, so ask for it first.
-        bool permitted = await vm.EnsureBluetoothPermissionAsync();
-        IReadOnlyList<MainWindowViewModel.AndroidDeviceChoice> devices = vm.GetAndroidDevices();
-
-        ListBox list = new()
+        if (this.DataContext is MainWindowViewModel vm)
         {
-            ItemsSource = devices.Select(d => d.Display).ToList(),
-            MaxHeight = 320,
-        };
-
-        FAContentDialog dialog = new()
-        {
-            Title = "Select OBD2 Device",
-            Content = devices.Count > 0
-                ? list
-                : new TextBlock
-                {
-                    Text = permitted
-                        ? "No paired Bluetooth adapters or serial ports were found. "
-                            + "Pair your OBD adapter in Android Settings first, then try again."
-                        : "PCM Logger cannot list your Bluetooth adapters without Android's \"Nearby devices\" "
-                            + "permission, which was not allowed. Choose Select OBD2 Device again to be asked again.",
-                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                },
-            PrimaryButtonText = "Connect",
-            CloseButtonText = "Cancel",
-            DefaultButton = FAContentDialogButton.Close,
-        };
-
-        if (await dialog.ShowAsync(TopLevel.GetTopLevel(this)) == FAContentDialogResult.Primary
-            && list.SelectedIndex >= 0
-            && list.SelectedIndex < devices.Count)
-        {
-            vm.SelectAndroidDevice(devices[list.SelectedIndex]);
+            await vm.SelectDeviceAsync(TopLevel.GetTopLevel(this));
         }
     }
-#else
-    private void SelectDevice_Click(object? sender, RoutedEventArgs e) { }
-#endif
 }

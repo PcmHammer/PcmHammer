@@ -4,6 +4,7 @@ using Avalonia.Input.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PcmHacking;
+using PcmHacking.UI;
 using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.Models;
 using PCMHammerAvalonia.Services;
@@ -653,51 +654,33 @@ public partial class MainWindowViewModel : ObservableObject
         bool hadDevice = Vehicle != null;
         bool enable4x = Vehicle?.Enable4xReadWrite ?? false;
         ReleaseVehicle();
+        bool applied = false;
 
         try
         {
 #if ANDROID
             // Android is single-view: there is no Window to own a modal dialog, so host the picker
             // content in a ContentDialog overlay on the mobile view's TopLevel instead.
-            await SelectDeviceAndroidAsync();
-            return;
+            applied = await SelectDeviceAndroidAsync();
 #else
             Window? owner = null;
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
                 owner = desktop.MainWindow;
 
-            var dialog = new DevicePickerDialogBox(_logger, _settingsService);
+            DevicePickerViewModel picker = NewDevicePicker();
+            var dialog = new DevicePickerWindow(picker);
 
             StatusText = "Selecting Device...";
 
             // Pass 'this' (the current parent window) to make it modal
             bool? result = await dialog.ShowDialog<bool?>(owner!);
 
-            if (result == true)
+            if (result == true && picker.Choice != null)
             {
-                Device? workingDevice = dialog.SelectedDevice;
-                bool enable4xReadWrite = dialog.Enable4xReadWrite;
+                applied = await ApplyDeviceChoiceAsync(picker.Choice);
+            }
 
-                if (workingDevice != null)
-                {
-                    // Pass the device directly into shared configuration helper
-                    InitializeDeviceAndVehicle(workingDevice, enable4xReadWrite);
-                }
-                else if (_settingsService.Settings.SavedDeviceType == DeviceConfiguration.Constants.DeviceCategoryNone)
-                {
-                    // "None" is a choice: stay disconnected.
-                    _logger.AddDebugMessage("No interface selected.");
-                }
-                else
-                {
-                    _logger.AddDebugMessage("Dialog returned OK, but no valid device data was stored.");
-                }
-                StatusText = string.Empty;
-            }
-            else
-            {
-                StatusText = string.Empty;
-            }
+            StatusText = string.Empty;
 #endif
         }
         catch (Exception ex)
@@ -708,7 +691,7 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             // Closing the picker without choosing must not leave the user disconnected.
-            if (hadDevice && Vehicle == null)
+            if (!applied && hadDevice && Vehicle == null)
             {
                 await ReconnectSavedDeviceAsync(enable4x);
             }
@@ -716,50 +699,73 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
 #if ANDROID
-    // Mobile device picker: the same DevicePickerViewModel + DevicePickerView content the desktop
-    // Window hosts, shown in a FluentAvalonia ContentDialog over the view's TopLevel. The view model's
-    // RequestAcceptAndClose / RequestClose events close the overlay; on accept its SelectedDevice is used.
-    private async Task SelectDeviceAndroidAsync()
+    // Android has no windows, so the picker is an in-page dialog. True when a new choice was applied.
+    private async Task<bool> SelectDeviceAndroidAsync()
     {
-        var pickerViewModel = new DevicePickerViewModel(_logger, _settingsService);
-        var content = new Views.DialogBoxes.DevicePickerView { DataContext = pickerViewModel };
-        var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
-        {
-            Title = "Select Device",
-            Content = content,
-        };
-
-        bool accepted = false;
-        pickerViewModel.RequestClose += () => dialog.Hide();
-        pickerViewModel.RequestAcceptAndClose += () =>
-        {
-            accepted = true;
-            dialog.Hide();
-        };
-
+        DevicePickerViewModel picker = NewDevicePicker();
         StatusText = "Selecting Device...";
 
-        // Discover devices (paired Bluetooth adapters) once the dialog is up.
-        _ = pickerViewModel.InitializeAsync();
-
         TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
-        if (topLevel != null)
-        {
-            await dialog.ShowAsync(topLevel);
-        }
-        else
-        {
-            await dialog.ShowAsync();
-        }
-
-        if (accepted && pickerViewModel.SelectedDevice != null)
-        {
-            InitializeDeviceAndVehicle(pickerViewModel.SelectedDevice, pickerViewModel.Enable4xReadWrite);
-        }
+        bool applied = await DevicePickerOverlay.ShowAsync(picker, topLevel)
+            && picker.Choice != null
+            && await ApplyDeviceChoiceAsync(picker.Choice);
 
         StatusText = string.Empty;
+        return applied;
     }
 #endif
+
+    // The saved choice, in the form the shared picker takes.
+    private DevicePickerChoice SavedDeviceChoice()
+    {
+        AppSettings saved = _settingsService.Settings;
+        return new DevicePickerChoice(
+            saved.SavedDeviceType,
+            saved.SavedSerialPort,
+            saved.SavedSerialDevice,
+            saved.SavedJ2534Device,
+            saved.SavedDevice4xCommunicationEnabled);
+    }
+
+    private DevicePickerViewModel NewDevicePicker() =>
+        new(_logger, SavedDeviceChoice()) { ShowAlertAsync = AlertPopup.ShowAsync };
+
+    // As WinForms does after OK: save the choice, then connect to it. False leaves the previous device in place.
+    private async Task<bool> ApplyDeviceChoiceAsync(DevicePickerChoice choice)
+    {
+        bool none = choice.Category == DeviceConfiguration.Constants.DeviceCategoryNone;
+        bool incomplete = choice.Category == DeviceConfiguration.Constants.DeviceCategorySerial
+            ? choice.SerialPort.Length == 0 || choice.SerialDeviceType.Length == 0
+            : !none && choice.J2534Device.Length == 0;
+        if (incomplete)
+        {
+            _logger.AddUserMessage("Choose a port and device type, or use Auto Detect.");
+            return false;
+        }
+
+        AppSettings saved = _settingsService.Settings;
+        saved.SavedDeviceType = choice.Category;
+        saved.SavedSerialPort = choice.SerialPort;
+        saved.SavedSerialDevice = choice.SerialDeviceType;
+        saved.SavedJ2534Device = choice.J2534Device;
+        if (!none)
+        {
+            saved.SavedDevice4xCommunicationEnabled = choice.Enable4x;
+        }
+
+        _settingsService.SaveSettings();
+
+        if (none)
+        {
+            // "None" is a choice: stay disconnected.
+            SetDeviceFailed(false);
+            _logger.AddDebugMessage("No interface selected.");
+            return true;
+        }
+
+        await ReconnectSavedDeviceAsync(choice.Enable4x);
+        return true;
+    }
 
     [RelayCommand(CanExecute = nameof(CanReInitialize))]
     public async Task ReInitializeDevice()
@@ -1448,29 +1454,12 @@ public partial class MainWindowViewModel : ObservableObject
             // This reconnect has no dialog open and the user did not ask for it, so a device that does not
             // answer is reported quietly (the log and the "Select another device." text), as WinForms does,
             // and not with the pop-ups the picker shows for a failed OK.
-            var backgroundViewModel = new DevicePickerViewModel(_logger, _settingsService)
-            {
-                DeviceCategory = _settingsService.Settings.SavedDeviceType,
-                ShowWarningAlertAsync = null,
-                ShowErrorAlertAsync = null,
-            };
+            var backgroundViewModel = new DevicePickerViewModel(_logger, SavedDeviceChoice());
 
             // Load the port and device lists, or there is nothing to match the saved names against.
             await backgroundViewModel.InitializeAsync();
 
-            if (backgroundViewModel.DeviceCategory.Equals("Serial", StringComparison.Ordinal))
-            {
-                backgroundViewModel.SerialPort = backgroundViewModel.SerialPorts.FirstOrDefault(p => p.PortName == _settingsService.Settings.SavedSerialPort);
-                backgroundViewModel.SerialPortDeviceType = _settingsService.Settings.SavedSerialDevice;
-            }
-            else
-            {
-                backgroundViewModel.J2534DeviceType = _settingsService.Settings.SavedJ2534Device;
-            }
-
-            backgroundViewModel.Enable4xReadWrite = _settingsService.Settings.SavedDevice4xCommunicationEnabled;
-
-            await backgroundViewModel.TestSelectedDeviceAsync();
+            await backgroundViewModel.TestSelectedDeviceAsync(keepDevice: true);
 
             if (backgroundViewModel.SelectedDevice != null)
             {
@@ -1815,7 +1804,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         if (device == null)
         {
-            _logger.AddUserMessage("The previous device could not be reconnected. Use Select Device.");
+            _logger.AddUserMessage("The selected device could not be opened. Use Select Device.");
             return;
         }
 
