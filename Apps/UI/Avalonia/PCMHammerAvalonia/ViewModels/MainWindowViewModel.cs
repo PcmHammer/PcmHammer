@@ -1,6 +1,7 @@
 ﻿using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PcmHacking;
@@ -598,6 +599,77 @@ public partial class MainWindowViewModel : ObservableObject
         bool accepted = await dialog.ShowDialog<bool?>(owner!) == true;
 #endif
         return accepted ? viewModel.Key : null;
+    }
+
+    /// <summary>
+    /// Shows the seed the PCM returned and asks for the externally-computed key (E92 and similar), as in WinForms.
+    /// The library calls this from the worker thread that is running the operation, so it waits there while the
+    /// dialog is up on the UI thread. Returns the key, or null if the user cancelled. Cancelling the operation closes
+    /// the prompt, so the Cancel button is not stuck behind it.
+    /// </summary>
+    private byte[]? PromptForSecurityKey(PcmType pcmType, byte[] seed, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            // Waiting for the dialog here would stop the dialog from ever being answered.
+            _logger.AddDebugMessage("The security key prompt was requested on the UI thread, so it was skipped.");
+            return null;
+        }
+
+        byte[]? key = Dispatcher.UIThread
+            .InvokeAsync(() => PromptForSecurityKeyAsync(pcmType, seed, cancellationToken))
+            .GetAwaiter()
+            .GetResult();
+        return cancellationToken.IsCancellationRequested ? null : key;
+    }
+
+    private static async Task<byte[]?> PromptForSecurityKeyAsync(PcmType pcmType, byte[] seed, CancellationToken cancellationToken)
+    {
+        var viewModel = new SecurityKeyViewModel(pcmType, seed);
+#if ANDROID
+        var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+        {
+            Title = viewModel.Title,
+            Content = new Views.DialogBoxes.SecurityKeyView { DataContext = viewModel },
+        };
+
+        bool accepted = false;
+        viewModel.RequestClose += success =>
+        {
+            accepted = success;
+            dialog.Hide();
+        };
+
+        using (cancellationToken.Register(() => Dispatcher.UIThread.Post(dialog.Hide)))
+        {
+            TopLevel? topLevel = Views.MainView.Current is { } view ? TopLevel.GetTopLevel(view) : null;
+            if (topLevel != null)
+            {
+                await dialog.ShowAsync(topLevel);
+            }
+            else
+            {
+                await dialog.ShowAsync();
+            }
+        }
+#else
+        Window? owner = null;
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            owner = desktop.MainWindow;
+
+        var dialog = new SecurityKeyDialogBox(viewModel);
+        bool accepted;
+        using (cancellationToken.Register(() => Dispatcher.UIThread.Post(() => dialog.Close(false))))
+        {
+            accepted = await dialog.ShowDialog<bool?>(owner!) == true;
+        }
+#endif
+        return accepted ? viewModel.KeyBytes : null;
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteWhenIdle))]
@@ -1834,6 +1906,9 @@ public partial class MainWindowViewModel : ObservableObject
             UserDefinedKey = userDefinedKey
         };
         OnPropertyChanged(nameof(IsUserDefinedKeySet));
+
+        // A PCM with an external security key (the E92 and similar) asks for it here, as in WinForms.
+        Vehicle.SecurityKeyProvider = PromptForSecurityKey;
         SetDeviceFailed(false);
 
         // As in WinForms: a device without 4x cannot use the setting, so the stored choice goes back to
