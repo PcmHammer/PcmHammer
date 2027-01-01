@@ -46,6 +46,14 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="10" Margin="12">
 
+                        <!-- Pages: kept out of the bottom row, which holds the views used while logging -->
+                        <TextBlock Text="Pages" FontWeight="SemiBold" FontSize="13" Opacity="0.7"/>
+                        <Button Content="Debug Log" Click="ShowPage_Click" Tag="DebugTab" HorizontalAlignment="Stretch" Padding="12,10"/>
+                        <Button Content="Help" Click="ShowPage_Click" Tag="HelpTab" HorizontalAlignment="Stretch" Padding="12,10"/>
+                        <Button Content="Credits" Click="ShowPage_Click" Tag="CreditsTab" HorizontalAlignment="Stretch" Padding="12,10"/>
+
+                        <Separator Margin="0,4"/>
+
                         <!-- Device -->
                         <TextBlock Text="Device" FontWeight="SemiBold" FontSize="13" Opacity="0.7"/>
                         <Button Content="Select OBD2 Device…" Click="SelectDevice_Click" IsEnabled="{Binding !ToggleConnectionCommand.IsRunning}"
@@ -85,7 +93,7 @@
             </SplitView.Pane>
 
             <!-- Bottom-tabbed main content -->
-            <TabControl TabStripPlacement="Bottom">
+            <TabControl x:Name="PhoneTabs" TabStripPlacement="Bottom" SelectionChanged="PhoneTabs_SelectionChanged">
                 <!-- One equal-width cell per tab so the strip fills the row in portrait and landscape. -->
                 <TabControl.ItemsPanel>
                     <ItemsPanelTemplate>
@@ -311,7 +319,7 @@
                 </TabItem>
 
                 <!-- Debug: library messages (always available, rarely needed) -->
-                <TabItem Header="Debug">
+                <TabItem x:Name="DebugTab" Header="Debug" IsVisible="False">
                     <Border BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
                             BorderThickness="1" Margin="4">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" Loaded="DebugScroller_Loaded">
@@ -329,9 +337,12 @@
                 </TabItem>
 
                 <!-- Help: the manual (Assets/help.md), drawn by HelpView; the same page as on the desktop. -->
-                <TabItem Header="Help">
+                <TabItem x:Name="HelpTab" Header="Help" IsVisible="False">
                     <ctrl:HelpView/>
                 </TabItem>
+
+                <!-- Credits: the shared credits page, drawn the first time it is chosen. -->
+                <TabItem x:Name="CreditsTab" Header="Credits" IsVisible="False"/>
 
             </TabControl>
             </SplitView>
