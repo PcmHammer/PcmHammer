@@ -37,6 +37,13 @@ public partial class MobileMainView : UserControl
 
         _monitorVm = this.DataContext as MainWindowViewModel;
 
+        // The view model outlives a screen closed with Back, so the old screen must stop listening to it.
+        if (_monitorVm == null && _debugMessages != null)
+        {
+            _debugMessages.CollectionChanged -= DebugMessages_CollectionChanged;
+            _debugMessages = null;
+        }
+
         if (_monitorVm != null)
         {
             _monitorVm.PropertyChanged += this.OnMonitorVmPropertyChanged;

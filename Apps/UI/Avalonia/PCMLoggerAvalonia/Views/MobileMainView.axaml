@@ -48,7 +48,7 @@
 
                         <!-- Device -->
                         <TextBlock Text="Device" FontWeight="SemiBold" FontSize="13" Opacity="0.7"/>
-                        <Button Content="Select OBD2 Device…" Click="SelectDevice_Click"
+                        <Button Content="Select OBD2 Device…" Click="SelectDevice_Click" IsEnabled="{Binding !ToggleConnectionCommand.IsRunning}"
                                 HorizontalAlignment="Stretch" Padding="12,10"/>
                         <TextBlock Text="{Binding DeviceSummary}" TextWrapping="Wrap"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12"/>
