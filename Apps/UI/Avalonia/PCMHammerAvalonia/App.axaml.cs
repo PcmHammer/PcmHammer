@@ -30,7 +30,19 @@ public partial class App : global::Avalonia.Application
         {
             // Mobile hosts the same functional flasher view model as the desktop window (its
             // parameterless ctor needs no owning Window), so Select Device / Read / Write etc. work.
-            singleViewFactoryApplicationLifetime.MainViewFactory = () => new MainView { DataContext = new MainWindowViewModel() };
+            // One view model for the life of the process. Back closes the screen but not the process, and a second
+            // view model could not open the adapter that the first one still holds.
+            MainWindowViewModel? viewModel = null;
+            MainView? view = null;
+            singleViewFactoryApplicationLifetime.MainViewFactory = () =>
+            {
+                if (view != null)
+                {
+                    view.DataContext = null;   // the old screen stops listening to the view model
+                }
+
+                return view = new MainView { DataContext = viewModel ??= new MainWindowViewModel() };
+            };
         }
         else if (ApplicationLifetime is ISingleViewApplicationLifetime singleViewPlatform)
         {
