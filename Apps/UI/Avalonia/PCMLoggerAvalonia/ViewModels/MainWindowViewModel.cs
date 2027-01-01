@@ -329,8 +329,29 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public string[] ThemeOptions { get; } = { "System", "Light", "Dark" };
 
+    // True when the shared frame (PcmBaseUI) owns the look: it applies the theme itself, so the Logger's own theme
+    // choice must not also change it.
+    public static bool SharedTheme { get; set; }
+
+    // The shared frame puts the Connect button in its header, shows Settings as a page opened from its menu
+    // instead of the Configuration tab, and hides the toolbar and tab row while that page is open.
+    [ObservableProperty] private bool _showConnectButton = true;
+    [ObservableProperty] private bool _showSettingsTab = true;
+    [ObservableProperty] private bool _isSettingsPage;
+
+    // Also in the frame: Help and Credits are not permanent tabs. The menu bar shows them as tabs that close
+    // again (the phone, which has no frame, keeps its own Help tab).
+    [ObservableProperty] private bool _inFrame;
+    [ObservableProperty] private bool _showHelpTab = true;
+    [ObservableProperty] private bool _showCreditsTab;
+
     partial void OnSelectedThemeChanged(string value)
     {
+        if (SharedTheme)
+        {
+            return;
+        }
+
         if (Application.Current is Application app)
         {
             app.RequestedThemeVariant = value switch

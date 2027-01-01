@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PcmSuite.Base.UI.Views.ShellHeader">
+  <!-- The brand strip every PcmSuite program shares: logo, program name and kind, window buttons, and two slots for what a program shows. -->
+  <Border Height="56" Padding="16,0,0,0"
+          Background="{DynamicResource TitleBarGradientBrush}"
+          BorderBrush="{DynamicResource AccentBrush}" BorderThickness="0,0,0,2"
+          PointerPressed="Bar_OnPointerPressed"
+          DoubleTapped="Bar_OnDoubleTapped">
+    <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <Border Width="40" Height="40" CornerRadius="8" Background="#000000" Padding="3"
+                BoxShadow="0 0 16 0 #66FF7A29">
+          <Image x:Name="LogoImage" Source="avares://PcmSuite.Base.UI/Assets/PcmHammerHeader.png" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        </Border>
+        <StackPanel Spacing="1">
+          <TextBlock x:Name="NameText" FontSize="17" FontWeight="800"
+                     LetterSpacing="1.2" Foreground="{DynamicResource TextPrimaryBrush}" />
+          <TextBlock x:Name="SubtitleText" Classes="micro-label"
+                     Foreground="{DynamicResource AccentBrightBrush}" />
+        </StackPanel>
+      </StackPanel>
+
+      <ContentControl x:Name="CenterHost" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <ContentControl x:Name="RightHost" VerticalAlignment="Center" />
+        <StackPanel Orientation="Horizontal" Spacing="0" Margin="8,0,0,0">
+          <Button Classes="window-btn" Width="46" Height="56" ToolTip.Tip="Minimize"
+                  Click="Minimize_OnClick">
+            <Path Classes="icon" Width="12" Height="12" Data="M2 10 H22" />
+          </Button>
+          <Button Classes="window-btn" Width="46" Height="56" ToolTip.Tip="Maximize / Restore"
+                  Click="Maximize_OnClick">
+            <Path Classes="icon" Width="11" Height="11" Data="M3 3 H21 V21 H3 Z" />
+          </Button>
+          <Button Classes="window-btn window-close" Width="52" Height="56" ToolTip.Tip="Close"
+                  Click="Close_OnClick">
+            <Path Classes="icon" Width="12" Height="12" Data="M3 3 L21 21 M21 3 L3 21" />
+          </Button>
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>

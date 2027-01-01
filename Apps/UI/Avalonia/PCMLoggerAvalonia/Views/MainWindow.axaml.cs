@@ -6,6 +6,9 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
+using CommunityToolkit.Mvvm.Input;
+using PcmSuite.Base.UI.Services;
+using PcmSuite.Base.UI.Views;
 using PCMLoggerAvalonia.ViewModels;
 using Button = Avalonia.Controls.Button;
 using HorizontalAlignment = Avalonia.Layout.HorizontalAlignment;
@@ -27,6 +30,185 @@ public partial class MainWindow : Window
         InitializeComponent();
         this.Closing += this.OnWindowClosing;
         this.Opened += this.OnWindowOpened;
+        Menu.AboutCommand = new RelayCommand(ShowAbout);
+        // Choosing anything else (a button, or a menu command) closes the Help and Credits tabs, so the result of
+        // what was chosen is not hidden behind them.
+        AddHandler(Button.ClickEvent, AnyButtonClicked, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(MenuItem.ClickEvent, AnyMenuItemClicked, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        Menu.CreditsCommand = new RelayCommand(() => ShowPage("Credits"));
+        CreditsCatalog.Add(new CreditsPart("PCM Hammer", ReadCredits));
+
+        // The frame's Connect button and Settings page replace the Logger's own: hide those.
+        if (DataContext is MainWindowViewModel vm)
+        {
+            ApplyFrame(vm);
+        }
+
+        this.DataContextChanged += (_, _) =>
+        {
+            if (DataContext is MainWindowViewModel changed)
+            {
+                ApplyFrame(changed);
+            }
+        };
+    }
+
+    private void ApplyFrame(MainWindowViewModel vm)
+    {
+        vm.ShowConnectButton = false;
+        vm.ShowSettingsTab = false;
+        vm.InFrame = true;
+        vm.ShowHelpTab = false;
+        // The first tab is the hidden Configuration page, so start on Parameters once the window is on screen.
+        Dispatcher.UIThread.Post(() => ShowPage("Parameters"), DispatcherPriority.Loaded);
+    }
+
+    private static string ReadCredits()
+    {
+        using System.IO.Stream stream = Avalonia.Platform.AssetLoader.Open(new Uri("avares://PCMLoggerAvalonia/credits.html"));
+        using System.IO.StreamReader reader = new(stream);
+        return reader.ReadToEnd();
+    }
+
+    private void Settings_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ShowPage("Settings");
+
+    private void Page_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string page })
+        {
+            ShowPage(page);
+        }
+    }
+
+    // Shows a Logger page by its tab header. Settings is the Configuration tab shown on its own, without the toolbar
+    // or the tab row; leaving it for another page brings both back.
+    private void ShowPage(string page)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+        {
+            return;
+        }
+
+        vm.IsSettingsPage = page == "Settings";
+        if (page == "Dashboard")
+        {
+            vm.ShowDashboard = true;
+        }
+        else if (page == "Monitors")
+        {
+            vm.ShowMonitors = true;
+        }
+        else if (page == "Help")
+        {
+            vm.ShowHelpTab = true;
+        }
+        else if (page == "Credits")
+        {
+            vm.ShowCreditsTab = true;
+        }
+
+        string header = page == "Settings" ? "Configuration" : page;
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                TabControl? tabs = this.GetVisualDescendants().OfType<TabControl>().FirstOrDefault();
+                TabItem? item = tabs?.Items.OfType<TabItem>().FirstOrDefault(t => t.Header as string == header);
+                if (tabs != null && item != null)
+                {
+                    // The Credits page is drawn the first time it is asked for.
+                    if (page == "Credits" && item.Content == null)
+                    {
+                        var view = new MarkdownView();
+                        view.Render(CreditsCatalog.BuildMarkdown());
+                        item.Content = view;
+                    }
+
+                    tabs.SelectedItem = item;
+                }
+            },
+            DispatcherPriority.Loaded);
+    }
+
+    private void CloseDocuments()
+    {
+        if (DataContext is not MainWindowViewModel vm || (!vm.ShowHelpTab && !vm.ShowCreditsTab))
+        {
+            return;
+        }
+
+        vm.ShowHelpTab = false;
+        vm.ShowCreditsTab = false;
+        TabControl? tabs = this.GetVisualDescendants().OfType<TabControl>().FirstOrDefault();
+        if (tabs?.SelectedItem is TabItem { Header: "Help" or "Credits" })
+        {
+            tabs.SelectedItem = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Header as string == "Parameters");
+        }
+    }
+
+    // The tabs' own close buttons (they carry a Tag) and the links inside the pages (buttons too) leave the pages open.
+    private void AnyButtonClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        // (A page's content is hosted by the tab control, not inside its tab item, so look for the page itself.)
+        if (e.Source is Button { Tag: string }
+            || (e.Source as Avalonia.Visual)?.GetVisualAncestors().Any(v => v is Controls.HelpView || v is MarkdownView || v is Controls.MarkdownView) == true)
+        {
+            return;
+        }
+
+        CloseDocuments();
+    }
+
+    // Only commands close the pages: not a menu that merely opens a submenu, and not the items that open a page.
+    private void AnyMenuItemClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (e.Source is not MenuItem { HasSubMenu: false } item)
+        {
+            return;
+        }
+
+        string header = (item.Header as string ?? string.Empty).Replace("_", string.Empty);
+        if (header is "Documentation" or "Credits" or "About")
+        {
+            return;
+        }
+
+        CloseDocuments();
+    }
+
+    // Logger > Read Trouble Codes: shows the Trouble Codes page, where the result appears, then reads.
+    private void ReadTroubleCodes_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm)
+        {
+            ShowPage("Trouble Codes");
+            vm.ReadCodesCommand.Execute(null);
+        }
+    }
+
+    // Logger > Load Log for Playback: shows the Monitors page, where a saved log plays back, then asks for the log.
+    private void LoadLogForPlayback_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm)
+        {
+            ShowPage("Monitors");
+            vm.LoadLogCommand.Execute(null);
+        }
+    }
+
+    private void Exit_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Close();
+
+    private async void DeviceConnection_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm)
+        {
+            await vm.SelectDeviceAsync(this);
+        }
+    }
+
+    private void ShowAbout()
+    {
+        string version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
+        new InfoWindow("About " + AppIdentity.Name, AppIdentity.Name + "\n" + AppIdentity.Subtitle + "\nVersion " + version).ShowDialog(this);
     }
 
     // A recording is kept in a temporary folder until it is saved, so if the logger crashed (or was killed) while

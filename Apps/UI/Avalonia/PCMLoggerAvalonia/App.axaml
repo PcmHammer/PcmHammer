@@ -10,6 +10,6 @@
     </Application.DataTemplates>
 
     <Application.Styles>
-        <styling:FluentAvaloniaTheme />
+        <StyleInclude Source="avares://PcmSuite.Base.UI/Styles/AppTheme.axaml" />
     </Application.Styles>
 </Application>

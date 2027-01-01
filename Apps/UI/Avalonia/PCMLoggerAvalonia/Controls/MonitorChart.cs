@@ -311,7 +311,7 @@ public sealed class MonitorChart : Control
         IReadOnlyList<MonitorSeries> all = monitor.Series.Where(s => s.Visible).ToList();
         int n = all.Count;
 
-        bool dark = this.ActualThemeVariant == ThemeVariant.Dark;
+        bool dark = PcmSuite.Base.UI.Services.ThemeSettings.IsDark(this.ActualThemeVariant);
         IBrush ink = new SolidColorBrush(dark ? Color.FromArgb(0xFF, 0xB8, 0xB8, 0xB8) : Color.FromArgb(0xFF, 0x50, 0x50, 0x50));
         IBrush muted = new SolidColorBrush(dark ? Color.FromArgb(0xFF, 0x80, 0x80, 0x80) : Color.FromArgb(0xFF, 0x90, 0x90, 0x90));
         Pen framePen = new(new SolidColorBrush(dark ? Color.FromArgb(0x66, 0x9A, 0x9A, 0x9A) : Color.FromArgb(0x66, 0x88, 0x88, 0x88)), 1);

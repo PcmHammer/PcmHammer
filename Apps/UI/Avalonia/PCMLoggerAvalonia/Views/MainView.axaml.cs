@@ -12,6 +12,7 @@ using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using PcmHacking;
 using PCMLoggerAvalonia.Controls;
+using PcmSuite.Base.UI.Services;
 using PCMLoggerAvalonia.ViewModels;
 
 namespace PCMLoggerAvalonia.Views;
@@ -42,9 +43,27 @@ public partial class MainView : UserControl
 
     private MainWindowViewModel? _responsiveVm;
 
+    // The X on the Help and Credits tabs (shown only in the shared frame): hide the tab and go back to Parameters.
+    private void CloseDocument_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm && sender is Avalonia.Controls.Button { Tag: string header })
+        {
+            if (header == "Help") vm.ShowHelpTab = false;
+            if (header == "Credits") vm.ShowCreditsTab = false;
+            if (this.FindControl<TabControl>("MainTabs") is { } tabs)
+            {
+                tabs.SelectedItem = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Header as string == "Parameters");
+            }
+        }
+
+        e.Handled = true;
+    }
+
     public MainView()
     {
         InitializeComponent();
+        // The frame's own Appearance section (theme and style); shown only inside the frame.
+        AppearanceHost.Content = SettingsCatalog.All.First(e => e.Order == SettingsCatalog.AppearanceOrder).Build();
         Current = this;
 
         // Re-evaluate the responsive layout when the view is resized or the view model changes.
