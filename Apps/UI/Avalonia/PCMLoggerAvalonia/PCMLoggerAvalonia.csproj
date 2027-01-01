@@ -108,4 +108,21 @@
 		<AvaloniaXaml Include="..\Shared\DevicePicker\*.axaml" Link="DevicePicker\%(Filename)%(Extension)" />
 	</ItemGroup>
 
+	<!-- The version line of the About window, as in PcmHammer and WinForms: "Build: <date>" for a development build,
+	     the real version for a release. Android has no PcmLibraryWindowsApi, so it compiles its own copy. -->
+	<ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
+		<Compile Include="..\..\..\PcmLibraryWindowsApi\AppInfo.cs" Link="AppInfo.cs" />
+	</ItemGroup>
+
+	<!-- Generated.BuildTime for the "Build: <date>" line, as in the PcmHammer project. -->
+	<Target Name="Date" BeforeTargets="CoreCompile">
+		<PropertyGroup>
+			<BuildTicks Condition="'$(BuildTicks)' == ''">$([System.DateTime]::UtcNow.Ticks)</BuildTicks>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(IntermediateOutputPath)generated.cs" Lines="static partial class Generated { public static long BuildTime = $(BuildTicks)%3B }" Overwrite="true" />
+		<ItemGroup>
+			<Compile Include="$(IntermediateOutputPath)generated.cs" />
+		</ItemGroup>
+	</Target>
+
 </Project>
