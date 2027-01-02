@@ -251,9 +251,9 @@ namespace PcmHacking
 
         public override string ToString()
         {
-            // This string is the display for UI, as well as the "(BT)" used
-            // as the trigger for creating a BluetoothPort.
-            return $"{_deviceInfo.DeviceName}";
+            // How the device is reached, as "COM5" is for a serial port: "OBDX Pro GT on Bluetooth".
+            // The adapter's Bluetooth name is usually the device's own name, so it would say it twice.
+            return "Bluetooth";
         }
 
         private async void ReceiverTask()

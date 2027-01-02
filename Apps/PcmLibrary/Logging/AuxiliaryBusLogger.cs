@@ -130,7 +130,7 @@ namespace PcmHacking
             if (!await core.BeginMonitor(protocol))
             {
                 this.logger.AddUserMessage(
-                    "Unable to monitor " + protocol + " on " + device.ToString() + ".");
+                    "Unable to monitor " + protocol + " with " + device.ToString() + ".");
                 return;
             }
 
@@ -141,7 +141,7 @@ namespace PcmHacking
             CancellationToken token = this.cancellation.Token;
             this.readLoop = Task.Run(() => this.ReadLoop(token));
 
-            this.logger.AddUserMessage("Reading the auxiliary bus: " + protocol + " on " + device.ToString() + ".");
+            this.logger.AddUserMessage("Reading the auxiliary bus: " + protocol + " with " + device.ToString() + ".");
 
             this.ReportParametersThisBusCannotCarry(protocol);
         }

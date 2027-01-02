@@ -29,7 +29,8 @@ public class BluetoothSerialPort : IPort
         this.address = address;
     }
 
-    public override string ToString() => this.address;
+    // How the device is reached, as "COM5" is for a serial port: "OBDX Pro GT on Bluetooth", not on its MAC.
+    public override string ToString() => "Bluetooth";
 
     // BluetoothAdapter.DefaultAdapter is obsolete from API 31; BluetoothManager.Adapter is its replacement.
     private static BluetoothAdapter? GetAdapter() =>
