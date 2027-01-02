@@ -178,12 +178,22 @@ namespace PcmHacking
             }
         }
 
+        /// <summary>
+        /// The driver's name and how it is reached, as a serial device says "on COM5":
+        /// "OBDX Pro GT on J2534".
+        /// </summary>
         public override string ToString()
         {
-            string? deviceName = this.J2534Port.LoadedDevice?.Name;
-            return string.IsNullOrEmpty(deviceName)
-                ? "J2534 Device"
-                : "J2534 " + deviceName;
+            string deviceName = this.J2534Port.LoadedDevice?.Name ?? string.Empty;
+            if (deviceName.Length == 0)
+            {
+                return "J2534 Device";
+            }
+
+            // A driver whose name already says J2534 (PCMHacking SLCAN J2534) needs no "on J2534".
+            return deviceName.IndexOf(PortName, StringComparison.OrdinalIgnoreCase) >= 0
+                ? deviceName
+                : deviceName + " on " + PortName;
         }
 
         public override string GetDeviceType()
