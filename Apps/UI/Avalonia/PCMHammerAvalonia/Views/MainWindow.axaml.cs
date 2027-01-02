@@ -395,7 +395,9 @@ public partial class MainWindow : Window
 
     private void ShowAbout()
     {
-        string version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
-        new InfoWindow("About " + AppIdentity.Name, AppIdentity.Name + "\n" + AppIdentity.Subtitle + "\nVersion " + version).ShowDialog(this);
+        // "Build: <date>" for a development build, "Version x.y.z" once a release stamps the version, the same line
+        // the title bar and the log use.
+        string version = AppInfo.GetVersionOrBuildLine(Generated.BuildTime);
+        new InfoWindow("About " + AppIdentity.Name, AppIdentity.Name + "\n" + AppIdentity.Subtitle + "\n" + version).ShowDialog(this);
     }
 }
