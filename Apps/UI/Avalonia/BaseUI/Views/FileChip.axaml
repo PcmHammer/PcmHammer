@@ -1,0 +1,13 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PcmSuite.Base.UI.Views.FileChip">
+  <!-- A small chip for the header that says which file a program has open, and whether it has changes not yet saved. -->
+  <Border Classes="chip" VerticalAlignment="Center">
+    <StackPanel Orientation="Horizontal" Spacing="6">
+      <Path x:Name="Icon" Classes="icon" Width="11" Height="11" Data="M5 2 H14 L19 7 V22 H5 Z M14 2 V7 H19" />
+      <TextBlock x:Name="NameText" Classes="mono" FontSize="11" MaxWidth="280" TextTrimming="CharacterEllipsis" />
+      <TextBlock x:Name="MarkText" Text="*" Classes="mono" FontSize="11" FontWeight="800" IsVisible="False"
+                 Foreground="{DynamicResource AccentBrightBrush}" />
+    </StackPanel>
+  </Border>
+</UserControl>
