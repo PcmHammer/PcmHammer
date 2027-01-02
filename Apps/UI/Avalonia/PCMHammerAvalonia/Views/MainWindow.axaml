@@ -1,12 +1,14 @@
-﻿<chrome:ChromeWindow xmlns="https://github.com/avaloniaui"
+﻿<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:PCMHammerAvalonia.ViewModels"
         xmlns:chrome="using:PcmHacking.UI"
+        xmlns:shell="using:PcmSuite.Base.UI.Views"
         x:Class="PCMHammerAvalonia.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Icon="/Assets/0411_256px.ico"
-        TitleBarIconSource="/Assets/titlebar_icon.png"
-        Title="PCM Hammer" Height="638" Width="800"
+        Title="PCM Hammer" Height="700" Width="860"
+        WindowDecorations="BorderOnly"
+        Background="{DynamicResource ShellGradientBrush}"
         Closing="Window_Closing">
 
     <Design.DataContext>
@@ -14,19 +16,36 @@
     </Design.DataContext>
 
     <Grid x:Name="RootGrid" RowDefinitions="auto,*,auto">
-        <!-- Main Navigation Menu -->
-        <Border Background="Transparent"
-                BorderBrush="{DynamicResource ControlElevationBorderBrush}"
-                BorderThickness="0,0,0,1"
-                PointerPressed="Border_PointerPressed">
-            <Menu Margin="0,-4" HorizontalAlignment="Left">
-                <MenuItem Header="_File">
+        <!-- The shared frame: header (name, device, window buttons) and menu bar. The menu keeps the commands the old
+             menu had, spread over the frame's File, Configuration, Tools and Help menus. -->
+        <StackPanel>
+            <shell:ShellHeader x:Name="Header">
+                <shell:ShellHeader.CenterContent>
+                    <!-- The chosen interface; clicking it opens Device Connection, as in the PcmTuner -->
+                    <Button Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
+                            Command="{Binding SelectDeviceCommand}" Cursor="Hand"
+                            ToolTip.Tip="Device Connection...">
+                        <Border Classes="chip chip-cyan">
+                            <TextBlock Text="{Binding DeviceDescription}" Classes="mono" FontSize="11" MaxWidth="360"
+                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource CyanBrightBrush}"/>
+                        </Border>
+                    </Button>
+                </shell:ShellHeader.CenterContent>
+            </shell:ShellHeader>
+            <shell:ShellMenu x:Name="Menu">
+                <shell:ShellMenu.FileItems>
                     <MenuItem Header="Save _Results Log"     Command="{Binding SaveResultsLogCommand}"/>
                     <MenuItem Header="Save _Debug Log"       Command="{Binding SaveDebugLogCommand}"/>
                     <Separator/>
                     <MenuItem Header="E_xit"                 Command="{Binding ExitCommand}"/>
-                </MenuItem>
-                <MenuItem Header="_Tools">
+                </shell:ShellMenu.FileItems>
+                <shell:ShellMenu.ConfigurationItems>
+                    <MenuItem Header="Device Connection..." Command="{Binding SelectDeviceCommand}"/>
+                    <MenuItem Header="Re-_Initialize Device" Command="{Binding ReInitializeDeviceCommand}"/>
+                    <MenuItem Header="_User Defined Key" Command="{Binding UserDefinedKeyCommand}" ToggleType="CheckBox" IsChecked="{Binding IsUserDefinedKeySet, Mode=OneWay}" />
+                    <MenuItem Header="_Settings" Command="{Binding SettingsCommand}"/>
+                </shell:ShellMenu.ConfigurationItems>
+                <shell:ShellMenu.ToolsItems>
                     <MenuItem Header="_Read Entire PCM"      Command="{Binding ReadPCMCommand}" />
                     <MenuItem Header="_Verify Entire PCM"    Command="{Binding VerifyPCMCommand}" />
                     <MenuItem Header="_Change VIN"           Command="{Binding ChangeVINCommand}" />
@@ -48,13 +67,12 @@
                     <MenuItem Header="_Bus Monitor..." Command="{Binding OpenBusMonitorCommand}" />
                     <MenuItem Header="Dump _RAM..." Command="{Binding OpenDumpRamCommand}" />
                     <MenuItem Header="C_rank Relearn..." Command="{Binding OpenCrankRelearnCommand}" />
-                </MenuItem>
-                <MenuItem Header="_Options">
-                    <MenuItem Header="_User Defined Key" Command="{Binding UserDefinedKeyCommand}" ToggleType="CheckBox" IsChecked="{Binding IsUserDefinedKeySet, Mode=OneWay}" />
-                    <MenuItem Header="_Settings" Command="{Binding SettingsCommand}"/>
-                </MenuItem>
-            </Menu>
-        </Border>
+                </shell:ShellMenu.ToolsItems>
+                <shell:ShellMenu.HelpItems>
+                    <MenuItem Header="_Documentation" Click="Documentation_Click" InputGesture="F1"/>
+                </shell:ShellMenu.HelpItems>
+            </shell:ShellMenu>
+        </StackPanel>
 
         <!-- Main Body Area -->
         <Grid ColumnDefinitions="auto,*" Grid.Row="1">
@@ -64,20 +82,6 @@
                     BorderThickness="0,0,1,0"
                     Padding="12,4">
                 <StackPanel Spacing="8">
-                    <GroupBox Header="Device">
-                        <StackPanel Spacing="5">
-                            <TextBlock Text="{Binding DeviceDescription}" TextTrimming="CharacterEllipsis"
-                                       ToolTip.Tip="{Binding DeviceDescription}"/>
-                            <Button Content="_Select Device"    
-                                    Command="{Binding SelectDeviceCommand}"
-                                    CommandParameter="{Binding RelativeSource={RelativeSource AncestorType=Window}}"
-                                    HorizontalAlignment="Stretch"/>
-                            <Button Content="Re-_Initialize Device" 
-                                    Command="{Binding ReInitializeDeviceCommand}" 
-                                    HorizontalAlignment="Stretch"/>
-                        </StackPanel>
-                    </GroupBox>
-                
                     <GroupBox Header="Operations">
                         <StackPanel Spacing="5">
                             <!-- The default button, as WinForms' AcceptButton: Enter identifies the PCM unless another button has the focus -->
@@ -124,20 +128,36 @@
                             </Border>
                         </TabItem>
                     
-                        <TabItem Header="Help">
+                        <TabItem x:Name="HelpTab" IsVisible="False">
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="Help" VerticalAlignment="Center"/>
+                                    <Button Content="&#x2715;" Padding="4,0" MinHeight="0" MinWidth="0" Background="Transparent"
+                                            BorderThickness="0" FontSize="11" ToolTip.Tip="Close"
+                                            Tag="HelpTab" Click="CloseDocument_Click"/>
+                                </StackPanel>
+                            </TabItem.Header>
                             <Border x:Name="HelpViewContainer"
                                     BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
                                     BorderThickness="1"
                                     Margin="0,4,0,0"/>
                         </TabItem>
-                    
-                        <TabItem Header="Credits">
+
+                        <TabItem x:Name="CreditsTab" IsVisible="False">
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="Credits" VerticalAlignment="Center"/>
+                                    <Button Content="&#x2715;" Padding="4,0" MinHeight="0" MinWidth="0" Background="Transparent"
+                                            BorderThickness="0" FontSize="11" ToolTip.Tip="Close"
+                                            Tag="CreditsTab" Click="CloseDocument_Click"/>
+                                </StackPanel>
+                            </TabItem.Header>
                             <Border x:Name="CreditsViewContainer"
                                     BorderBrush="{DynamicResource SystemControlBackgroundBaseMediumLowBrush}"
                                     BorderThickness="1"
                                     Margin="0,4,0,0"/>
                         </TabItem>
-                    
+
                         <TabItem x:Name="DebugTab">
                             <TabItem.Header>
                                 <StackPanel Orientation="Horizontal" Spacing="4">
@@ -263,4 +283,4 @@
             </Grid>
         </Border>
     </Grid>
-</chrome:ChromeWindow>
+</Window>

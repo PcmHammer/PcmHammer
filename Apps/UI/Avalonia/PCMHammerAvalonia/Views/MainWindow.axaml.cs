@@ -10,11 +10,14 @@ using PcmHacking;
 using PcmHacking.UI;
 using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.ViewModels;
+using CommunityToolkit.Mvvm.Input;
+using PcmSuite.Base.UI.Services;
+using PcmSuite.Base.UI.Views;
 using System;
 
 namespace PCMHammerAvalonia.Views;
 
-public partial class MainWindow : ChromeWindow
+public partial class MainWindow : Window
 {
     private readonly MainWindowViewModel _viewModel;
     private bool _isCleanedUp = false;
@@ -38,6 +41,12 @@ public partial class MainWindow : ChromeWindow
     public MainWindow()
     {
         InitializeComponent();
+        Menu.CreditsCommand = new RelayCommand(() => ShowDocument(CreditsTab, CreditsViewContainer, HelpPages.CreditsMarkdown));
+        Menu.AboutCommand = new RelayCommand(ShowAbout);
+        // Choosing anything else (a button, or a menu command) closes the Help and Credits tabs, so the result of
+        // what was chosen is not hidden behind them.
+        AddHandler(Avalonia.Controls.Button.ClickEvent, AnyButtonClicked, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(MenuItem.ClickEvent, AnyMenuItemClicked, RoutingStrategies.Bubble, handledEventsToo: true);
         // As WinForms: the title carries the build date (or release version), e.g. "PCM Hammer Build: 2026-12-12 07:45:35".
         Title = AppInfo.GetNameAndVersion("PCM Hammer", Generated.BuildTime).Replace('\n', ' ');
         _viewModel = new MainWindowViewModel(this);
@@ -56,8 +65,6 @@ public partial class MainWindow : ChromeWindow
         };
         PositionChanged += (_, _) => { _placementSettled.Stop(); _placementSettled.Start(); };
         Resized += (_, _) => { _placementSettled.Stop(); _placementSettled.Start(); };
-
-        InitializeWebViews();
 
         // Both log tabs follow the newest lines while they are at the bottom, as the WinForms log does.
         ResultsScrollViewer.ScrollChanged += OnLogScrollChanged;
@@ -312,96 +319,83 @@ public partial class MainWindow : ChromeWindow
         _viewModel.SavePersistedSettings();
     }
 
-    private void InitializeWebViews()
+    // Help and Credits show in the Results / Debug Log area, as tabs that appear when chosen from the menu bar
+    // and go away with their close button. Each page is drawn the first time it is shown.
+    private void ShowDocument(TabItem tab, Border container, Func<string> markdown)
     {
-        if (Design.IsDesignMode)
+        if (container.Child == null)
         {
-            HelpViewContainer.Background = Avalonia.Media.Brushes.LightGray;
-            HelpViewContainer.Child = new TextBlock
+            MarkdownView view = new();
+            view.Render(markdown());
+            container.Child = view;
+        }
+
+        tab.IsVisible = true;
+        MainTabControl.SelectedItem = tab;
+    }
+
+    private void CloseDocument_Click(object? sender, RoutedEventArgs e)
+    {
+        TabItem? tab = (sender as Avalonia.Controls.Button)?.Tag as string == nameof(HelpTab) ? HelpTab : CreditsTab;
+        tab.IsVisible = false;
+        if (ReferenceEquals(MainTabControl.SelectedItem, tab))
+        {
+            MainTabControl.SelectedIndex = 0;
+        }
+
+        e.Handled = true;
+    }
+
+    private void CloseDocuments()
+    {
+        foreach (TabItem tab in new[] { HelpTab, CreditsTab })
+        {
+            if (tab.IsVisible)
             {
-                Text = "Help content would be displayed here.",
-                Foreground = Avalonia.Media.Brushes.DarkGray,
-                FontSize = 24,
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-            };
-            CreditsViewContainer.Background = Avalonia.Media.Brushes.LightGray;
-            CreditsViewContainer.Child = new TextBlock
-            {
-                Text = "Credits content would be displayed here.",
-                Foreground = Avalonia.Media.Brushes.DarkGray,
-                FontSize = 24,
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-            };
+                tab.IsVisible = false;
+                if (ReferenceEquals(MainTabControl.SelectedItem, tab))
+                {
+                    MainTabControl.SelectedIndex = 0;
+                }
+            }
+        }
+    }
+
+    // The tabs' own close buttons are handled by CloseDocument_Click (they carry a Tag).
+    private void AnyButtonClicked(object? sender, RoutedEventArgs e)
+    {
+        // The close buttons, and the links inside the pages themselves (they are buttons too), leave the pages open.
+        if (e.Source is Avalonia.Controls.Button { Tag: string }
+            || (e.Source as Visual)?.FindAncestorOfType<MarkdownView>() != null)
+        {
             return;
         }
 
-        var helpWebView = new NativeWebView();
-        var creditsWebView = new NativeWebView();
-
-        LoadEmbeddedHtml("help.html", helpWebView);
-        LoadEmbeddedHtml("credits.html", creditsWebView);
-
-        HelpViewContainer.Child = helpWebView;
-        CreditsViewContainer.Child = creditsWebView;
+        CloseDocuments();
     }
 
-    private static void LoadEmbeddedHtml(string resourceName, NativeWebView browser)
+    // Only commands close the pages: not a menu that merely opens a submenu, and not the items that open a page.
+    private void AnyMenuItemClicked(object? sender, RoutedEventArgs e)
     {
-        try
+        if (e.Source is not MenuItem { HasSubMenu: false } item)
         {
-            Uri resourceUri = new($"avares://PCMHammerAvalonia/{resourceName}", UriKind.Absolute);
-
-            if (AssetLoader.Exists(resourceUri))
-            {
-                using Stream stream = AssetLoader.Open(resourceUri);
-                using StreamReader reader = new(stream);
-                string htmlContent = reader.ReadToEnd();
-                // The pages set no colours and the web view is transparent, so follow the system theme here.
-                // Added after the page's own styles so that these win; link colours are PcmLogger's.
-                htmlContent = htmlContent.Replace("</head>", "<style>"
-                    + ":root { color-scheme: light dark; } html { background: #fff; color: #000; } a { color: #0B66C3; }"
-                    + "@media (prefers-color-scheme: dark) { html { background: #000; color: #fff; } a { color: #6CB0FF; } .status { color: #aaa; } }"
-                    + "</style></head>");
-
-                // Not a data: URI, which leaves the in-page contents links dead.
-                browser.NavigateToString(htmlContent);
-            }
-            else
-            {
-                System.Diagnostics.Debug.WriteLine($"Resource not found: {resourceUri}");
-            }
+            return;
         }
-        catch (Exception ex)
+
+        string header = (item.Header as string ?? string.Empty).Replace("_", string.Empty);
+        if (header is "Documentation" or "Credits" or "About")
         {
-            System.Diagnostics.Debug.WriteLine($"Error loading document: {ex.Message}");
+            return;
         }
+
+        CloseDocuments();
     }
 
-    private void Border_PointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
-    {
-        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-        {
-            // Don't drag if clicking on a MenuItem or any control within a menu
-            if (!IsWithinMenuItem(e.Source as Visual))
-            {
-                BeginMoveDrag(e);
-            }
-        }
-    }
+    private void Documentation_Click(object? sender, RoutedEventArgs e) => ShowDocument(HelpTab, HelpViewContainer, HelpPages.HelpMarkdown);
 
-    private static bool IsWithinMenuItem(Visual? source)
+    private void ShowAbout()
     {
-        Visual? current = source;
-        while (current != null)
-        {
-            if (current is MenuItem or Menu)
-            {
-                return true;
-            }
-            current = current.GetVisualParent();
-        }
-        return false;
+        string version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
+        new InfoWindow("About " + AppIdentity.Name, AppIdentity.Name + "\n" + AppIdentity.Subtitle + "\nVersion " + version).ShowDialog(this);
     }
 }

@@ -4,6 +4,7 @@ using Avalonia.Markup.Xaml;
 using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.ViewModels;
 using PCMHammerAvalonia.Views;
+using PcmSuite.Base.UI.Services;
 
 namespace PCMHammerAvalonia;
 
@@ -24,6 +25,10 @@ public partial class App : global::Avalonia.Application
         {
             // The options must be known before the main window starts, because it acts on them while it starts.
             CommandLineOptions.Current = CommandLineOptions.Parse(desktop.Args);
+            // The shared frame owns the look: its name, and the plain Classic style until the person picks another.
+            AppIdentity.Name = "PcmHammer";
+            ThemeSettings.DefaultStyle = ThemeSettings.Classic;
+            ThemeSettings.Apply(ThemeSettings.Load());
             desktop.MainWindow = new MainWindow();
         }
         else if (ApplicationLifetime is IActivityApplicationLifetime singleViewFactoryApplicationLifetime)

@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using PcmHacking;
 using PCMHammerAvalonia.Services;
 using PCMHammerAvalonia.ViewModels;
+using PcmSuite.Base.UI.Services;
 
 namespace PCMHammerAvalonia.Views;
 
@@ -12,6 +13,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow(FileDialogService fileDialogService, SettingsService settingsService, ILogger logger)
     {
         InitializeComponent();
+        AppearanceHost.Content = SettingsCatalog.All.First(e => e.Order == SettingsCatalog.AppearanceOrder).Build();
 
         _viewModel = new SettingsViewModel(fileDialogService, settingsService, logger);
         _viewModel.ConfirmCrossFlashing = ConfirmCrossFlashingAsync;

@@ -4,7 +4,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Platform;
 using Avalonia.Threading;
+using PCMHammerAvalonia.Helpers;
 using PCMHammerAvalonia.ViewModels;
+using PcmSuite.Base.UI.Views;
 using System.ComponentModel;
 
 namespace PCMHammerAvalonia.Views;
@@ -38,7 +40,7 @@ public partial class MainView : UserControl
 
         this.DataContextChanged += OnDataContextChanged;
 
-        InitializeWebViews();
+        InitializeDocuments();
     }
 
     private static SelectableTextBlock CreateLogTextBlock() => new()
@@ -169,72 +171,17 @@ public partial class MainView : UserControl
     private static bool IsNearBottom(ScrollViewer scroll)
         => scroll.ScrollBarMaximum.Y <= 0 || scroll.Offset.Y >= scroll.ScrollBarMaximum.Y - 40;
 
-    private void InitializeWebViews()
+    // Help and Credits are drawn with ordinary controls, as PcmLogger draws its Help, not a web view: Android draws a
+    // native web view above everything else, which hid the slide-out menu.
+    private void InitializeDocuments()
     {
-        if (Design.IsDesignMode)
-        {
-            HelpViewContainer.Background = Avalonia.Media.Brushes.LightGray;
-            HelpViewContainer.Child = new TextBlock
-            {
-                Text = "Help content would be displayed here.",
-                Foreground = Avalonia.Media.Brushes.DarkGray,
-                FontSize = 24,
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-            };
-            CreditsViewContainer.Background = Avalonia.Media.Brushes.LightGray;
-            CreditsViewContainer.Child = new TextBlock
-            {
-                Text = "Credits content would be displayed here.",
-                Foreground = Avalonia.Media.Brushes.DarkGray,
-                FontSize = 24,
-                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-            };
-            return;
-        }
+        MarkdownView help = new();
+        help.Render(HelpPages.HelpMarkdown());
+        HelpViewContainer.Child = help;
 
-        // The pages built into the app, as on the desktop. On Android this is the system WebView.
-        var helpWebView = new NativeWebView();
-        var creditsWebView = new NativeWebView();
-
-        LoadEmbeddedHtml("help.html", helpWebView);
-        LoadEmbeddedHtml("credits.html", creditsWebView);
-
-        HelpViewContainer.Child = helpWebView;
-        CreditsViewContainer.Child = creditsWebView;
-    }
-
-    private static void LoadEmbeddedHtml(string resourceName, NativeWebView browser)
-    {
-        try
-        {
-            Uri resourceUri = new($"avares://PCMHammerAvalonia/{resourceName}", UriKind.Absolute);
-
-            if (AssetLoader.Exists(resourceUri))
-            {
-                using Stream stream = AssetLoader.Open(resourceUri);
-                using StreamReader reader = new(stream);
-                string htmlContent = reader.ReadToEnd();
-                // The pages set no colours and the web view is transparent, so follow the system theme here.
-                // Added after the page's own styles so that these win; link colours are PcmLogger's.
-                htmlContent = htmlContent.Replace("</head>", "<style>"
-                    + ":root { color-scheme: light dark; } html { background: #fff; color: #000; } a { color: #0B66C3; }"
-                    + "@media (prefers-color-scheme: dark) { html { background: #000; color: #fff; } a { color: #6CB0FF; } .status { color: #aaa; } }"
-                    + "</style></head>");
-
-                // Not a data: URI, which leaves the in-page contents links dead.
-                browser.NavigateToString(htmlContent);
-            }
-            else
-            {
-                System.Diagnostics.Debug.WriteLine($"Resource not found: {resourceUri}");
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Error loading document: {ex.Message}");
-        }
+        MarkdownView credits = new();
+        credits.Render(HelpPages.CreditsMarkdown());
+        CreditsViewContainer.Child = credits;
     }
 
 }
