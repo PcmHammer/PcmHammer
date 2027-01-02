@@ -84,6 +84,7 @@
     <Compile Include="SupportedPidTests.cs" />
     <Compile Include="CanKernelBootPolicyTests.cs" />
     <Compile Include="WriteTypePolicyTests.cs" />
+    <Compile Include="VpwWriteResultTests.cs" />
     <Compile Include="CanKernelUploadProtocolTests.cs" />
     <Compile Include="AuxiliaryBusLoggerTests.cs" />
     <Compile Include="CanParserTests.cs" />

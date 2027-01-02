@@ -1087,14 +1087,14 @@ namespace PcmHacking
 
             KernelWriter writer = new KernelWriter(session, pcmInfo, writeType, this.logger);
 
-            await writer.Write(
+            bool success = await writer.Write(
                 image,
                 validator,
                 needToCheckOperatingSystem,
                 kernelAlreadyRunning: kernelVersion != 0,
                 this.cancellationToken);
             logger.AddUserMessage("Elapsed time " + DateTime.Now.Subtract(start));
-            return true;
+            return success;
         }
     }
 }
