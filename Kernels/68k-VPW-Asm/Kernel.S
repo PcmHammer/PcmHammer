@@ -883,8 +883,8 @@ AMDWriteSectorSuccess:
     subq.w  #2, %d0                    | Decrement byte count by 2 (1 word)
     bne.s   AMDWriteSectorLoop         | Next word if not done
 
-    move.w  #AMD_READ_ARRAY_CMD, (%a1) | 0xF0F0 Return to Normal Read Array mode
-    move.w  #AMD_READ_ARRAY_CMD, (%a1) | 0xF0F0 Return to Normal Read Array mode
+    move.w  #AMD_READ_ARRAY_CMD, -2(%a1) | 0xF0F0 Return to Normal Read Array mode (last word written, a1 may be past the end of flash)
+    move.w  #AMD_READ_ARRAY_CMD, -2(%a1) | 0xF0F0 Return to Normal Read Array mode (last word written, a1 may be past the end of flash)
 
     moveq   #0, %d0                    | Set success
     bra.s   AMDWriteSectorFinal
@@ -1085,7 +1085,7 @@ IntelWriteSectorLoop:
     move.w  #CLEAR_STATUS_REGISTER, (%a1) | 0x5050 Clear Status register
     move.w  #INTEL_PROGRAM_CMD,(%a1)      | 0x4040 Command Program
     move.w  %d3, (%a1)                    | Move (Write) word to Flash
-    move.w  #READ_STATUS_REGISTER, (%a1)+ | 0x7070 Read Status Register, and increment register by word (2 bytes)
+    move.w  #READ_STATUS_REGISTER, (%a1)  | 0x7070 Read Status Register. Poll this same word: after the last word, the next one is past the end of flash
 
 IntelWriteSectorNotReady:
     bsr.w   ResetWatchdog              | Scratch the dog
@@ -1095,6 +1095,7 @@ IntelWriteSectorNotReady:
 
     move.w  #READ_ARRAY_CMD, (%a1)     | 0xFFFF Return to Normal Read Array mode
     move.w  #READ_ARRAY_CMD, (%a1)     | 0xFFFF Return to Normal Read Array mode
+    addq.l  #2, %a1                    | Increment address by 2 bytes (1 word)
 
     andi.w  #0x098, %d3                | Mask 1001 1000
     cmp.w   #0x080, %d3                | Check status
