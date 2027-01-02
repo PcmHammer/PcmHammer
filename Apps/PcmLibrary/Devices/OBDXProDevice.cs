@@ -642,7 +642,9 @@ namespace PcmHacking
         /// </remarks>
         protected async override Task Receive()
         {
-            await ReadDVIPacket();
+            // Keep the default DVI wait for all other replies, including block reads and logging.
+            int timeoutMs = this.currentTimeoutScenario == TimeoutScenario.ReadCrc ? 4000 : 0;
+            await ReadDVIPacket(timeoutMs);
         }
 
         private async Task<bool> ResetDevice()
